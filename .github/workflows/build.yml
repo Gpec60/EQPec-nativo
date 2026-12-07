@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   mac:
     runs-on: macos-15-intel
@@ -26,3 +28,10 @@ jobs:
         with:
           name: EQPec-dmg
           path: dist/EQPec-*.dmg
+      - name: Pubblica la versione (Release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
+          gh release delete "v$VER" -y --cleanup-tag || true
+          gh release create "v$VER" dist/EQPec-$VER.dmg --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi (Intel e Apple Silicon)."
