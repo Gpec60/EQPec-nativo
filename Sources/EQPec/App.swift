@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.1"
+let appVersion = "0.1.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -38,6 +38,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let statusDot = label("●", 10, Theme.amber)
     let statusLabel = label("Avvio…", 11)
     let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    let volLabel = label("", 10, Theme.dim, align: .right)
+    /// volume originale delle uscite (per rimetterlo quando EQPec si chiude)
+    var originalVolumes: [String: Float] = [:]
     var searchResults: [HeadphoneCatalog.Entry] = []
 
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
@@ -89,11 +93,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if errorText?.hasPrefix("Consenti") != true { errorText = nil }
             outputUID = audio.output?.uid
             d.set(outputUID, forKey: "outputUID")
+            applyOutputVolume()
         }
         inputName.stringValue = audio.input?.name ?? "BlackHole"
         refreshOutputs()
         refreshDSP()
         tick()
+    }
+
+    /// Il volume si regola sull'uscita vera (Auricolari, DAC...), perche' con BlackHole
+    /// scelto il Mac non lo mostra. Il volume del Mac (BlackHole) resta come secondo comando.
+    func applyOutputVolume() {
+        guard let out = audio.output else { return }
+        if originalVolumes[out.uid] == nil, let v = out.hwVolume {
+            originalVolumes[out.uid] = v
+            var saved = d.dictionary(forKey: "originalVolumes") as? [String: Float] ?? [:]
+            if saved[out.uid] == nil { saved[out.uid] = v; d.set(saved, forKey: "originalVolumes") }
+        }
+        let want = Float(d.object(forKey: "vol_" + out.uid) as? Double ?? 0.8)
+        let ok = out.setHwVolume(want)
+        volSlider.isEnabled = ok
+        volSlider.doubleValue = Double(ok ? want : 1)
+        volLabel.stringValue = ok ? "\(Int((want * 100).rounded()))%" : "fisso"
+        Log.write("volume uscita \(out.name): prima \(originalVolumes[out.uid] ?? -1), ora \(want) (\(ok ? "ok" : "non regolabile"))")
+        // BlackHole sempre al massimo? No: lasciamo i tasti del Mac all'utente, ma lo avvisiamo se e' basso.
+    }
+
+    @objc func volumeMoved(_ s: NSSlider) {
+        guard let out = audio.output else { return }
+        let v = Float(s.doubleValue)
+        out.setHwVolume(v)
+        d.set(Double(v), forKey: "vol_" + out.uid)
+        volLabel.stringValue = "\(Int((v * 100).rounded()))%"
     }
 
     func scheduleRestart() {
@@ -109,7 +140,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard !quitting else { return }
         quitting = true
         saveState()
+        let saved = d.dictionary(forKey: "originalVolumes") as? [String: Float] ?? [:]
         audio.stop(restoreTo: outputUID)
+        // rimetti il volume che l'uscita aveva prima di EQPec (il suono torna diretto, senza EQ)
+        if let uid = outputUID, let v = saved[uid], let dev = AudioDevice.byUID(uid) { dev.setHwVolume(v) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
@@ -330,6 +364,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             text = "L'uscita del Mac non è BlackHole: Preferenze di Sistema › Suono › Uscita › BlackHole 2ch"; color = Theme.amber
         } else if let b = bh, b.isMuted || (b.outputVolume ?? 1) < 0.02 {
             text = "Volume del Mac a zero: alzalo coi tasti volume"; color = Theme.amber
+        } else if let b = bh, (b.outputVolume ?? 1) < 0.5, silentTicks == 0 {
+            text = "Volume del Mac basso (\(Int(((b.outputVolume ?? 0) * 100).rounded()))%): alzalo coi tasti, il volume si regola in basso a destra · \(detail)"; color = Theme.amber
         } else if silentTicks > 4 {
             let mic = AVCaptureDevice.authorizationStatus(for: .audio)
             text = mic == .authorized ? "Nessun suono da BlackHole: fai partire la musica · \(detail)"
@@ -478,7 +514,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         latencyPopup.controlSize = .small
         latencyPopup.target = self; latencyPopup.action = #selector(latencyPicked(_:))
         put(latencyPopup, 676, 563, 100, 24)
-        put(label("Profili cuffie AutoEQ (MIT) · v\(appVersion)", 10, align: .right), 790, 569, 220, 14)
+        put(label("Volume", 11, align: .right), 790, 568, 50, 16)
+        volSlider.target = self; volSlider.action = #selector(volumeMoved(_:))
+        volSlider.controlSize = .small
+        volSlider.isContinuous = true
+        put(volSlider, 846, 566, 130, 20)
+        put(volLabel, 976, 569, 36, 14)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

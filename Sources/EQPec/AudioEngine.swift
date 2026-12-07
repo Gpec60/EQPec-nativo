@@ -207,6 +207,38 @@ extension AudioDevice {
         }
         return nil
     }
+    /// Volume hardware dell'uscita (0..1): canale principale, altrimenti media di sinistro/destro.
+    var hwVolume: Float? {
+        get {
+            var vals: [Float] = []
+            for el: UInt32 in [0, 1, 2] {
+                var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+                var v: Float32 = 0; var size = UInt32(MemoryLayout<Float32>.size)
+                if AudioObjectHasProperty(id, &a), AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr {
+                    if el == 0 { return v }
+                    vals.append(v)
+                }
+            }
+            return vals.isEmpty ? nil : vals.reduce(0, +) / Float(vals.count)
+        }
+    }
+    @discardableResult
+    func setHwVolume(_ v: Float) -> Bool {
+        var done = false
+        for el: UInt32 in [0, 1, 2] {
+            var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+            var settable: DarwinBoolean = false
+            guard AudioObjectHasProperty(id, &a), AudioObjectIsPropertySettable(id, &a, &settable) == noErr, settable.boolValue else { continue }
+            var x = Float32(max(0, min(1, v)))
+            if AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &x) == noErr { done = true }
+            if el == 0 && done { break }
+        }
+        // togli il muto
+        var m = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
+        var zero: UInt32 = 0
+        if AudioObjectHasProperty(id, &m) { AudioObjectSetPropertyData(id, &m, 0, nil, UInt32(MemoryLayout<UInt32>.size), &zero) }
+        return done
+    }
     var isMuted: Bool {
         var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
         var v: UInt32 = 0; var size = UInt32(MemoryLayout<UInt32>.size)
