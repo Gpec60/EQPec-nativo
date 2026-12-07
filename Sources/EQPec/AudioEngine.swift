@@ -64,7 +64,7 @@ final class AudioEngine {
             kAudioAggregateDeviceMasterSubDeviceKey: out.uid,
             kAudioAggregateDeviceSubDeviceListKey: [
                 [kAudioSubDeviceUIDKey: bh.uid, kAudioSubDeviceDriftCompensationKey: 1,
-                 kAudioSubDeviceDriftCompensationQualityKey: kAudioSubDeviceDriftCompensationMaxQuality],
+                 kAudioSubDeviceDriftCompensationQualityKey: 0x7F],
                 [kAudioSubDeviceUIDKey: out.uid, kAudioSubDeviceDriftCompensationKey: 0],
             ],
         ]
