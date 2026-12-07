@@ -14,6 +14,13 @@ void eqc_hal_destroy(eqc_hal *h);
 unsigned long eqc_hal_callbacks(eqc_hal *h);
 // picco d'ingresso (0..1) dall'ultima lettura
 float eqc_hal_take_peak(eqc_hal *h);
+// picco d'uscita (0..1) dall'ultima lettura
+float eqc_hal_take_out_peak(eqc_hal *h);
+// tono di prova 1 kHz (-20 dBFS) direttamente sull'uscita: 1 acceso, 0 spento
+void eqc_hal_set_test_tone(eqc_hal *h, int on);
+void eqc_hal_set_rate(eqc_hal *h, double rate);
+// 1 se l'uscita (stream out_first) esiste nell'aggregato
+int eqc_hal_has_output(eqc_hal *h);
 OSStatus eqc_hal_ioproc(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,
                         const AudioBufferList *_Nonnull inInputData, const AudioTimeStamp *_Nonnull inInputTime,
                         AudioBufferList *_Nonnull outOutputData, const AudioTimeStamp *_Nonnull inOutputTime,

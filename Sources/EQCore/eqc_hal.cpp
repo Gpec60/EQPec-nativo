@@ -13,6 +13,11 @@ struct eqc_hal {
     float L[kChunk], R[kChunk];
     std::atomic<unsigned long> callbacks;
     std::atomic<float> peak;
+    std::atomic<float> outPeak;
+    std::atomic<int> tone;
+    std::atomic<int> hasOut;
+    double phase;
+    double rate;
 };
 
 extern "C" {
@@ -21,12 +26,16 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000;
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
 unsigned long eqc_hal_callbacks(eqc_hal *h) { return h ? h->callbacks.load(std::memory_order_relaxed) : 0; }
 float eqc_hal_take_peak(eqc_hal *h) { return h ? h->peak.exchange(0.f, std::memory_order_relaxed) : 0.f; }
+float eqc_hal_take_out_peak(eqc_hal *h) { return h ? h->outPeak.exchange(0.f, std::memory_order_relaxed) : 0.f; }
+void eqc_hal_set_test_tone(eqc_hal *h, int on) { if (h) h->tone.store(on ? 1 : 0, std::memory_order_relaxed); }
+void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
+int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
 
 // trova (buffer, canale) del canale logico `ch` partendo dallo stream `first`
 static bool locate(const AudioBufferList *bl, int first, int ch, int &buf, int &sub) {
@@ -51,7 +60,11 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     int ob[2], os[2], ib[2], is[2];
     bool haveOutL = locate(out, h->out_first, 0, ob[0], os[0]);
     bool haveOutR = locate(out, h->out_first, 1, ob[1], os[1]);
+    h->hasOut.store(haveOutL ? 1 : 0, std::memory_order_relaxed);
     if (!haveOutL) { h->callbacks.fetch_add(1, std::memory_order_relaxed); return noErr; }
+    const int tone = h->tone.load(std::memory_order_relaxed);
+    const double dph = 2.0 * M_PI * 1000.0 / (h->rate > 0 ? h->rate : 48000.0);
+    float opk = 0;
     const AudioBuffer &ab0 = out->mBuffers[ob[0]];
     int frames = ab0.mNumberChannels ? (int)(ab0.mDataByteSize / (sizeof(float) * ab0.mNumberChannels)) : 0;
 
@@ -78,6 +91,14 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             }
         }
         eqc_process(h->engine, h->L, h->R, h->L, h->R, n);
+        if (tone) {
+            for (int t = 0; t < n; t++) {
+                float v = 0.1f * (float)std::sin(h->phase);
+                h->phase += dph; if (h->phase > 2 * M_PI) h->phase -= 2 * M_PI;
+                h->L[t] = v; h->R[t] = v;
+            }
+        }
+        for (int t = 0; t < n; t++) { float a = std::fabs(h->L[t]); if (a > opk) opk = a; }
         for (int c = 0; c < 2; c++) {
             const float *srcp = c ? h->R : h->L;
             int b = c ? ob[1] : ob[0], sc = c ? os[1] : os[0];
@@ -96,6 +117,7 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     }
     float old = h->peak.load(std::memory_order_relaxed);
     if (pk > old) h->peak.store(pk, std::memory_order_relaxed);
+    if (opk > h->outPeak.load(std::memory_order_relaxed)) h->outPeak.store(opk, std::memory_order_relaxed);
     h->callbacks.fetch_add(1, std::memory_order_relaxed);
     return noErr;
 }

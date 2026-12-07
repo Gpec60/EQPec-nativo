@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.0"
+let appVersion = "0.1.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -80,9 +80,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func startAudio() {
+        Log.write("EQPec \(appVersion), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), microfono \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue), uscite: \(AudioDevice.all().map { "\($0.name)[\($0.inputs)/\($0.outputs)]" })")
         audio.bufferFrames = Self.latencyChoices[min(2, max(0, d.integer(forKey: "latency")))].1
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
+            Log.write("errore: \(err)")
         } else {
             if errorText?.hasPrefix("Consenti") != true { errorText = nil }
             outputUID = audio.output?.uid
@@ -289,33 +291,67 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var flashUntil = Date.distantPast
     func flash(_ s: String) { flashText = s; flashUntil = Date().addingTimeInterval(4); tick() }
 
+    var lastMove = Date()
+    var watchdogRestarts = 0
+    var lastLog = Date.distantPast
+
+    static func db(_ p: Float) -> String {
+        p < 0.00001 ? "silenzio" : String(format: "%.0f dB", 20 * log10(Double(p))).replacingOccurrences(of: "-", with: "−")
+    }
+
     func tick() {
         let lat = audio.latencyMs
         latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", lat) : ""
         var color = Theme.green
         var text: String
+        let inPk = audio.takePeak(), outPk = audio.takeOutPeak()
+        if audio.running {
+            let cb = audio.callbacks
+            if cb != lastCallbacks { lastMove = Date(); lastCallbacks = cb; watchdogRestarts = 0 }
+            silentTicks = inPk > 0.00001 ? 0 : silentTicks + 1
+        }
+        let bh = AudioDevice.blackHole()
+        let macOut = AudioDevice.defaultOutput()
+        let macOnBH = bh != nil && macOut == bh!.id
+        let outName = audio.output?.name ?? "-"
+        let detail = "Ingresso BlackHole: \(Self.db(inPk)) · Uscita \(outName): \(Self.db(outPk))"
         if let f = flashText, Date() < flashUntil {
             text = f
         } else if let e = errorText {
             text = e; color = Theme.red
-        } else if audio.running {
-            let cb = audio.callbacks
-            let moving = cb != lastCallbacks
-            lastCallbacks = cb
-            let peak = audio.takePeak()
-            silentTicks = peak > 0.0001 ? 0 : silentTicks + 1
-            let khz = audio.sampleRate / 1000
-            var parts = [eqOn ? "In funzione" : "EQ spento: suono originale", String(format: khz.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f kHz" : "%.1f kHz", khz)]
-            parts.append(audio.overloads == 0 ? "nessun fermo" : "fermi: \(audio.overloads)")
-            parts.append(silentTicks > 4 ? "nessun suono in ingresso" : "segnale")
-            text = parts.joined(separator: " · ")
-            if !moving { text = "Audio fermo: riavvio…"; color = Theme.amber; scheduleRestart() }
-            else if audio.overloads > 0 { color = Theme.amber }
-        } else {
+        } else if !audio.running {
             text = "Fermo"; color = Theme.amber
+        } else if Date().timeIntervalSince(lastMove) > 3 {
+            text = "L'audio non gira verso \(outName)."; color = Theme.red
+            if watchdogRestarts < 3 { watchdogRestarts += 1; lastMove = Date(); Log.write("callback fermi da 3 s: riavvio \(watchdogRestarts)"); scheduleRestart() }
+        } else if !audio.outputMapped {
+            text = "Uscita \(outName) non trovata nel collegamento."; color = Theme.red
+        } else if !macOnBH {
+            text = "L'uscita del Mac non è BlackHole: Preferenze di Sistema › Suono › Uscita › BlackHole 2ch"; color = Theme.amber
+        } else if let b = bh, b.isMuted || (b.outputVolume ?? 1) < 0.02 {
+            text = "Volume del Mac a zero: alzalo coi tasti volume"; color = Theme.amber
+        } else if silentTicks > 4 {
+            let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+            text = mic == .authorized ? "Nessun suono da BlackHole: fai partire la musica · \(detail)"
+                : "Permesso Microfono mancante: Preferenze di Sistema › Sicurezza e Privacy › Privacy › Microfono › EQPec"
+            color = mic == .authorized ? Theme.amber : Theme.red
+        } else {
+            text = (eqOn ? "In funzione · " : "EQ spento · ") + detail + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
+            if audio.overloads > 0 { color = Theme.amber }
         }
         statusLabel.stringValue = text
+        statusLabel.toolTip = text
         statusDot.textColor = color
+        if Date().timeIntervalSince(lastLog) > 30 {
+            lastLog = Date()
+            Log.write("stato: \(text) | callback \(audio.callbacks) | Mac su BlackHole \(macOnBH) | volume BlackHole \(bh?.outputVolume ?? -1) muto \(bh?.isMuted ?? false) | microfono \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)")
+        }
+    }
+
+    @objc func testTone(_ b: NSButton) {
+        audio.setTestTone(true)
+        flash("Tono di prova su \(audio.output?.name ?? "-")…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.audio.setTestTone(false) }
     }
 
     func loadState() {
@@ -432,7 +468,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let sep = PanelView(); sep.fill = Theme.c(30, 31, 34); sep.radius = 0
         put(sep, 0, 552, W, 1)
         put(statusDot, 30, 568, 14, 16)
-        put(statusLabel, 46, 568, 540, 16)
+        put(statusLabel, 46, 568, 520, 16)
+        put(textButton("Prova suono (tono 2 s)", Theme.accent, self, #selector(testTone(_:))), 836, 516, 176, 18)
         put(label("Ritardo", 11, align: .right), 600, 568, 70, 16)
         for (n, _) in Self.latencyChoices { latencyPopup.addItem(withTitle: n) }
         latencyPopup.selectItem(at: min(2, max(0, d.object(forKey: "latency") == nil ? 1 : d.integer(forKey: "latency"))))
