@@ -1,0 +1,21 @@
+{
+  "name": "Bass Boost",
+  "preamp_db": -6,
+  "bypass": false,
+  "bands": [
+    {
+      "type": "lowshelf",
+      "freq": 105,
+      "gain": 6,
+      "q": 0.7,
+      "enabled": true
+    },
+    {
+      "type": "peaking",
+      "freq": 60,
+      "gain": 1.5,
+      "q": 1.0,
+      "enabled": true
+    }
+  ]
+}

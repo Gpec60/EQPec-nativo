@@ -1,0 +1,28 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova del core DSP
+        run: |
+          clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/core_test.cpp -o core_test
+          ./core_test
+      - name: App e dmg (universale, macOS 11+)
+        run: scripts/make_app.sh
+      - name: Prova audio con BlackHole
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          brew install --cask blackhole-2ch blackhole-16ch
+          sudo killall coreaudiod || true
+          sleep 5
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EQPec-dmg
+          path: dist/EQPec-*.dmg

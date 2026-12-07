@@ -1,0 +1,159 @@
+import CoreAudio
+import EQCore
+import Foundation
+
+/// Instradamento: BlackHole (ingresso) -> EQ -> uscita scelta.
+/// Usa un dispositivo aggregato privato con correzione della deriva di clock fatta da Core Audio:
+/// un solo callback per ingresso e uscita, nessuna coda, nessun thread Python, ritardo minimo.
+final class AudioEngine {
+    let dsp: OpaquePointer
+    private(set) var running = false
+    private(set) var output: AudioDevice?
+    private(set) var input: AudioDevice?
+    private(set) var sampleRate: Double = 48000
+    private(set) var overloads = 0
+    var bufferFrames: UInt32 = 256
+    /// false solo nel test automatico: non tocca l'uscita del Mac
+    var manageSystemOutput = true
+    var testMode = false
+
+    private var agg: AudioDeviceID = 0
+    private var procID: AudioDeviceIOProcID?
+    private var hal: OpaquePointer?
+    private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    var onRestartNeeded: (() -> Void)?
+
+    init() {
+        dsp = eqc_create(48000)!
+    }
+
+    var callbacks: UInt { hal.map { UInt(eqc_hal_callbacks($0)) } ?? 0 }
+    func takePeak() -> Float { hal.map { eqc_hal_take_peak($0) } ?? 0 }
+
+    /// Ritardo totale stimato (ms): ingresso + uscita + 2 buffer.
+    var latencyMs: Double {
+        guard running, agg != 0 else { return 0 }
+        func lat(_ scope: AudioObjectPropertyScope) -> Double {
+            Double(CA.get(agg, kAudioDevicePropertyLatency, scope, UInt32(0)))
+                + Double(CA.get(agg, kAudioDevicePropertySafetyOffset, scope, UInt32(0)))
+        }
+        let frames = lat(kAudioDevicePropertyScopeInput) + lat(kAudioDevicePropertyScopeOutput) + 2 * Double(bufferFrames)
+        return frames / sampleRate * 1000
+    }
+
+    /// Avvia verso l'uscita indicata. Ritorna un messaggio d'errore in italiano, o nil.
+    func start(outputUID: String?) -> String? {
+        stop(restoreTo: nil)
+        guard let bh = AudioDevice.blackHole() else {
+            return "BlackHole non trovato: installalo e riapri EQPec."
+        }
+        let outs = AudioDevice.all().filter { $0.isRealOutput || (testMode && $0.outputs > 0 && $0.uid != bh.uid) }
+        guard let out = outs.first(where: { $0.uid == outputUID }) ?? outs.first(where: { $0.isBuiltIn }) ?? outs.first else {
+            return "Nessuna uscita audio trovata."
+        }
+        // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
+        let rate = out.nominalRate > 0 ? out.nominalRate : 48000
+        if bh.nominalRate != rate {
+            CA.set(bh.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
+        }
+
+        let desc: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "EQPec",
+            kAudioAggregateDeviceUIDKey: "com.eqpec.aggregate." + UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: 1,
+            kAudioAggregateDeviceMasterSubDeviceKey: out.uid,
+            kAudioAggregateDeviceSubDeviceListKey: [
+                [kAudioSubDeviceUIDKey: bh.uid, kAudioSubDeviceDriftCompensationKey: 1,
+                 kAudioSubDeviceDriftCompensationQualityKey: kAudioSubDeviceDriftCompensationMaxQuality],
+                [kAudioSubDeviceUIDKey: out.uid, kAudioSubDeviceDriftCompensationKey: 0],
+            ],
+        ]
+        var newAgg: AudioDeviceID = 0
+        let st = AudioHardwareCreateAggregateDevice(desc as CFDictionary, &newAgg)
+        guard st == noErr, newAgg != 0 else { return "Non riesco a collegare BlackHole e \(out.name) (errore \(st))." }
+        agg = newAgg
+        // l'aggregato e' pronto quando mostra gli stream di entrambi
+        for _ in 0..<40 {
+            if CA.streamCount(agg, input: false) > 0 && CA.streamCount(agg, input: true) > 0 { break }
+            usleep(50_000)
+        }
+        CA.set(agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        bufferFrames = CA.get(agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        sampleRate = CA.get(agg, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
+        if sampleRate <= 0 { sampleRate = rate }
+        eqc_set_sample_rate(dsp, sampleRate)
+
+        // stream di uscita: prima quelli di BlackHole, poi quelli dell'uscita vera
+        let outFirst = max(0, CA.streamCount(agg, input: false) - CA.streamCount(out.id, input: false))
+        guard let h = eqc_hal_create(dsp, 0, Int32(outFirst)) else { destroyAggregate(); return "Memoria insufficiente." }
+        hal = h
+        var pid: AudioDeviceIOProcID?
+        var err = AudioDeviceCreateIOProcID(agg, eqc_hal_ioproc, UnsafeMutableRawPointer(h), &pid)
+        if err == noErr, let pid = pid {
+            procID = pid
+            err = AudioDeviceStart(agg, pid)
+        }
+        guard err == noErr else {
+            stop(restoreTo: nil)
+            return "L'audio non parte (errore \(err))."
+        }
+        input = bh
+        output = out
+        overloads = 0
+        running = true
+        listen(agg, kAudioDeviceProcessorOverload) { [weak self] in self?.overloads += 1 }
+        listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
+        listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
+        if manageSystemOutput && AudioDevice.defaultOutput() != bh.id {
+            AudioDevice.setDefaultOutput(bh.id)
+        }
+        return nil
+    }
+
+    /// Ferma l'audio. Se restoreTo e' dato, rimette quell'uscita come uscita del Mac.
+    func stop(restoreTo uid: String?) {
+        for (obj, a, block) in listeners {
+            var aa = a
+            AudioObjectRemovePropertyListenerBlock(obj, &aa, DispatchQueue.main, block)
+        }
+        listeners.removeAll()
+        if let pid = procID {
+            AudioDeviceStop(agg, pid)
+            AudioDeviceDestroyIOProcID(agg, pid)
+            procID = nil
+        }
+        destroyAggregate()
+        if let h = hal { eqc_hal_destroy(h); hal = nil }
+        running = false
+        if manageSystemOutput, let uid = uid, let dev = AudioDevice.byUID(uid), dev.isRealOutput {
+            AudioDevice.setDefaultOutput(dev.id)
+        }
+    }
+
+    private func destroyAggregate() {
+        if agg != 0 { AudioHardwareDestroyAggregateDevice(agg); agg = 0 }
+    }
+
+    private func listen(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
+        let a = CA.addr(sel)
+        let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
+        var aa = a
+        if AudioObjectAddPropertyListenerBlock(obj, &aa, DispatchQueue.main, block) == noErr {
+            listeners.append((obj, a, block))
+        }
+    }
+}
+
+/// Ascolta i cambi di sistema (dispositivi collegati/scollegati, uscita del Mac cambiata).
+final class SystemWatcher {
+    private var blocks: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    init(devicesChanged: @escaping () -> Void, defaultOutputChanged: @escaping () -> Void) {
+        add(kAudioHardwarePropertyDevices, devicesChanged)
+        add(kAudioHardwarePropertyDefaultOutputDevice, defaultOutputChanged)
+    }
+    private func add(_ sel: AudioObjectPropertySelector, _ f: @escaping () -> Void) {
+        var a = CA.addr(sel)
+        let b: AudioObjectPropertyListenerBlock = { _, _ in f() }
+        if AudioObjectAddPropertyListenerBlock(CA.system, &a, DispatchQueue.main, b) == noErr { blocks.append((a, b)) }
+    }
+}

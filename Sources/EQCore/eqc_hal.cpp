@@ -1,0 +1,104 @@
+#ifdef __APPLE__
+#include "eqc_hal.h"
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <new>
+
+namespace { const int kChunk = 1024; }
+
+struct eqc_hal {
+    eqc_engine *engine;
+    int in_first, out_first;
+    float L[kChunk], R[kChunk];
+    std::atomic<unsigned long> callbacks;
+    std::atomic<float> peak;
+};
+
+extern "C" {
+
+eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
+    eqc_hal *h = new (std::nothrow) eqc_hal();
+    if (!h) return nullptr;
+    h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
+    h->callbacks.store(0); h->peak.store(0);
+    return h;
+}
+void eqc_hal_destroy(eqc_hal *h) { delete h; }
+unsigned long eqc_hal_callbacks(eqc_hal *h) { return h ? h->callbacks.load(std::memory_order_relaxed) : 0; }
+float eqc_hal_take_peak(eqc_hal *h) { return h ? h->peak.exchange(0.f, std::memory_order_relaxed) : 0.f; }
+
+// trova (buffer, canale) del canale logico `ch` partendo dallo stream `first`
+static bool locate(const AudioBufferList *bl, int first, int ch, int &buf, int &sub) {
+    if (!bl) return false;
+    int n = 0;
+    for (UInt32 b = (UInt32)first; b < bl->mNumberBuffers; b++) {
+        int nc = (int)bl->mBuffers[b].mNumberChannels;
+        if (ch < n + nc) { buf = (int)b; sub = ch - n; return true; }
+        n += nc;
+    }
+    return false;
+}
+
+OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in,
+                        const AudioTimeStamp *, AudioBufferList *out, const AudioTimeStamp *, void *ctx) {
+    eqc_hal *h = (eqc_hal *)ctx;
+    if (!h || !out) return noErr;
+    // silenzio su tutte le uscite (anche quelle di BlackHole: niente ritorno)
+    for (UInt32 b = 0; b < out->mNumberBuffers; b++)
+        if (out->mBuffers[b].mData) std::memset(out->mBuffers[b].mData, 0, out->mBuffers[b].mDataByteSize);
+
+    int ob[2], os[2], ib[2], is[2];
+    bool haveOutL = locate(out, h->out_first, 0, ob[0], os[0]);
+    bool haveOutR = locate(out, h->out_first, 1, ob[1], os[1]);
+    if (!haveOutL) { h->callbacks.fetch_add(1, std::memory_order_relaxed); return noErr; }
+    const AudioBuffer &ab0 = out->mBuffers[ob[0]];
+    int frames = ab0.mNumberChannels ? (int)(ab0.mDataByteSize / (sizeof(float) * ab0.mNumberChannels)) : 0;
+
+    bool haveInL = locate(in, h->in_first, 0, ib[0], is[0]);
+    bool haveInR = locate(in, h->in_first, 1, ib[1], is[1]);
+    if (haveInL && !haveInR) { ib[1] = ib[0]; is[1] = is[0]; haveInR = true; }
+
+    float pk = 0;
+    for (int done = 0; done < frames; done += kChunk) {
+        int n = frames - done < kChunk ? frames - done : kChunk;
+        for (int c = 0; c < 2; c++) {
+            float *dst = c ? h->R : h->L;
+            bool ok = c ? haveInR : haveInL;
+            const AudioBuffer *src = ok ? &in->mBuffers[ib[c]] : nullptr;
+            int stride = src ? (int)src->mNumberChannels : 0;
+            int avail = src && stride ? (int)(src->mDataByteSize / (sizeof(float) * stride)) : 0;
+            if (!src || !src->mData) { std::memset(dst, 0, sizeof(float) * n); continue; }
+            const float *s = (const float *)src->mData;
+            for (int t = 0; t < n; t++) {
+                int k = done + t;
+                float v = k < avail ? s[k * stride + (c ? is[1] : is[0])] : 0.f;
+                dst[t] = v;
+                float a = std::fabs(v); if (a > pk) pk = a;
+            }
+        }
+        eqc_process(h->engine, h->L, h->R, h->L, h->R, n);
+        for (int c = 0; c < 2; c++) {
+            const float *srcp = c ? h->R : h->L;
+            int b = c ? ob[1] : ob[0], sc = c ? os[1] : os[0];
+            if (c == 1 && !haveOutR) break;
+            AudioBuffer &dst = out->mBuffers[b];
+            int stride = (int)dst.mNumberChannels;
+            int avail = stride ? (int)(dst.mDataByteSize / (sizeof(float) * stride)) : 0;
+            float *d = (float *)dst.mData;
+            if (!d) continue;
+            for (int t = 0; t < n && done + t < avail; t++) {
+                float v = srcp[t];
+                if (!haveOutR) v = 0.5f * (h->L[t] + h->R[t]);  // uscita mono
+                d[(done + t) * stride + sc] = v;
+            }
+        }
+    }
+    float old = h->peak.load(std::memory_order_relaxed);
+    if (pk > old) h->peak.store(pk, std::memory_order_relaxed);
+    h->callbacks.fetch_add(1, std::memory_order_relaxed);
+    return noErr;
+}
+
+}  // extern "C"
+#endif

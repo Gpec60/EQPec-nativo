@@ -1,0 +1,28 @@
+{
+  "name": "Flat",
+  "preamp_db": 0,
+  "bypass": false,
+  "bands": [
+    {
+      "type": "lowshelf",
+      "freq": 105,
+      "gain": 0,
+      "q": 0.7,
+      "enabled": true
+    },
+    {
+      "type": "peaking",
+      "freq": 1000,
+      "gain": 0,
+      "q": 1.0,
+      "enabled": true
+    },
+    {
+      "type": "highshelf",
+      "freq": 10000,
+      "gain": 0,
+      "q": 0.7,
+      "enabled": true
+    }
+  ]
+}

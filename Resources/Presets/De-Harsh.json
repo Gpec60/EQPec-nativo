@@ -1,0 +1,28 @@
+{
+  "name": "De-Harsh",
+  "preamp_db": -0.5,
+  "bypass": false,
+  "bands": [
+    {
+      "type": "peaking",
+      "freq": 3200,
+      "gain": -2.5,
+      "q": 2.5,
+      "enabled": true
+    },
+    {
+      "type": "peaking",
+      "freq": 6500,
+      "gain": -3,
+      "q": 4.0,
+      "enabled": true
+    },
+    {
+      "type": "highshelf",
+      "freq": 12000,
+      "gain": -1,
+      "q": 0.7,
+      "enabled": true
+    }
+  ]
+}

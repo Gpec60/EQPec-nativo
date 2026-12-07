@@ -1,0 +1,188 @@
+import EQCore
+import Foundation
+
+/// Un filtro parametrico (formato compatibile con i preset JSON di EQPec Python).
+struct Filter: Codable, Equatable {
+    var type: String      // "peaking" | "lowshelf" | "highshelf"
+    var freq: Double
+    var gain: Double
+    var q: Double
+    var enabled: Bool = true
+
+    var c: eqc_filter {
+        let t: Int32 = type == "lowshelf" ? Int32(EQC_LOWSHELF.rawValue) : type == "highshelf" ? Int32(EQC_HIGHSHELF.rawValue) : Int32(EQC_PEAK.rawValue)
+        return eqc_filter(type: t, freq: freq, gain: gain, q: q, enabled: enabled ? 1 : 0)
+    }
+}
+
+/// Profilo: filtri parametrici + preamp (preset o cuffia AutoEQ).
+struct Profile: Codable, Equatable {
+    var name: String
+    var preamp: Double
+    var filters: [Filter]
+    static let none = Profile(name: "", preamp: 0, filters: [])
+}
+
+/// File preset su disco (compatibile con EQPec Python: name, preamp_db, bypass, bands).
+private struct PresetFile: Codable {
+    var name: String?
+    var preamp_db: Double?
+    var bypass: Bool?
+    var bands: [Filter]?
+    var eqpec_nativo: Native?
+    struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double] }
+}
+
+enum Presets {
+    static let isoFreqs: [Double] = (0..<31).map { eqc_band_freq(Int32($0)) }
+    static let graphicQ = 4.318
+
+    static var supportDir: URL {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("EQPec")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static var userDir: URL {
+        let u = supportDir.appendingPathComponent("Preset")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static var resources: URL {
+        if let r = Bundle.main.resourceURL, FileManager.default.fileExists(atPath: r.appendingPathComponent("autoeq_index.json").path) { return r }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources")
+    }
+
+    static func list(_ dir: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+    static var builtIn: [URL] { list(resources.appendingPathComponent("Presets")) }
+    static var user: [URL] { list(userDir) }
+
+    /// Carica un preset JSON o un file di testo AutoEQ / Equalizer APO.
+    /// Ritorna il profilo e, se il file contiene le 31 bande, anche quelle.
+    static func load(_ url: URL) -> (Profile, [Double]?)? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let base = url.deletingPathExtension().lastPathComponent
+        if url.pathExtension.lowercased() == "json" {
+            guard let p = try? JSONDecoder().decode(PresetFile.self, from: data) else { return nil }
+            let name = p.name ?? base
+            if let n = p.eqpec_nativo {
+                return (Profile(name: name, preamp: n.profile_preamp, filters: n.profile), n.graphic.count == 31 ? n.graphic : nil)
+            }
+            let bands = p.bands ?? []
+            // 31 bande grafiche (preset salvati dalla versione Python)?
+            if bands.count == 31, zip(bands, isoFreqs).allSatisfy({ $0.type == "peaking" && abs($0.freq / $1 - 1) < 0.05 }) {
+                return (Profile(name: name, preamp: p.preamp_db ?? 0, filters: []), bands.map { $0.enabled ? $0.gain : 0 })
+            }
+            return (Profile(name: name, preamp: p.preamp_db ?? 0, filters: Array(bands.prefix(Int(EQC_MAX_PARAM)))), nil)
+        }
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
+        let p = parseAutoEQ(text, name: base)
+        return p.filters.isEmpty ? nil : (p, nil)
+    }
+
+    /// Salva in formato leggibile anche da EQPec Python (bands = profilo + bande grafiche diverse da 0).
+    static func save(_ url: URL, name: String, profile: Profile, graphic: [Double], level: Double) throws {
+        var bands = profile.filters
+        for (f, g) in zip(isoFreqs, graphic) where abs(g) > 0.01 {
+            bands.append(Filter(type: "peaking", freq: f, gain: g, q: graphicQ))
+        }
+        let p = PresetFile(name: name, preamp_db: profile.preamp, bypass: false, bands: bands,
+                           eqpec_nativo: .init(profile: profile.filters, profile_preamp: profile.preamp, graphic: graphic))
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(p).write(to: url)
+    }
+
+    /// Formato AutoEQ "ParametricEQ.txt" / Equalizer APO:
+    /// "Preamp: -6.0 dB" e "Filter 1: ON PK Fc 105 Hz Gain 2.6 dB Q 0.70" (LSC/HSC/LS/HS).
+    static func parseAutoEQ(_ text: String, name: String) -> Profile {
+        var pre = 0.0
+        var out: [Filter] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let tok = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            if line.lowercased().hasPrefix("preamp:"), tok.count >= 2, let v = Double(tok[1]) { pre = v; continue }
+            guard line.lowercased().hasPrefix("filter"), let onIdx = tok.firstIndex(where: { $0 == "ON" || $0 == "OFF" }),
+                  onIdx + 1 < tok.count else { continue }
+            let kind = tok[onIdx + 1].uppercased()
+            func num(after key: String) -> Double? {
+                guard let i = tok.firstIndex(where: { $0.caseInsensitiveCompare(key) == .orderedSame }), i + 1 < tok.count else { return nil }
+                return Double(tok[i + 1].replacingOccurrences(of: ",", with: "."))
+            }
+            guard let fc = num(after: "Fc") else { continue }
+            let gain = num(after: "Gain") ?? 0
+            var q = num(after: "Q") ?? 0.707
+            if let bw = num(after: "Oct") ?? num(after: "BW") {  // "BW Oct 1.0"
+                let p = pow(2.0, bw); q = sqrt(p) / (p - 1)
+            }
+            let type: String
+            switch kind {
+            case "PK", "PEQ", "MODAL": type = "peaking"
+            case "LSC", "LS", "LSQ", "LSCQ": type = "lowshelf"
+            case "HSC", "HS", "HSQ", "HSCQ": type = "highshelf"
+            default: continue
+            }
+            out.append(Filter(type: type, freq: fc, gain: gain, q: q, enabled: tok[onIdx] == "ON"))
+            if out.count == Int(EQC_MAX_PARAM) { break }
+        }
+        return Profile(name: name, preamp: pre, filters: out)
+    }
+}
+
+/// Catalogo cuffie AutoEQ (Jaakko Pasanen, licenza MIT): ~9000 modelli.
+final class HeadphoneCatalog {
+    struct Entry: Decodable { let n: String; let p: String; let s: String; let r: String?; let k: String }
+    private(set) var entries: [Entry] = []
+    private var builtin: [String: String] = [:]
+    static let raw = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/"
+    static let rank = ["oratory1990", "crinacle", "Rtings", "Innerfidelity", "HypetheSonics", "Super Review", "Headphone.com Legacy"]
+
+    init() {
+        let r = Presets.resources
+        if let d = try? Data(contentsOf: r.appendingPathComponent("autoeq_index.json")),
+           let e = try? JSONDecoder().decode([Entry].self, from: d) { entries = e }
+        if let d = try? Data(contentsOf: r.appendingPathComponent("autoeq_builtin.json")),
+           let b = try? JSONDecoder().decode([String: String].self, from: d) { builtin = b }
+    }
+
+    func search(_ q: String, limit: Int = 25) -> [Entry] {
+        let words = q.lowercased().split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return [] }
+        let hits = entries.filter { e in let n = e.n.lowercased(); return words.allSatisfy { n.contains($0) } }
+        func score(_ e: Entry) -> Int { (Self.rank.firstIndex(of: e.s) ?? 9) + (e.k == "over-ear" ? 0 : 1) }
+        return Array(hits.sorted { (score($0), $0.n.count) < (score($1), $1.n.count) }.prefix(limit))
+    }
+
+    static func label(_ e: Entry) -> String {
+        let k = ["over-ear": "cuffia", "in-ear": "in-ear", "earbud": "earbud"][e.k] ?? e.k
+        return "\(e.n)  ·  \(k)  ·  \(e.s)"
+    }
+
+    private func cacheFile(_ e: Entry) -> URL {
+        let safe = (e.p.removingPercentEncoding ?? e.p).map { $0.isLetter || $0.isNumber || ".-_".contains($0) ? $0 : "_" }
+        let dir = Presets.supportDir.appendingPathComponent("AutoEQ")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(String(safe) + ".txt")
+    }
+
+    /// Profilo della cuffia: incluso, gia' scaricato, oppure scaricato ora da GitHub.
+    func profile(_ e: Entry, done: @escaping (Profile?) -> Void) {
+        if let t = builtin[e.p] { done(Presets.parseAutoEQ(t, name: e.n)); return }
+        let f = cacheFile(e)
+        if let t = try? String(contentsOf: f, encoding: .utf8) { done(Presets.parseAutoEQ(t, name: e.n)); return }
+        let model = (e.p.removingPercentEncoding ?? e.p).split(separator: "/").last.map(String.init) ?? e.n
+        let file = (model + " ParametricEQ.txt").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        guard let url = URL(string: Self.raw + e.p + "/" + file) else { done(nil); return }
+        URLSession.shared.dataTask(with: url) { data, resp, _ in
+            var p: Profile?
+            if let data = data, (resp as? HTTPURLResponse)?.statusCode == 200, let t = String(data: data, encoding: .utf8) {
+                let prof = Presets.parseAutoEQ(t, name: e.n)
+                if !prof.filters.isEmpty { try? t.write(to: f, atomically: true, encoding: .utf8); p = prof }
+            }
+            DispatchQueue.main.async { done(p) }
+        }.resume()
+    }
+}

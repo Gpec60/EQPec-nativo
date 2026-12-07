@@ -1,0 +1,475 @@
+import AppKit
+import AVFoundation
+import CoreAudio
+import EQCore
+
+let appVersion = "0.1.0"
+
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let audio = AudioEngine()
+    let catalog = HeadphoneCatalog()
+    var window: NSWindow!
+    var watcher: SystemWatcher?
+    let d = UserDefaults.standard
+
+    // stato
+    var gains = [Double](repeating: 0, count: 31)
+    var level = 0.0
+    var eqOn = true
+    var profile = Profile.none
+    var outputUID: String?
+    var knownOutputs = Set<String>()
+    var quitting = false
+    var lastCallbacks: UInt = 0
+    var silentTicks = 0
+    var errorText: String?
+    var restartPending = false
+
+    // viste
+    let graph = GraphView()
+    let sliders = SlidersView()
+    let dial = DialView()
+    let power = PowerButton()
+    let inputName = label("BlackHole", 13, Theme.text)
+    let outputPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let latencyLabel = label("", 12, Theme.accent, align: .right)
+    let presetPopup = NSPopUpButton(frame: .zero, pullsDown: true)
+    let search = NSSearchField()
+    let statusDot = label("●", 10, Theme.amber)
+    let statusLabel = label("Avvio…", 11)
+    let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    var searchResults: [HeadphoneCatalog.Entry] = []
+
+    static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
+
+    // MARK: avvio
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        loadState()
+        buildMenu()
+        buildWindow()
+        refreshDSP()
+        audio.onRestartNeeded = { [weak self] in self?.scheduleRestart() }
+        watcher = SystemWatcher(devicesChanged: { [weak self] in self?.devicesChanged() },
+                                defaultOutputChanged: { [weak self] in self?.defaultOutputChanged() })
+        knownOutputs = Set(AudioDevice.all().filter { $0.isRealOutput }.map { $0.uid })
+        if outputUID == nil {
+            // prima volta: l'uscita attuale del Mac (se non e' gia' BlackHole)
+            let cur = AudioDevice.defaultOutput()
+            outputUID = AudioDevice.all().first { $0.id == cur && $0.isRealOutput }?.uid
+        }
+        let sig = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sig.setEventHandler { [weak self] in self?.shutdown(); exit(0) }
+        sig.resume()
+        signal(SIGTERM, SIG_IGN)
+        signalSource = sig
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        askMicrophoneThenStart()
+    }
+    var signalSource: DispatchSourceSignal?
+
+    func askMicrophoneThenStart() {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: startAudio()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.startAudio() } }
+        default:
+            errorText = "Consenti il microfono: Preferenze di Sistema › Sicurezza e Privacy › Privacy › Microfono › EQPec"
+            startAudio()
+        }
+    }
+
+    func startAudio() {
+        audio.bufferFrames = Self.latencyChoices[min(2, max(0, d.integer(forKey: "latency")))].1
+        if let err = audio.start(outputUID: outputUID) {
+            errorText = err
+        } else {
+            if errorText?.hasPrefix("Consenti") != true { errorText = nil }
+            outputUID = audio.output?.uid
+            d.set(outputUID, forKey: "outputUID")
+        }
+        inputName.stringValue = audio.input?.name ?? "BlackHole"
+        refreshOutputs()
+        refreshDSP()
+        tick()
+    }
+
+    func scheduleRestart() {
+        guard !restartPending, !quitting else { return }
+        restartPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            self.restartPending = false
+            if !self.quitting { self.startAudio() }
+        }
+    }
+
+    func shutdown() {
+        guard !quitting else { return }
+        quitting = true
+        saveState()
+        audio.stop(restoreTo: outputUID)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ n: Notification) { shutdown() }
+
+    // MARK: dispositivi
+
+    func devicesChanged() {
+        guard !quitting else { return }
+        let outs = AudioDevice.all().filter { $0.isRealOutput }
+        let now = Set(outs.map { $0.uid })
+        let added = now.subtracting(knownOutputs)
+        knownOutputs = now
+        if let newUID = added.first {
+            // collegato un DAC / cuffie USB / Bluetooth: lo uso subito
+            outputUID = newUID
+            scheduleRestart()
+        } else if let cur = outputUID, !now.contains(cur), audio.running {
+            // l'uscita e' sparita (DAC scollegato): torno alle casse del Mac
+            outputUID = outs.first { $0.isBuiltIn }?.uid ?? outs.first?.uid
+            scheduleRestart()
+        } else if !audio.running {
+            scheduleRestart()
+        }
+        refreshOutputs()
+    }
+
+    func defaultOutputChanged() {
+        guard !quitting, audio.running else { return }
+        let id = AudioDevice.defaultOutput()
+        guard let dev = AudioDevice.all().first(where: { $0.id == id }), dev.isRealOutput else { return }
+        // l'utente ha scelto un'uscita in Preferenze di Sistema › Suono: EQPec la segue
+        outputUID = dev.uid
+        scheduleRestart()
+    }
+
+    func refreshOutputs() {
+        outputPopup.removeAllItems()
+        let outs = AudioDevice.all().filter { $0.isRealOutput }
+        for o in outs {
+            outputPopup.addItem(withTitle: o.displayName)
+            outputPopup.lastItem?.representedObject = o.uid
+        }
+        if let i = outs.firstIndex(where: { $0.uid == outputUID }) { outputPopup.selectItem(at: i) }
+    }
+
+    @objc func outputPicked(_ s: NSPopUpButton) {
+        guard let uid = s.selectedItem?.representedObject as? String, uid != outputUID || !audio.running else { return }
+        outputUID = uid
+        startAudio()
+    }
+
+    @objc func latencyPicked(_ s: NSPopUpButton) {
+        d.set(s.indexOfSelectedItem, forKey: "latency")
+        startAudio()
+    }
+
+    // MARK: EQ
+
+    func refreshDSP() {
+        eqc_set_graphic(audio.dsp, gains)
+        var cf = profile.filters.map { $0.c }
+        eqc_set_param(audio.dsp, &cf, Int32(cf.count), profile.preamp)
+        eqc_set_level(audio.dsp, level)
+        eqc_set_bypass(audio.dsp, eqOn ? 0 : 1)
+        var out = [Double](repeating: 0, count: graph.freqs.count)
+        eqc_response(audio.dsp, graph.freqs, &out, Int32(out.count))
+        graph.response = out
+        graph.dimmed = !eqOn
+        sliders.gains = gains
+        dial.value = level
+        power.on = eqOn
+        rebuildPresetMenu()
+    }
+
+    @objc func resetBands() { gains = [Double](repeating: 0, count: 31); refreshDSP(); saveState() }
+
+    /// Livello automatico: abbassa quanto la curva sale sopra 0 dB (niente distorsione).
+    @objc func autoLevel() {
+        eqc_set_level(audio.dsp, 0)
+        let peak = eqc_peak_gain(audio.dsp)
+        level = -max(0, (peak * 10).rounded(.up) / 10)
+        refreshDSP(); saveState()
+    }
+
+    // MARK: preset e cuffie
+
+    func rebuildPresetMenu() {
+        let m = NSMenu()
+        m.addItem(withTitle: profile.name.isEmpty ? "Nessun profilo" : profile.name, action: nil, keyEquivalent: "")
+        func add(_ t: String, _ sel: Selector, _ obj: Any? = nil) {
+            let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
+            it.target = self; it.representedObject = obj; m.addItem(it)
+        }
+        add("Nessun profilo", #selector(clearProfile))
+        m.addItem(.separator())
+        for u in Presets.builtIn { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
+        let user = Presets.user
+        if !user.isEmpty {
+            m.addItem(.separator())
+            for u in user { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
+        }
+        m.addItem(.separator())
+        add("Mostra cartella dei preset", #selector(showPresetFolder))
+        presetPopup.menu = m
+    }
+
+    @objc func clearProfile() { profile = .none; refreshDSP(); saveState() }
+    @objc func showPresetFolder() { NSWorkspace.shared.open(Presets.userDir) }
+
+    @objc func pickPreset(_ it: NSMenuItem) {
+        guard let u = it.representedObject as? URL else { return }
+        apply(file: u)
+    }
+
+    func apply(file u: URL) {
+        guard let (p, g) = Presets.load(u) else { flash("File non riconosciuto."); return }
+        profile = p
+        if let g = g { gains = g }
+        refreshDSP(); saveState()
+    }
+
+    @objc func importPreset() {
+        let p = NSOpenPanel()
+        p.allowedFileTypes = ["json", "txt"]
+        p.message = "Scegli un preset EQPec (.json) o un file AutoEQ / Equalizer APO (.txt)"
+        if p.runModal() == .OK, let u = p.url { apply(file: u) }
+    }
+
+    @objc func savePreset() {
+        let a = NSAlert()
+        a.messageText = "Salva preset"
+        a.informativeText = "Nome del preset:"
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        tf.stringValue = profile.name.isEmpty ? "Il mio EQ" : profile.name
+        a.accessoryView = tf
+        a.addButton(withTitle: "Salva"); a.addButton(withTitle: "Annulla")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = tf.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        let safe = String(name.map { "/:\\".contains($0) ? "-" : $0 })
+        do {
+            try Presets.save(Presets.userDir.appendingPathComponent(safe + ".json"), name: name, profile: profile, graphic: gains, level: level)
+            profile.name = name
+            refreshDSP(); saveState()
+            flash("Salvato: \(name)")
+        } catch { flash("Non riesco a salvare.") }
+    }
+
+    @objc func searchHeadphone(_ s: NSSearchField) {
+        searchResults = catalog.search(s.stringValue)
+        guard !s.stringValue.isEmpty else { return }
+        let m = NSMenu()
+        if searchResults.isEmpty { m.addItem(withTitle: "Nessuna cuffia trovata", action: nil, keyEquivalent: "") }
+        for (i, e) in searchResults.enumerated() {
+            let it = NSMenuItem(title: HeadphoneCatalog.label(e), action: #selector(pickHeadphone(_:)), keyEquivalent: "")
+            it.target = self; it.tag = i; m.addItem(it)
+        }
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: s.isFlipped ? s.bounds.height + 4 : -4), in: s)
+    }
+
+    @objc func pickHeadphone(_ it: NSMenuItem) {
+        guard it.tag < searchResults.count else { return }
+        let e = searchResults[it.tag]
+        flash("Carico \(e.n)…")
+        catalog.profile(e) { [weak self] p in
+            guard let self = self else { return }
+            guard let p = p else { self.flash("Profilo non scaricato: controlla internet."); return }
+            self.profile = p
+            self.refreshDSP(); self.saveState()
+            self.flash("Profilo: \(e.n)")
+        }
+    }
+
+    // MARK: stato
+
+    var flashText: String?
+    var flashUntil = Date.distantPast
+    func flash(_ s: String) { flashText = s; flashUntil = Date().addingTimeInterval(4); tick() }
+
+    func tick() {
+        let lat = audio.latencyMs
+        latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", lat) : ""
+        var color = Theme.green
+        var text: String
+        if let f = flashText, Date() < flashUntil {
+            text = f
+        } else if let e = errorText {
+            text = e; color = Theme.red
+        } else if audio.running {
+            let cb = audio.callbacks
+            let moving = cb != lastCallbacks
+            lastCallbacks = cb
+            let peak = audio.takePeak()
+            silentTicks = peak > 0.0001 ? 0 : silentTicks + 1
+            let khz = audio.sampleRate / 1000
+            var parts = [eqOn ? "In funzione" : "EQ spento: suono originale", String(format: khz.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f kHz" : "%.1f kHz", khz)]
+            parts.append(audio.overloads == 0 ? "nessun fermo" : "fermi: \(audio.overloads)")
+            parts.append(silentTicks > 4 ? "nessun suono in ingresso" : "segnale")
+            text = parts.joined(separator: " · ")
+            if !moving { text = "Audio fermo: riavvio…"; color = Theme.amber; scheduleRestart() }
+            else if audio.overloads > 0 { color = Theme.amber }
+        } else {
+            text = "Fermo"; color = Theme.amber
+        }
+        statusLabel.stringValue = text
+        statusDot.textColor = color
+    }
+
+    func loadState() {
+        if let g = d.array(forKey: "gains") as? [Double], g.count == 31 { gains = g }
+        level = d.double(forKey: "level")
+        eqOn = d.object(forKey: "eqOn") as? Bool ?? true
+        outputUID = d.string(forKey: "outputUID")
+        if let data = d.data(forKey: "profile"), let p = try? JSONDecoder().decode(Profile.self, from: data) { profile = p }
+    }
+
+    func saveState() {
+        d.set(gains, forKey: "gains")
+        d.set(level, forKey: "level")
+        d.set(eqOn, forKey: "eqOn")
+        d.set(try? JSONEncoder().encode(profile), forKey: "profile")
+    }
+
+    // MARK: finestra
+
+    func buildMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem(); main.addItem(appItem)
+        let am = NSMenu()
+        am.addItem(withTitle: "Informazioni su EQPec", action: #selector(about), keyEquivalent: "").target = self
+        am.addItem(.separator())
+        am.addItem(withTitle: "Nascondi EQPec", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        am.addItem(withTitle: "Esci da EQPec", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = am
+        let editItem = NSMenuItem(); main.addItem(editItem)
+        let em = NSMenu(title: "Modifica")
+        em.addItem(withTitle: "Taglia", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        em.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        em.addItem(withTitle: "Incolla", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        em.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = em
+        NSApp.mainMenu = main
+    }
+
+    @objc func about() {
+        let a = NSAlert()
+        a.messageText = "EQPec \(appVersion)"
+        a.informativeText = "Equalizzatore nativo per macOS.\nProfili cuffie: AutoEQ di Jaakko Pasanen (licenza MIT)."
+        a.runModal()
+    }
+
+    func buildWindow() {
+        let W: CGFloat = 1040, H: CGFloat = 600
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: W, height: H), styleMask: [.titled, .closable, .miniaturizable],
+                          backing: .buffered, defer: false)
+        window.title = "EQPec"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Theme.bg
+        window.titlebarAppearsTransparent = true
+        window.delegate = self
+        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        window.contentView = v
+        func put(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+            view.frame = NSRect(x: x, y: y, width: w, height: h); v.addSubview(view)
+        }
+        // intestazione
+        put(label("EQPec", 30, Theme.text, weight: .thin), 30, 12, 120, 40)
+        put(label("equalizzatore", 12), 130, 27, 120, 18)
+        let pill = PanelView(); pill.radius = 18; pill.stroke = Theme.line
+        put(pill, 300, 14, 540, 36)
+        put(label("Ingresso", 11), 320, 24, 56, 16)
+        put(inputName, 378, 22, 120, 20)
+        put(label("→", 14), 502, 21, 20, 20)
+        put(label("Uscita", 11), 526, 24, 44, 16)
+        outputPopup.isBordered = false
+        outputPopup.font = Theme.font(13, .regular)
+        outputPopup.target = self; outputPopup.action = #selector(outputPicked(_:))
+        put(outputPopup, 570, 19, 210, 26)
+        put(latencyLabel, 770, 24, 58, 16)
+        power.onToggle = { [weak self] on in self?.eqOn = on; self?.refreshDSP(); self?.saveState() }
+        put(power, W - 92, 10, 64, 70)
+        // grafico e bande
+        put(graph, 32, 80, 768, 212)
+        put(label("31 bande", 11), 32, 300, 100, 16)
+        put(textButton("Azzera", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
+        sliders.onChange = { [weak self] i, g in
+            guard let self = self else { return }
+            self.gains[i] = g
+            eqc_set_graphic(self.audio.dsp, self.gains)
+            var out = [Double](repeating: 0, count: self.graph.freqs.count)
+            eqc_response(self.audio.dsp, self.graph.freqs, &out, Int32(out.count))
+            self.graph.response = out
+        }
+        sliders.onEnd = { [weak self] in self?.saveState() }
+        put(sliders, 32, 316, 768, 222)
+        // livello
+        dial.onChange = { [weak self] v in
+            guard let self = self else { return }
+            self.level = v
+            eqc_set_level(self.audio.dsp, v)
+            self.saveState()
+        }
+        put(dial, 820, 104, 200, 210)
+        put(label("Livello", 11, align: .center), 820, 318, 200, 16)
+        put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 890, 336, 60, 18)
+        // preset
+        put(label("Preset e cuffie", 11), 840, 372, 170, 16)
+        presetPopup.font = Theme.font(12, .regular)
+        put(presetPopup, 836, 390, 176, 28)
+        let imp = NSButton(title: "Importa", target: self, action: #selector(importPreset)); imp.bezelStyle = .rounded
+        let sav = NSButton(title: "Salva", target: self, action: #selector(savePreset)); sav.bezelStyle = .rounded
+        put(imp, 836, 424, 88, 28)
+        put(sav, 924, 424, 88, 28)
+        search.placeholderString = "Cerca cuffia e premi Invio"
+        search.sendsWholeSearchString = true
+        search.target = self; search.action = #selector(searchHeadphone(_:))
+        put(search, 840, 466, 168, 24)
+        put(label("\(catalog.entries.count) modelli AutoEQ", 10), 842, 494, 168, 14)
+        // piede
+        let sep = PanelView(); sep.fill = Theme.c(30, 31, 34); sep.radius = 0
+        put(sep, 0, 552, W, 1)
+        put(statusDot, 30, 568, 14, 16)
+        put(statusLabel, 46, 568, 540, 16)
+        put(label("Ritardo", 11, align: .right), 600, 568, 70, 16)
+        for (n, _) in Self.latencyChoices { latencyPopup.addItem(withTitle: n) }
+        latencyPopup.selectItem(at: min(2, max(0, d.object(forKey: "latency") == nil ? 1 : d.integer(forKey: "latency"))))
+        if d.object(forKey: "latency") == nil { d.set(1, forKey: "latency") }
+        latencyPopup.font = Theme.font(11, .regular)
+        latencyPopup.controlSize = .small
+        latencyPopup.target = self; latencyPopup.action = #selector(latencyPicked(_:))
+        put(latencyPopup, 676, 563, 100, 24)
+        put(label("Profili cuffie AutoEQ (MIT) · v\(appVersion)", 10, align: .right), 790, 569, 220, 14)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+// MARK: test automatico (GitHub Actions): EQPec --selftest-audio "BlackHole 16ch"
+
+func runAudioSelfTest(outputName: String) -> Int32 {
+    let a = AudioEngine()
+    a.manageSystemOutput = false
+    let devs = AudioDevice.all()
+    print("Dispositivi:", devs.map { "\($0.name) [in \($0.inputs) out \($0.outputs) t \($0.transport)]" })
+    let out = devs.first { $0.name.contains(outputName) }
+    print("BlackHole ingresso:", AudioDevice.blackHole()?.name ?? "-", " uscita:", out?.name ?? "-")
+    // per il test anche un BlackHole puo' fare da uscita
+    if let err = a.startForTest(outputUID: out?.uid) { print("ERRORE:", err); return 1 }
+    var g = [Double](repeating: 0, count: 31); g[17] = 6
+    for _ in 0..<30 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        eqc_set_graphic(a.dsp, g); g[17] = -g[17]
+    }
+    let cb = a.callbacks
+    print(String(format: "callback: %lu  fermi: %d  ritardo: %.1f ms  rate: %.0f  buffer: %u", cb, a.overloads, a.latencyMs, a.sampleRate, a.bufferFrames))
+    a.stop(restoreTo: nil)
+    return cb > 50 ? 0 : 2
+}
+
+extension AudioEngine {
+    func startForTest(outputUID: String?) -> String? { testMode = true; defer { testMode = false }; return start(outputUID: outputUID) }
+}

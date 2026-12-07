@@ -1,0 +1,35 @@
+#!/bin/bash
+# Crea EQPec.app (binario universale Intel + Apple Silicon) e EQPec-<versione>.dmg
+set -euo pipefail
+cd "$(dirname "$0")/.."
+VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
+swift build -c release --arch arm64 --arch x86_64
+BIN=.build/apple/Products/Release/EQPec
+lipo -info "$BIN"
+APP=dist/EQPec.app
+rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/EQPec"
+cp -R Resources/* "$APP/Contents/Resources/"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>EQPec</string>
+  <key>CFBundleDisplayName</key><string>EQPec</string>
+  <key>CFBundleIdentifier</key><string>it.eqpec.nativo</string>
+  <key>CFBundleExecutable</key><string>EQPec</string>
+  <key>CFBundleIconFile</key><string>EQPec</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$VER</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key><string>EQPec ascolta l'audio che arriva da BlackHole per equalizzarlo. Non registra niente.</string>
+</dict></plist>
+PLIST
+codesign --force --deep --sign - "$APP"
+codesign --verify --verbose "$APP"
+mkdir -p dist/dmg && cp -R "$APP" dist/dmg/ && ln -s /Applications dist/dmg/Applicazioni
+hdiutil create -volname "EQPec $VER" -srcfolder dist/dmg -ov -format UDZO "dist/EQPec-$VER.dmg"
+echo "dist/EQPec-$VER.dmg"

@@ -1,0 +1,28 @@
+{
+  "name": "V-Shape",
+  "preamp_db": -5,
+  "bypass": false,
+  "bands": [
+    {
+      "type": "lowshelf",
+      "freq": 100,
+      "gain": 5,
+      "q": 0.7,
+      "enabled": true
+    },
+    {
+      "type": "peaking",
+      "freq": 1000,
+      "gain": -2,
+      "q": 0.7,
+      "enabled": true
+    },
+    {
+      "type": "highshelf",
+      "freq": 8000,
+      "gain": 4,
+      "q": 0.7,
+      "enabled": true
+    }
+  ]
+}

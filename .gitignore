@@ -1,0 +1,4 @@
+.build/
+dist/
+*.o
+core_test

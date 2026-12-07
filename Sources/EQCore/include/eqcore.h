@@ -1,0 +1,48 @@
+// EQPec core DSP - API C usabile da Swift (e in futuro da Windows/Linux/DACsim).
+// Regole: eqc_process gira nel thread audio e non blocca e non alloca mai.
+#ifndef EQCORE_H
+#define EQCORE_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EQC_BANDS 31
+#define EQC_MAX_PARAM 20
+
+typedef enum { EQC_PEAK = 0, EQC_LOWSHELF = 1, EQC_HIGHSHELF = 2 } eqc_type;
+
+typedef struct {
+    int type;        // eqc_type
+    double freq;     // Hz
+    double gain;     // dB
+    double q;
+    int enabled;
+} eqc_filter;
+
+typedef struct eqc_engine eqc_engine;
+
+eqc_engine *eqc_create(double sample_rate);
+void eqc_destroy(eqc_engine *e);
+
+// Thread interfaccia: preparano i parametri e li pubblicano senza lock.
+void eqc_set_sample_rate(eqc_engine *e, double sample_rate);
+void eqc_set_graphic(eqc_engine *e, const double gains_db[EQC_BANDS]);
+void eqc_set_param(eqc_engine *e, const eqc_filter *filters, int count, double profile_preamp_db);
+void eqc_set_level(eqc_engine *e, double level_db);
+void eqc_set_bypass(eqc_engine *e, int bypass);
+double eqc_band_freq(int band);
+
+// Risposta (dB) della curva attuale alle frequenze date: per il grafico.
+void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
+// Picco piu' alto della curva (dB): per suggerire il Livello.
+double eqc_peak_gain(eqc_engine *e);
+
+// Thread audio: stereo, non interleaved. in e out possono coincidere.
+void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL, float *outR, int frames);
+// Numero di campioni limitati dalla protezione (contatore, letto dall'interfaccia).
+unsigned long eqc_clip_count(eqc_engine *e);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
