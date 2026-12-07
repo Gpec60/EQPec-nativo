@@ -19,6 +19,30 @@ static double tone(eqc_engine *e, double f, float amp = 0.1f) {
 int main() {
     eqc_engine *e = eqc_create(48000);
     CHECK(fabs(tone(e, 1000)) < 0.01, "piatto non trasparente");
+    // EQ piatto: uscita identica all'ingresso, campione per campione (rumore + musica finta)
+    {
+        for (double fs : {44100.0, 48000.0}) {
+            eqc_engine *f = eqc_create(fs);
+            const int N = 44100; std::vector<float> L(N), R(N), L0, R0;
+            unsigned x = 1;
+            for (int i = 0; i < N; i++) { x = x * 1664525u + 1013904223u; L[i] = ((x >> 9) / 8388608.0f - 1) * 0.5f + 0.3f * (float)sin(i * 0.01); R[i] = -L[i] * 0.7f; }
+            L0 = L; R0 = R;
+            for (int i = 0; i < N; i += 300) eqc_process(f, &L[i], &R[i], &L[i], &R[i], N - i < 300 ? N - i : 300);
+            double maxd = 0; for (int i = 0; i < N; i++) maxd = fmax(maxd, fmax(fabs(L[i] - L0[i]), fabs(R[i] - R0[i])));
+            CHECK(maxd == 0, "piatto a %.0f Hz non identico: diff %.3g", fs, maxd);
+            double fr[6] = {20, 50, 100, 1000, 10000, 20000}, o[6]; eqc_response(f, fr, o, 6);
+            for (int k = 0; k < 6; k++) CHECK(fabs(o[k]) < 1e-9, "risposta piatta %.0f Hz = %.3g dB", fr[k], o[k]);
+            // bande mosse e poi rimesse a 0: torna identico
+            double g[EQC_BANDS] = {0}; g[2] = 8; g[5] = 6; eqc_set_graphic(f, g);
+            for (int i = 0; i < N; i += 300) eqc_process(f, &L0[i], &R0[i], &L0[i], &R0[i], N - i < 300 ? N - i : 300);
+            for (double &v : g) v = 0; eqc_set_graphic(f, g); eqc_set_level(f, 0);
+            std::vector<float> a(4800, 0.25f), b(4800, -0.25f), a0 = a;
+            for (int r = 0; r < 20; r++) { a = a0; b = a0; for (auto &v : b) v = -v; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 4800); }
+            double md = 0; for (size_t i = 0; i < a.size(); i++) md = fmax(md, fabs(a[i] - a0[i]));
+            CHECK(md < 1e-6, "dopo il reset non torna identico: %.3g", md);
+            eqc_destroy(f);
+        }
+    }
     double g[EQC_BANDS] = {0}; g[17] = 6;  // 1 kHz +6
     eqc_set_graphic(e, g);
     double t = tone(e, 1000); CHECK(fabs(t - 6) < 0.3, "1k +6 -> %.2f", t);

@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.2"
+let appVersion = "0.1.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -110,10 +110,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var saved = d.dictionary(forKey: "originalVolumes") as? [String: Float] ?? [:]
             if saved[out.uid] == nil { saved[out.uid] = v; d.set(saved, forKey: "originalVolumes") }
         }
-        let want = Float(d.object(forKey: "vol_" + out.uid) as? Double ?? 0.8)
+        let want = Float(d.object(forKey: "vol_" + out.uid) as? Double ?? 1.0)
         let ok = out.setHwVolume(want)
         volSlider.isEnabled = ok
         volSlider.doubleValue = Double(ok ? want : 1)
+        if let real = out.hwVolume, ok { Log.write("volume letto dopo: \(real)") }
         volLabel.stringValue = ok ? "\(Int((want * 100).rounded()))%" : "fisso"
         Log.write("volume uscita \(out.name): prima \(originalVolumes[out.uid] ?? -1), ora \(want) (\(ok ? "ok" : "non regolabile"))")
         // BlackHole sempre al massimo? No: lasciamo i tasti del Mac all'utente, ma lo avvisiamo se e' basso.
@@ -219,7 +220,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         rebuildPresetMenu()
     }
 
-    @objc func resetBands() { gains = [Double](repeating: 0, count: 31); refreshDSP(); saveState() }
+    /// Reset: tutto piatto (bande a 0, nessun profilo, Livello 0). Suono identico all'originale.
+    @objc func resetBands() {
+        gains = [Double](repeating: 0, count: 31); profile = .none; level = 0; eqOn = true
+        refreshDSP(); saveState(); flash("Reset: EQ piatto, suono originale")
+    }
 
     /// Livello automatico: abbassa quanto la curva sale sopra 0 dB (niente distorsione).
     @objc func autoLevel() {
@@ -238,7 +243,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
             it.target = self; it.representedObject = obj; m.addItem(it)
         }
-        add("Nessun profilo", #selector(clearProfile))
+        add("Reset (tutto piatto)", #selector(clearProfile))
         m.addItem(.separator())
         for u in Presets.builtIn { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
         let user = Presets.user
@@ -251,7 +256,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         presetPopup.menu = m
     }
 
-    @objc func clearProfile() { profile = .none; refreshDSP(); saveState() }
+    @objc func clearProfile() { resetBands() }
     @objc func showPresetFolder() { NSWorkspace.shared.open(Presets.userDir) }
 
     @objc func pickPreset(_ it: NSMenuItem) {
@@ -261,9 +266,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func apply(file u: URL) {
         guard let (p, g) = Presets.load(u) else { flash("File non riconosciuto."); return }
+        // un preset sostituisce tutto: bande, profilo e Livello
         profile = p
-        if let g = g { gains = g }
+        gains = g ?? [Double](repeating: 0, count: 31)
+        level = 0
         refreshDSP(); saveState()
+        flash("Preset: \(p.name)")
     }
 
     @objc func importPreset() {
@@ -314,6 +322,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard let self = self else { return }
             guard let p = p else { self.flash("Profilo non scaricato: controlla internet."); return }
             self.profile = p
+            self.gains = [Double](repeating: 0, count: 31)
+            self.level = 0
             self.refreshDSP(); self.saveState()
             self.flash("Profilo: \(e.n)")
         }
@@ -466,7 +476,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // grafico e bande
         put(graph, 32, 80, 768, 212)
         put(label("31 bande", 11), 32, 300, 100, 16)
-        put(textButton("Azzera", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
+        put(textButton("Reset", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }
             self.gains[i] = g
