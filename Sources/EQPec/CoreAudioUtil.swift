@@ -71,7 +71,9 @@ struct AudioDevice: Equatable {
     let outputs: Int
     let transport: UInt32
 
-    var isBlackHole: Bool { name.lowercased().contains("blackhole") }
+    /// dispositivo "ponte": BlackHole oppure il driver EQPec (EQPec 2ch)
+    var isBlackHole: Bool { name.lowercased().contains("blackhole") || isEQPecDriver }
+    var isEQPecDriver: Bool { uid.hasPrefix("EQPec") && uid.hasSuffix("_UID") }
     var isOurs: Bool { uid.hasPrefix("com.eqpec.") }
     var isBluetooth: Bool {
         transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
@@ -97,10 +99,13 @@ struct AudioDevice: Equatable {
 
     static func byUID(_ uid: String) -> AudioDevice? { all().first { $0.uid == uid } }
 
+    /// Il ponte da usare: il driver EQPec se c'e', altrimenti BlackHole 2ch.
     static func blackHole() -> AudioDevice? {
-        let bh = all().filter { $0.isBlackHole && $0.inputs > 0 }
-        return bh.first { $0.name.contains("2ch") } ?? bh.first
+        let bh = all().filter { $0.isBlackHole && $0.inputs > 0 && !$0.isHiddenMirror }
+        return bh.first { $0.isEQPecDriver } ?? bh.first { $0.name.contains("2ch") } ?? bh.first
     }
+    var isHiddenMirror: Bool { uid.contains("_2_UID") }
+    static var driverInstalled: Bool { FileManager.default.fileExists(atPath: "/Library/Audio/Plug-Ins/HAL/EQPec.driver") }
 
     static func defaultOutput() -> AudioDeviceID {
         CA.get(CA.system, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, AudioDeviceID(0))

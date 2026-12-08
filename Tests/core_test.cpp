@@ -84,6 +84,39 @@ int main() {
     for (int i = 0; i < 375 * 10; i++) eqc_process(e, L.data(), R.data(), L.data(), R.data(), 128);
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     printf("10 s di audio elaborati in %.1f ms (%.2f%% di un core)\n", ms, ms / 100.0);
+    // limitatori: un segnale a +6 dBFS non deve mai superare 0 dBFS; sotto soglia restano trasparenti
+    {
+        const char *names[5] = {"spento", "morbido", "true-peak", "valvolare", "nastro"};
+        for (int ty = 1; ty <= 4; ty++) {
+            eqc_engine *f = eqc_create(48000);
+            eqc_set_limiter(f, ty, -1.0);
+            eqc_set_level(f, 6);
+            const int N = 48000; std::vector<float> L(N), R(N);
+            for (int i = 0; i < N; i++) L[i] = R[i] = 0.9f * (float)sin(2 * M_PI * 997 * i / 48000);
+            for (int i = 0; i < N; i += 256) eqc_process(f, &L[i], &R[i], &L[i], &R[i], N - i < 256 ? N - i : 256);
+            double mx = 0; for (int i = 4800; i < N; i++) mx = fmax(mx, fabs(L[i]));
+            printf("limitatore %-10s: picco %.2f dBFS, clip %lu\n", names[ty], 20 * log10(mx), eqc_hard_clips(f));
+            CHECK(eqc_hard_clips(f) == 0, "%s: clip", names[ty]);
+            CHECK(mx <= 1.0, "%s oltre 0 dBFS", names[ty]);
+            // sotto soglia: true-peak e morbido identici (ritardati di 64 nel true-peak), saturatori quasi
+            eqc_set_level(f, 0);
+            std::vector<float> a(9600), b(9600);
+            for (int i = 0; i < 9600; i++) a[i] = 0.05f * (float)sin(2 * M_PI * 440 * i / 48000);
+            std::vector<float> a0 = a; b = a;
+            for (int r = 0; r < 12; r++) { a = a0; b = a0; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 9600); }
+            double err = 0; int dl = ty == 2 ? 64 : 0;
+            for (int i = 2000; i < 9600; i++) err = fmax(err, fabs(a[i] - a0[i - dl]));
+            printf("   a -26 dBFS differenza max %.4f\n", err);
+            CHECK(err < (ty >= 3 ? 0.002 : 1e-6), "%s non trasparente sotto soglia: %.4f", names[ty], err);
+            eqc_destroy(f);
+        }
+        eqc_engine *f = eqc_create(48000);
+        eqc_set_presence(f, 4);
+        double fr[3] = {3000, 100, 15000}, o[3]; eqc_response(f, fr, o, 3);
+        printf("presenza +4: 3 kHz %.1f dB, 100 Hz %.1f, 15 kHz %.1f\n", o[0], o[1], o[2]);
+        CHECK(fabs(o[0] - 4) < 0.1 && fabs(o[1]) < 0.3, "presenza");
+        eqc_destroy(f);
+    }
     eqc_destroy(e);
     printf(fails ? "%d prove fallite\n" : "tutte le prove passate\n", fails);
     return fails ? 1 : 0;

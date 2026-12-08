@@ -10,6 +10,9 @@ APP=dist/EQPec.app
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/EQPec"
 cp -R Resources/* "$APP/Contents/Resources/"
+scripts/make_driver.sh
+mkdir -p dist/drv && mv dist/EQPec.driver dist/drv/
+cp -R dist/drv/EQPec.driver "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,5 +34,7 @@ PLIST
 codesign --force --deep --sign - "$APP"
 codesign --verify --verbose "$APP"
 mkdir -p dist/dmg && cp -R "$APP" dist/dmg/ && ln -s /Applications dist/dmg/Applicazioni
+cp scripts/Disinstalla_driver_EQPec.command dist/dmg/
+chmod +x dist/dmg/Disinstalla_driver_EQPec.command
 hdiutil create -volname "EQPec $VER" -srcfolder dist/dmg -ov -format UDZO "dist/EQPec-$VER.dmg"
 echo "dist/EQPec-$VER.dmg"

@@ -24,6 +24,18 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
+      - name: Prova del driver EQPec (installa, ascolta, disinstalla)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          sudo cp -R dist/EQPec.app/Contents/Resources/EQPec.driver /Library/Audio/Plug-Ins/HAL/
+          sudo xattr -cr /Library/Audio/Plug-Ins/HAL/EQPec.driver
+          sudo chown -R root:wheel /Library/Audio/Plug-Ins/HAL/EQPec.driver
+          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod || sudo killall coreaudiod
+          sleep 6
+          system_profiler SPAudioDataType | grep -iE "eqpec|blackhole" || true
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
+          sudo rm -rf /Library/Audio/Plug-Ins/HAL/EQPec.driver
       - uses: actions/upload-artifact@v4
         with:
           name: EQPec-dmg

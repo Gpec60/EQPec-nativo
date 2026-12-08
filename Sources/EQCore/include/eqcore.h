@@ -30,6 +30,12 @@ void eqc_set_graphic(eqc_engine *e, const double gains_db[EQC_BANDS]);
 void eqc_set_param(eqc_engine *e, const eqc_filter *filters, int count, double profile_preamp_db);
 void eqc_set_level(eqc_engine *e, double level_db);
 void eqc_set_bypass(eqc_engine *e, int bypass);
+// Limitatore: 0 spento, 1 morbido, 2 true-peak con anticipo (1,3 ms, trasparente), 3 valvolare, 4 nastro.
+// soglia in dBFS (-12..0): sopra la soglia il limitatore lavora.
+enum { EQC_LIM_OFF = 0, EQC_LIM_SOFT = 1, EQC_LIM_TRUEPEAK = 2, EQC_LIM_TUBE = 3, EQC_LIM_TAPE = 4 };
+void eqc_set_limiter(eqc_engine *e, int type, double threshold_db);
+// Presenza: campana larga attorno a 3 kHz (voci, strumenti "davanti"), -6..+6 dB.
+void eqc_set_presence(eqc_engine *e, double db);
 double eqc_band_freq(int band);
 
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.

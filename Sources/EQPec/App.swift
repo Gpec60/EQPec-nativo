@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.2.0"
+let appVersion = "0.3.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -53,6 +53,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let qChoices: [(String, Double)] = [("Q 0.7 · molto largo", 0.7), ("Q 1.0 · largo", 1.0), ("Q 1.4 · medio", 1.4),
                                                ("Q 2.0", 2.0), ("Q 3.0 · stretto", 3.0), ("Q 4.3 · una banda", 4.3)]
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    let presSlider = NSSlider(value: 0, minValue: -6, maxValue: 6, target: nil, action: nil)
+    let presLabel = label("0 dB", 11, Theme.dim, align: .right)
+    let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    static let limChoices = ["Limitatore spento", "Limitatore morbido", "True-peak (trasparente)", "Valvolare", "Nastro"]
+    let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
+    let thrLabel = label("", 11, Theme.dim, align: .right)
+    let driverButton = NSButton(title: "", target: nil, action: nil)
     let volLabel = label("", 11, Theme.dim, align: .right)
     var originalVolumes: [String: Float] = [:]
     var searchResults: [HeadphoneCatalog.Entry] = []
@@ -116,6 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             applyOutputVolume()
         }
         refreshOutputs()
+        refreshDriver()
         applySetup()
         tick()
     }
@@ -267,6 +275,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_param(audio.dsp, &cf, Int32(cf.count), cur.profile.preamp)
         eqc_set_level(audio.dsp, cur.level)
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
+        eqc_set_presence(audio.dsp, cur.presence)
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
+        presSlider.doubleValue = cur.presence
+        presLabel.stringValue = Self.dbText(cur.presence)
+        limPopup.selectItem(at: max(0, min(4, cur.limType)))
+        thrSlider.doubleValue = cur.limThr
+        thrLabel.stringValue = Self.dbText(cur.limThr)
+        thrSlider.isEnabled = cur.limType != 0
         refreshCurve()
         sliders.gains = cur.gains
         let layout = max(0, min(2, cur.layout))
@@ -283,6 +299,110 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var out = [Double](repeating: 0, count: graph.freqs.count)
         eqc_response(audio.dsp, graph.freqs, &out, Int32(out.count))
         graph.response = out
+    }
+
+    static func dbText(_ v: Double) -> String {
+        (abs(v) < 0.05 ? "0" : String(format: v > 0 ? "+%.1f" : "%.1f", v)).replacingOccurrences(of: "-", with: "−") + " dB"
+    }
+
+    /// Presenza: campana larga a 3 kHz (voci e strumenti piu' "davanti" o piu' morbidi).
+    @objc func presenceMoved(_ s: NSSlider) {
+        cur.presence = (s.doubleValue * 2).rounded() / 2
+        eqc_set_presence(audio.dsp, cur.presence)
+        presLabel.stringValue = Self.dbText(cur.presence)
+        refreshCurve(); saveState()
+    }
+
+    @objc func limiterPicked(_ s: NSPopUpButton) {
+        cur.limType = s.indexOfSelectedItem
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
+        thrSlider.isEnabled = cur.limType != 0
+        saveState()
+        let info = ["Nessuna protezione: oltre 0 dB il suono si taglia (clip).",
+                    "Morbido: abbassa solo i picchi oltre la soglia.",
+                    "True-peak: guarda avanti 1,3 ms e anche fra un campione e l'altro. Il più pulito.",
+                    "Valvolare: sopra la soglia arrotonda come una valvola (un po' di calore).",
+                    "Nastro: sopra la soglia comprime dolce come un registratore a nastro."]
+        flash(info[cur.limType])
+    }
+
+    @objc func thresholdMoved(_ s: NSSlider) {
+        cur.limThr = (s.doubleValue * 2).rounded() / 2
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
+        thrLabel.stringValue = Self.dbText(cur.limThr)
+        saveState()
+    }
+
+    // MARK: driver EQPec
+
+    func refreshDriver() {
+        let on = AudioDevice.driverInstalled
+        let title = on ? "EQPec · Disinstalla" : (AudioDevice.blackHole()?.name ?? "BlackHole") + " · Installa EQPec"
+        driverButton.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: Theme.ink, .font: Theme.font(12, .regular)])
+    }
+
+    @objc func driverClicked() {
+        if AudioDevice.driverInstalled { uninstallDriver() } else { installDriver() }
+    }
+
+    /// Esegue un comando come amministratore (il Mac chiede la password).
+    func runAsAdmin(_ cmd: String) -> Bool {
+        let esc = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        var err: NSDictionary?
+        NSAppleScript(source: "do shell script \"\(esc)\" with administrator privileges")?.executeAndReturnError(&err)
+        if let e = err { Log.write("admin: \(e)") }
+        return err == nil
+    }
+
+    @objc func installDriver() {
+        guard let src = Bundle.main.resourceURL?.appendingPathComponent("EQPec.driver").path,
+              FileManager.default.fileExists(atPath: src) else { flash("Driver non trovato dentro l'app."); return }
+        let a = NSAlert()
+        a.messageText = "Installare il driver audio EQPec?"
+        a.informativeText = "Prende il posto di BlackHole (che resta installato come ripiego). Il Mac chiede la password e l'audio si ferma 2-3 secondi. Si toglie quando vuoi con Disinstalla."
+        a.addButton(withTitle: "Installa"); a.addButton(withTitle: "Annulla")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let dst = "/Library/Audio/Plug-Ins/HAL/EQPec.driver"
+        let cmd = "rm -rf '\(dst)' && mkdir -p /Library/Audio/Plug-Ins/HAL && cp -R '\(src)' '\(dst)' && xattr -cr '\(dst)' && chown -R root:wheel '\(dst)' && (launchctl kickstart -kp system/com.apple.audio.coreaudiod || killall coreaudiod)"
+        if runAsAdmin(cmd) {
+            Log.write("driver EQPec installato")
+            flash("Driver EQPec installato: l'audio riparte tra un attimo")
+            waitForDriver(present: true)
+        } else {
+            flash("Installazione annullata")
+        }
+        refreshDriver()
+    }
+
+    @objc func uninstallDriver() {
+        let a = NSAlert()
+        a.messageText = "Togliere il driver audio EQPec?"
+        a.informativeText = "EQPec tornerà a usare BlackHole. Il Mac chiede la password e l'audio si ferma 2-3 secondi."
+        a.addButton(withTitle: "Disinstalla"); a.addButton(withTitle: "Annulla")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        // prima rimetto l'uscita vera, cosi' il Mac non resta senza suono
+        if let uid = outputUID, let dev = AudioDevice.byUID(uid) { AudioDevice.setDefaultOutput(dev.id) }
+        let cmd = "rm -rf /Library/Audio/Plug-Ins/HAL/EQPec.driver && (launchctl kickstart -kp system/com.apple.audio.coreaudiod || killall coreaudiod)"
+        if runAsAdmin(cmd) {
+            Log.write("driver EQPec tolto")
+            flash("Driver EQPec tolto: torno a BlackHole")
+            waitForDriver(present: false)
+        }
+        refreshDriver()
+    }
+
+    /// Dopo il riavvio dell'audio del Mac aspetto che il driver compaia (o sparisca) e riparto.
+    func waitForDriver(present: Bool, tries: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let has = AudioDevice.all().contains { $0.isEQPecDriver }
+            if has == present || tries > 15 {
+                if present && !has { self.errorText = "Il driver EQPec non si è attivato: premi Disinstalla, EQPec usa BlackHole"; Log.write("driver non visto dopo l'installazione") }
+                self.refreshDriver()
+                if self.powered { self.startAudio() }
+            } else {
+                self.waitForDriver(present: present, tries: tries + 1)
+            }
+        }
     }
 
     @objc func bandsPicked(_ s: NSPopUpButton) {
@@ -306,8 +426,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Reset: tutto piatto (bande a 0, nessun profilo, Livello 0). Suono identico all'originale.
     @objc func resetBands() {
-        let keep = (cur.qIndex, cur.layout)
-        cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1
+        let keep = (cur.qIndex, cur.layout, cur.limType, cur.limThr)
+        cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1; cur.limType = keep.2; cur.limThr = keep.3
         applySetup(); saveState(); flash("Reset: EQ piatto, suono originale")
     }
 
@@ -529,7 +649,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else if !audio.outputMapped {
             text = "Uscita \(outName) non trovata nel collegamento."; color = Theme.red
         } else if !macOnBH {
-            text = "L'uscita del Mac non è BlackHole: Preferenze di Sistema › Suono › Uscita › BlackHole 2ch"; color = Theme.amber
+            text = "L'uscita del Mac non è \(bh?.name ?? "BlackHole"): Preferenze di Sistema › Suono › Uscita › \(bh?.name ?? "BlackHole 2ch")"; color = Theme.amber
         } else if let b = bh, b.isMuted || (b.outputVolume ?? 1) < 0.02 {
             text = "Volume del Mac a zero: alzalo coi tasti volume"; color = Theme.amber
         } else if silentTicks > 4 {
@@ -666,6 +786,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         au.addItem(withTitle: "Bypass", action: #selector(toggleBypass), keyEquivalent: "b").target = self
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
         au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
+        au.addItem(.separator())
+        au.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
+        au.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
         audioItem.submenu = au
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let vm = NSMenu(title: "Vista")
@@ -746,6 +869,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(outputPopup, 446, 52, 240, 26, in: head)
         put(label("RITARDO", 9, Theme.inkDim), 704, 38, 100, 12, in: head)
         put(latencyLabel, 704, 56, 80, 18, in: head)
+        put(label("PONTE", 9, Theme.inkDim), 792, 38, 120, 12, in: head)
+        driverButton.isBordered = false
+        driverButton.target = self; driverButton.action = #selector(driverClicked)
+        put(driverButton, 788, 52, 150, 24, in: head)
         put(pillOn, W - 150, 40, 118, 36, in: head)
 
         // curva e spettro
@@ -779,37 +906,52 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             eqc_set_level(self.audio.dsp, val)
             self.saveState()
         }
-        put(dial, 846, 124, 200, 172)
-        put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 294, 60, 18)
+        put(dial, 846, 120, 200, 156)
+        put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 274, 60, 18)
 
-        // misure
-        section("Ingresso · Uscita", 830, 324, 240)
-        put(meters, 840, 344, 64, 130)
+        // presenza
+        section("Presenza · 3 kHz", 830, 298, 200)
+        presSlider.target = self; presSlider.action = #selector(presenceMoved(_:))
+        presSlider.controlSize = .small; presSlider.isContinuous = true
+        put(presSlider, 828, 314, 192, 20)
+        put(presLabel, 1020, 316, 50, 16)
+
+        // misure e limitatore
+        section("Ingresso · Uscita", 830, 344, 240)
+        put(meters, 840, 362, 64, 120)
+        popup(limPopup, Self.limChoices)
+        limPopup.target = self; limPopup.action = #selector(limiterPicked(_:))
+        put(limPopup, 908, 360, 164, 24)
+        put(label("Soglia", 11), 912, 390, 44, 16)
+        thrSlider.target = self; thrSlider.action = #selector(thresholdMoved(_:))
+        thrSlider.controlSize = .small; thrSlider.isContinuous = true
+        put(thrSlider, 954, 388, 76, 20)
+        put(thrLabel, 1030, 390, 42, 16)
         limiterBox.radius = 6; limiterBox.fill = Theme.panel
-        put(limiterBox, 914, 344, 156, 24)
-        put(limiterLabel, 924, 348, 140, 16)
-        put(clipLabel, 914, 378, 156, 16)
-        put(peakLabel, 914, 396, 156, 16)
-        put(label("Volume", 11), 914, 424, 60, 16)
-        put(volLabel, 1020, 424, 50, 16)
+        put(limiterBox, 912, 414, 158, 22)
+        put(limiterLabel, 920, 417, 146, 16)
+        put(clipLabel, 912, 442, 158, 16)
+        put(peakLabel, 912, 458, 158, 16)
+        put(label("Volume", 11), 912, 478, 60, 16)
+        put(volLabel, 1020, 478, 50, 16)
         volSlider.target = self; volSlider.action = #selector(volumeMoved(_:))
         volSlider.controlSize = .small
         volSlider.isContinuous = true
-        put(volSlider, 912, 444, 158, 20)
+        put(volSlider, 910, 494, 160, 20)
 
         // preset
-        section("Preset", 830, 490)
+        section("Preset", 830, 524)
         presetPopup.font = Theme.font(12, .regular)
-        put(presetPopup, 826, 506, 248, 28)
+        put(presetPopup, 826, 538, 248, 26)
         for (i, (t, sel)) in [("Salva", #selector(savePreset)), ("Importa", #selector(importPreset)), ("Esporta", #selector(exportPreset))].enumerated() {
             let b = NSButton(title: t, target: self, action: sel); b.bezelStyle = .rounded
-            put(b, 826 + CGFloat(i) * 82, 540, 84, 28)
+            put(b, 826 + CGFloat(i) * 82, 566, 84, 28)
         }
         search.placeholderString = "Cerca cuffia e premi Invio"
         search.sendsWholeSearchString = true
         search.target = self; search.action = #selector(searchHeadphone(_:))
-        put(search, 830, 578, 240, 24)
-        put(label("\(catalog.entries.count) modelli AutoEQ · profilo cuffia + tue bande", 10), 832, 606, 240, 14)
+        put(search, 830, 600, 240, 22)
+        put(label("\(catalog.entries.count) modelli AutoEQ · profilo cuffia + tue bande", 10), 832, 626, 240, 14)
 
         // fascia chiara in basso
         let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0

@@ -31,7 +31,8 @@ private struct PresetFile: Codable {
     var bands: [Filter]?
     var eqpec_nativo: Native?
     struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double]
-                             var level: Double?; var q_index: Int?; var layout: Int? }
+                             var level: Double?; var q_index: Int?; var layout: Int?
+                             var presence: Double?; var lim_type: Int?; var lim_thr: Double? }
 }
 
 /// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
@@ -42,7 +43,24 @@ struct Setup: Codable, Equatable {
     var qIndex = 2
     var layout = 0
     var name = ""
+    var presence = 0.0
+    var limType = 1          // 0 spento, 1 morbido, 2 true-peak, 3 valvolare, 4 nastro
+    var limThr = -0.5        // dBFS
     static let flat = Setup()
+    init() {}
+    // le impostazioni salvate dalle versioni precedenti non hanno tutti i campi
+    init(from dec: Decoder) throws {
+        let c = try dec.container(keyedBy: CodingKeys.self)
+        gains = try c.decodeIfPresent([Double].self, forKey: .gains) ?? gains
+        profile = try c.decodeIfPresent(Profile.self, forKey: .profile) ?? profile
+        level = try c.decodeIfPresent(Double.self, forKey: .level) ?? 0
+        qIndex = try c.decodeIfPresent(Int.self, forKey: .qIndex) ?? 2
+        layout = try c.decodeIfPresent(Int.self, forKey: .layout) ?? 0
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        presence = try c.decodeIfPresent(Double.self, forKey: .presence) ?? 0
+        limType = try c.decodeIfPresent(Int.self, forKey: .limType) ?? 1
+        limThr = try c.decodeIfPresent(Double.self, forKey: .limThr) ?? -0.5
+    }
 }
 
 enum Presets {
@@ -79,6 +97,7 @@ enum Presets {
         let base = url.deletingPathExtension().lastPathComponent
         var st = Setup.flat
         st.qIndex = current.qIndex; st.layout = current.layout
+        st.limType = current.limType; st.limThr = current.limThr
         if url.pathExtension.lowercased() == "json" {
             guard let p = try? JSONDecoder().decode(PresetFile.self, from: data) else { return nil }
             st.name = p.name ?? base
@@ -88,6 +107,9 @@ enum Presets {
                 st.level = n.level ?? 0
                 if let q = n.q_index { st.qIndex = q }
                 if let l = n.layout { st.layout = l }
+                st.presence = n.presence ?? 0
+                if let t = n.lim_type { st.limType = t }
+                if let t = n.lim_thr { st.limThr = t }
                 return st
             }
             let bands = p.bands ?? []
@@ -116,7 +138,8 @@ enum Presets {
         }
         let p = PresetFile(name: st.name, preamp_db: st.profile.preamp + st.level, bypass: false, bands: bands,
                            eqpec_nativo: .init(profile: st.profile.filters, profile_preamp: st.profile.preamp, graphic: st.gains,
-                                               level: st.level, q_index: st.qIndex, layout: st.layout))
+                                               level: st.level, q_index: st.qIndex, layout: st.layout,
+                                               presence: st.presence, lim_type: st.limType, lim_thr: st.limThr))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)
@@ -134,6 +157,7 @@ enum Presets {
             add(f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK", f.freq, f.gain, f.q)
         }
         for (f, g) in zip(isoFreqs, graphicFilters) where abs(g) > 0.01 { add("PK", f, g, q) }
+        if abs(st.presence) > 0.01 { add("PK", 3000, st.presence, 0.7) }
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
