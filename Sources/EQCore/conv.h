@@ -82,6 +82,12 @@ inline IR *make_ir(const FFT &fft, const float *l, const float *r, int len) {
     ir->fft = &fft;
     if (len <= 0 || !l) return ir;
     ir->nch = r ? 2 : 1;
+    // valori non validi nel file: diventano zero
+    std::vector<float> cl(l, l + len), cr;
+    if (r) cr.assign(r, r + len);
+    for (float &v : cl) if (!std::isfinite(v)) v = 0;
+    for (float &v : cr) if (!std::isfinite(v)) v = 0;
+    l = cl.data(); r = r ? cr.data() : nullptr;
     // normalizzazione con una FFT lunga
     int big = 1; while (big < len) big <<= 1; big *= 2;
     FFT fb; fb.init(big);
@@ -93,6 +99,7 @@ inline IR *make_ir(const FFT &fft, const float *l, const float *r, int len) {
         fb.run(t.data(), false);
         for (int i = 0; i <= big / 2; i++) mx = std::fmax(mx, std::abs(t[i]));
     }
+    if (mx < 1e-6) { ir->nch = 1; return ir; }   // risposta muta: niente convoluzione
     double g = 1.0 / mx;
     ir->P = (len + B - 1) / B;
     ir->H.assign((size_t)ir->nch * ir->P * NB, cpx(0, 0));

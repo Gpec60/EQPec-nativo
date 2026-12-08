@@ -74,6 +74,8 @@ void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 double eqc_take_comp_db(eqc_engine *e);
 // guadagno attuale del Livello intelligente (dB)
 double eqc_agc_db(eqc_engine *e);
+// numeri non validi trovati e azzerati: fase (1 filtri, 2 moduli, 3 convoluzione, 4 compressore/livello, 5 limitatore), 0 = niente
+int eqc_take_nan(eqc_engine *e, unsigned long *count);
 // Convoluzione: risposta all'impulso gia' alla frequenza del dispositivo (1 o 2 canali, max 4 s).
 // Thread interfaccia. Ritorna 0 se ok. len 0 = toglie la risposta.
 int eqc_set_ir(eqc_engine *e, const float *left, const float *right, int len);

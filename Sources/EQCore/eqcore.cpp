@@ -7,6 +7,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
+#include <algorithm>
 #include "conv.h"
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
@@ -170,6 +171,7 @@ struct eqc_engine {
     double convFade, cdly[eqconv::B][2]; int cpos;
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
+    std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
 };
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
@@ -311,7 +313,32 @@ static void publish(eqc_engine *e) {
     e->w = old & 3;
 }
 
+// azzera tutti gli stati audio (filtri, moduli, limitatore, convoluzione). Thread audio: niente allocazioni.
+static void reset_state(eqc_engine *e) {
+    std::memset(e->z, 0, sizeof(e->z));
+    for (int i = 0; i < kMaxStages; i++) e->from[i] = e->cur.c[i];
+    e->ramp = 0;
+    std::memset(e->zE, 0, sizeof(e->zE)); std::memset(e->zV, 0, sizeof(e->zV)); std::memset(e->zBM, 0, sizeof(e->zBM));
+    std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
+    std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
+    e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0;
+    e->compEnv = -120; std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
+    e->limGain = 1; e->limHold = 0; std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
+    for (double &v : e->need) v = 1;
+    e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
+    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0;
+    if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
+    std::memset(e->cdly, 0, sizeof(e->cdly));
+    if (e->convCur) {
+        eqconv::IR *c = e->convCur;
+        std::fill(c->fdl.begin(), c->fdl.end(), eqconv::cpx(0, 0));
+        std::memset(c->prev, 0, sizeof(c->prev)); std::memset(c->inb, 0, sizeof(c->inb)); std::memset(c->outb, 0, sizeof(c->outb));
+    }
+}
+
 extern "C" {
+
+int eqc_take_nan(eqc_engine *e, unsigned long *count) { if (count) *count = e->nanCount.load(); return e->nanStage.exchange(0); }
 
 eqc_engine *eqc_create(double fs) {
     eqc_engine *e = new (std::nothrow) eqc_engine();
@@ -334,7 +361,7 @@ eqc_engine *eqc_create(double fs) {
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0; e->ambPos = 0;
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
-    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
+    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
     std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
@@ -507,6 +534,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
     unsigned long clipped = 0, hard = 0;
+    int bad = 0;
     double minLim = 1.0, compMin = 1.0;
 
     for (int t = 0; t < frames; t++) {
@@ -520,7 +548,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
 
         double xs[2], dry[2];
         for (int ch = 0; ch < 2; ch++) {
-            dry[ch] = in[ch][t];
+            dry[ch] = std::isfinite(in[ch][t]) ? in[ch][t] : 0.0;
             double x = dry[ch];
             for (int i = 0; i < p.n; i++) {
                 Coef c = p.c[i];
@@ -537,6 +565,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             }
             xs[ch] = x * e->gainNow;
         }
+        if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 1;
         // moduli: ognuno entra e esce con una dissolvenza di 20 ms (niente click)
         for (int m = 0; m < M_N; m++) {
             if (p.on[m]) { if (e->fx[m] < 1) e->fx[m] = std::fmin(1, e->fx[m] + p.fadeStep); }
@@ -630,6 +659,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double k = 1.0 + e->pG * fx[M_PUNCH];
             xs[0] *= k; xs[1] *= k;
         }
+        if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 2;
         // convoluzione (ritardo di 256 campioni; il diretto viene ritardato uguale)
         if (convTarget > e->convFade) e->convFade = std::fmin(1, e->convFade + p.fadeStep * 2);
         else if (convTarget < e->convFade) e->convFade = std::fmax(0, e->convFade - p.fadeStep * 2);
@@ -645,6 +675,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->cdly[e->cpos][0] = xs[0]; e->cdly[e->cpos][1] = xs[1];
             e->cpos = (e->cpos + 1) % eqconv::B;
         }
+        if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 3;
         // compressore (stereo collegato)
         if (p.comp) {
             double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1]));
@@ -665,6 +696,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double g = agc0 + (agc1 - agc0) * (double)t / frames;
             xs[0] *= g; xs[1] *= g;
         }
+        if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 4;
         // limitatore (stesso guadagno sui due canali: l'immagine stereo non si sposta)
         const int lt = p.limType;
         const double ceil = p.ceil;
@@ -727,8 +759,15 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         for (int ch = 0; ch < 2; ch++) {
             double x = ys[ch];
             if (x > 1.0) { x = 1.0; hard++; } else if (x < -1.0) { x = -1.0; hard++; }
-            out[ch][t] = (float)(wet * x + (1 - wet) * dr[ch]);
+            double o = wet * x + (1 - wet) * dr[ch];
+            if (!std::isfinite(o)) { if (!bad) bad = 5; o = 0; }
+            out[ch][t] = bad ? 0.f : (float)o;
         }
+    }
+    if (bad) {   // numeri non validi: tutto lo stato si azzera e al blocco dopo si riparte (niente silenzio per sempre)
+        reset_state(e);
+        e->nanStage.store(bad, std::memory_order_relaxed);
+        e->nanCount.fetch_add(1, std::memory_order_relaxed);
     }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);
     if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);

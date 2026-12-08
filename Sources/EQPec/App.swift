@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.4.2"
+let appVersion = "0.4.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -851,6 +851,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func tick() {
         eqc_housekeeping(audio.dsp)
         tickAutomatic()
+        var nanCount: UInt = 0
+        let nan = eqc_take_nan(audio.dsp, &nanCount)
+        if nan != 0 {
+            let where_ = ["", "filtri", "moduli DSP", "convoluzione", "compressore / livello", "limitatore"][Int(max(0, min(5, nan)))]
+            Log.write("numeri non validi in \(where_): motore azzerato (volta n. \(nanCount)) | \(dspSummary.stringValue) | Livello \(cur.level)")
+            flash("EQPec si è azzerato da solo (\(where_)): il suono riparte")
+        }
         // diagnosi dei colpi: arrivano gia' dall'ingresso (Musica / driver) o nascono in EQPec?
         if audio.running {
             let ji = audio.jumps(false), jo = audio.jumps(true)
@@ -920,7 +927,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         statusDot.textColor = color
         if Date().timeIntervalSince(lastLog) > 30 {
             lastLog = Date()
-            Log.write("stato: \(text) | callback \(audio.callbacks) | Mac su BlackHole \(macOnBH)")
+            Log.write("stato: \(text) | callback \(audio.callbacks) | Mac su BlackHole \(macOnBH) | Livello \(cur.level) | \(dspSummary.stringValue) | IN \(Self.db(inPk)) OUT \(Self.db(outPk))")
         }
     }
 

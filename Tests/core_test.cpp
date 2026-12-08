@@ -248,6 +248,19 @@ int main() {
         CHECK(before > 5 && maxLim > -1.5, "livello intelligente: attacco forte troppo spinto");
         eqc_destroy(f);
     }
+    // risposta all'impulso con valori non validi o muta: niente numeri non validi, il suono non si blocca
+    {
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
+        std::vector<float> ir(2000, 0.f); ir[0] = NAN; ir[5] = 0.5f; ir[9] = INFINITY;
+        eqc_set_ir(f, ir.data(), nullptr, 2000); eqc_set_dsp(f, &d);
+        std::vector<float> L(48000), R(48000); for (int i = 0; i < 48000; i++) L[i] = R[i] = 0.2f * (float)sin(i * 0.05);
+        L[100] = NAN;   // anche un ingresso non valido
+        for (int i = 0; i < 48000; i += 512) eqc_process(f, &L[i], &R[i], &L[i], &R[i], 48000 - i < 512 ? 48000 - i : 512);
+        bool fin = true; double pk = 0; for (int i = 24000; i < 48000; i++) { if (!std::isfinite(L[i])) fin = false; pk = fmax(pk, fabs(L[i])); }
+        printf("risposta non valida: uscita finita %s, picco %.2f\n", fin ? "si" : "NO", pk);
+        CHECK(fin && pk > 0.05, "risposta non valida blocca il suono");
+        eqc_destroy(f);
+    }
     // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
     {
         eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
