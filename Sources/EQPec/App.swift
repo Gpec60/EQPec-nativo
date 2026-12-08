@@ -475,7 +475,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(power, W - 92, 10, 64, 70)
         // grafico e bande
         put(graph, 32, 80, 768, 212)
-        put(label("31 bande", 11), 32, 300, 100, 16)
+        put(label("31 bande · morbide (tieni Opzione ⌥ per muoverne una sola)", 11), 32, 300, 420, 16)
         put(textButton("Reset", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }

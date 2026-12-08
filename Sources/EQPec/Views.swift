@@ -124,20 +124,34 @@ final class SlidersView: FlippedView {
         }
     }
 
+    /// Morbido (predefinito): il cursore trascina anche le bande vicine, per una curva raccordata.
+    /// Tenendo premuto Opzione si muove solo quella banda, a passi fini.
+    private var base: [Double] = []
+    static let spread: [Double] = [1, 0.7, 0.4, 0.18, 0.06]
     private func set(_ i: Int, _ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        let step = e.modifierFlags.contains(.option) ? 0.1 : 0.5
+        let single = e.modifierFlags.contains(.option)
+        let step = single ? 0.1 : 0.5
         var g = Double(((bottom + top) / 2 - p.y) / (bottom - top) * 24)
         g = max(-12, min(12, (g / step).rounded() * step))
-        if g != gains[i] { gains[i] = g; onChange?(i, g) }
+        if base.count != 31 { base = gains }
+        let delta = g - base[i]
+        for j in 0..<31 {
+            let d = abs(j - i)
+            let w = single ? (d == 0 ? 1 : 0) : (d < Self.spread.count ? Self.spread[d] : 0)
+            guard w > 0 else { continue }
+            let nv = max(-12, min(12, ((base[j] + delta * w) * 10).rounded() / 10))
+            if nv != gains[j] { gains[j] = nv; onChange?(j, nv) }
+        }
     }
     override func mouseDown(with e: NSEvent) {
         let i = band(at: convert(e.locationInWindow, from: nil))
         active = i
+        base = gains
         if e.clickCount == 2 { gains[i] = 0; onChange?(i, 0) } else { set(i, e) }
     }
     override func mouseDragged(with e: NSEvent) { if let i = active { set(i, e) } }
-    override func mouseUp(with e: NSEvent) { active = nil; needsDisplay = true; onEnd?() }
+    override func mouseUp(with e: NSEvent) { active = nil; base = []; needsDisplay = true; onEnd?() }
     override func scrollWheel(with e: NSEvent) {
         let i = band(at: convert(e.locationInWindow, from: nil))
         guard abs(e.scrollingDeltaY) > 0.5 else { return }
