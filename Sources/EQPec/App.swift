@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.3"
+let appVersion = "0.1.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()

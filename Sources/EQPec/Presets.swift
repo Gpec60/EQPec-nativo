@@ -35,7 +35,7 @@ private struct PresetFile: Codable {
 
 enum Presets {
     static let isoFreqs: [Double] = (0..<31).map { eqc_band_freq(Int32($0)) }
-    static let graphicQ = 4.318
+    static let graphicQ = 2.0
 
     static var supportDir: URL {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("EQPec")

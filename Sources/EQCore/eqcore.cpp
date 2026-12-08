@@ -16,7 +16,9 @@ namespace {
 const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
                                   800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000,
                                   12500, 16000, 20000};
-const double kGraphicQ = 4.318;  // 1/3 di ottava
+// Q delle bande: piu' larga del classico 1/3 d'ottava (4.3) per non avere ondulazioni fra le bande;
+// i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
+const double kGraphicQ = 2.0;
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM;
 
 struct Coef { double b0, b1, b2, a1, a2; };
@@ -69,6 +71,7 @@ struct eqc_engine {
     // stato dell'interfaccia (solo thread interfaccia)
     double fs;
     double graphic[EQC_BANDS];
+    double gfilt[EQC_BANDS];   // guadagni reali dei filtri (compensati)
     eqc_filter param[EQC_MAX_PARAM];
     int nparam;
     double profile_pre, level;
@@ -89,10 +92,35 @@ struct eqc_engine {
     std::atomic<unsigned long> clips;
 };
 
+// Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
+// deve essere uguale ai cursori (curva liscia, niente "montagne russe").
+static void compensate(eqc_engine *e) {
+    bool flat = true;
+    for (int i = 0; i < EQC_BANDS; i++) { e->gfilt[i] = e->graphic[i]; if (e->graphic[i] != 0) flat = false; }
+    if (flat) return;
+    const double fs = e->fs;
+    for (int it = 0; it < 200; it++) {
+        double worst = 0;
+        double resp[EQC_BANDS];
+        for (int k = 0; k < EQC_BANDS; k++) {
+            double r = 0;
+            for (int i = 0; i < EQC_BANDS; i++)
+                if (e->gfilt[i] != 0) r += mag_db(design(EQC_PEAK, fs, kFreqs[i], e->gfilt[i], kGraphicQ), fs, kFreqs[k]);
+            resp[k] = r;
+        }
+        for (int k = 0; k < EQC_BANDS; k++) {
+            double err = e->graphic[k] - resp[k];
+            worst = std::fmax(worst, std::fabs(err));
+            e->gfilt[k] = std::fmax(-30, std::fmin(30, e->gfilt[k] + 0.5 * err));
+        }
+        if (worst < 0.05) break;
+    }
+}
+
 static void publish(eqc_engine *e) {
     Params &p = e->slots[e->w];
     int n = 0;
-    for (int i = 0; i < EQC_BANDS; i++) p.c[n++] = design(EQC_PEAK, e->fs, kFreqs[i], e->graphic[i], kGraphicQ);
+    for (int i = 0; i < EQC_BANDS; i++) p.c[n++] = design(EQC_PEAK, e->fs, kFreqs[i], e->gfilt[i], kGraphicQ);
     for (int i = 0; i < e->nparam; i++) {
         const eqc_filter &f = e->param[i];
         p.c[n++] = f.enabled ? design(f.type, e->fs, f.freq, f.gain, f.q) : identity();
@@ -114,6 +142,7 @@ eqc_engine *eqc_create(double fs) {
     e->w = 0; e->r = 1; e->shared.store(2);
     e->level = 0; e->profile_pre = 0; e->bypass = 0; e->nparam = 0;
     for (double &g : e->graphic) g = 0;
+    for (double &g : e->gfilt) g = 0;
     std::memset(e->z, 0, sizeof(e->z));
     for (int i = 0; i < kMaxStages; i++) e->cur.c[i] = e->from[i] = identity();
     e->cur.n = kMaxStages; e->cur.gain = 1; e->cur.bypass = 0;
@@ -125,9 +154,10 @@ eqc_engine *eqc_create(double fs) {
 
 void eqc_destroy(eqc_engine *e) { delete e; }
 
-void eqc_set_sample_rate(eqc_engine *e, double fs) { if (fs > 0) { e->fs = fs; publish(e); } }
+void eqc_set_sample_rate(eqc_engine *e, double fs) { if (fs > 0) { e->fs = fs; compensate(e); publish(e); } }
 void eqc_set_graphic(eqc_engine *e, const double *g) {
     for (int i = 0; i < EQC_BANDS; i++) e->graphic[i] = std::fmax(-24, std::fmin(24, g[i]));
+    compensate(e);
     publish(e);
 }
 void eqc_set_param(eqc_engine *e, const eqc_filter *f, int n, double pre) {
@@ -146,7 +176,7 @@ void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
     for (int k = 0; k < n; k++) {
         double s = 0;
         for (int i = 0; i < EQC_BANDS; i++)
-            s += mag_db(design(EQC_PEAK, e->fs, kFreqs[i], e->graphic[i], kGraphicQ), e->fs, freqs[k]);
+            s += mag_db(design(EQC_PEAK, e->fs, kFreqs[i], e->gfilt[i], kGraphicQ), e->fs, freqs[k]);
         for (int i = 0; i < e->nparam; i++)
             if (e->param[i].enabled)
                 s += mag_db(design(e->param[i].type, e->fs, e->param[i].freq, e->param[i].gain, e->param[i].q), e->fs, freqs[k]);

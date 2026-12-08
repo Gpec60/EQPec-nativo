@@ -52,6 +52,28 @@ int main() {
     eqc_filter pk = {EQC_PEAK, 3000, -4, 2, 1}; eqc_set_param(e, &pk, 1, -2);
     g[17] = 0; eqc_set_graphic(e, g);
     t = tone(e, 3000); CHECK(fabs(t + 6) < 0.3, "profilo 3k -4 + pre -2 -> %.2f", t);
+    // curva come nella foto di Giuseppe: liscia, passa per i cursori, ondulazione piccola
+    {
+        eqc_engine *f = eqc_create(44100);
+        double gg[EQC_BANDS] = {-5,-4.5,-4.5,-4,-3.5,-3.5,-3,-1.5,-1,-1,-0.5,-0.5,-0.5,1,1,1,1,3,2,2,2.5,2.5,3,3,3,3.5,3.5,3,4,2,1};
+        eqc_set_graphic(f, gg);
+        double maxerr = 0, ripple = 0;
+        for (int i = 0; i < EQC_BANDS; i++) { double fr[1] = {eqc_band_freq(i)}, o[1]; eqc_response(f, fr, o, 1); maxerr = fmax(maxerr, fabs(o[0] - gg[i])); }
+        // tra due bande la curva non deve uscire dall'intervallo dei due cursori di piu' di 0.3 dB
+        for (int i = 0; i < EQC_BANDS - 2; i++) for (int k = 1; k < 8; k++) {  // fino a 16 kHz
+            double fr[1] = {eqc_band_freq(i) * pow(eqc_band_freq(i + 1) / eqc_band_freq(i), k / 8.0)}, o[1]; eqc_response(f, fr, o, 1);
+            double lo = fmin(gg[i], gg[i + 1]), hi = fmax(gg[i], gg[i + 1]);
+            ripple = fmax(ripple, fmax(lo - o[0], o[0] - hi));
+        }
+        auto c0 = std::chrono::steady_clock::now();
+        for (int r = 0; r < 20; r++) { gg[r % 31] += 0.5; eqc_set_graphic(f, gg); }
+        double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count() / 20;
+        printf("calcolo curva: %.1f ms per movimento\n", cms);
+        printf("curva: errore ai cursori %.2f dB, ondulazione %.2f dB\n", maxerr, ripple);
+        CHECK(maxerr < 0.2, "curva non passa per i cursori: %.2f", maxerr);
+        CHECK(ripple < 0.3, "ondulazione %.2f dB", ripple);
+        eqc_destroy(f);
+    }
     eqc_set_level(e, -3); t = tone(e, 100); CHECK(fabs(t + 5) < 0.2, "livello -> %.2f", t);
     // 20 Hz con Q alto: stabilita' e precisione
     eqc_set_param(e, nullptr, 0, 0); eqc_set_level(e, 0); g[0] = 12; eqc_set_graphic(e, g);
