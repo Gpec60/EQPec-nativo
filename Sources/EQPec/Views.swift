@@ -158,7 +158,14 @@ final class SlidersView: FlippedView {
     private var spread: [Double] {
         let bw = 2 / log(2.0) * asinh(1 / (2 * q))
         let stepOct = n == 31 ? 1.0 / 3 : n == 15 ? 2.0 / 3 : 1.0
-        return (0..<12).map { d in d == 0 ? 1 : exp(-pow(Double(d) * stepOct / (bw / 2), 2) * log(2.0)) }.filter { $0 > 0.03 }
+        var out: [Double] = [1]
+        for d in 1..<12 {
+            let x: Double = Double(d) * stepOct / (bw / 2)
+            let w: Double = exp(-x * x * log(2.0))
+            if w < 0.03 { break }
+            out.append(w)
+        }
+        return out
     }
     private func set(_ k: Int, _ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
