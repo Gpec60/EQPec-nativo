@@ -312,3 +312,34 @@ final class HeadphoneCatalog {
         }.resume()
     }
 }
+
+/// I profili cuffie scritti da te: file .txt (formato AutoEQ / Equalizer APO) in Application Support/EQPec/Cuffie.
+enum MyHeadphones {
+    static var dir: URL {
+        let u = Presets.supportDir.appendingPathComponent("Cuffie")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    static func url(_ name: String) -> URL { dir.appendingPathComponent(name + ".txt") }
+    static func names() -> [String] {
+        let fs = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return fs.filter { $0.pathExtension.lowercased() == "txt" }.map { $0.deletingPathExtension().lastPathComponent }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+    static func load(_ name: String) -> Profile? {
+        guard let t = try? String(contentsOf: url(name), encoding: .utf8) else { return nil }
+        let p = Presets.parseAutoEQ(t, name: name)
+        return p.filters.isEmpty && p.preamp == 0 ? nil : p
+    }
+    static func text(_ p: Profile) -> String {
+        var lines = ["# EQPec · profilo cuffia «\(p.name)»", "Preamp: \(String(format: "%.1f", p.preamp)) dB"]
+        for (i, f) in p.filters.enumerated() where f.enabled {
+            let t = f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK"
+            lines.append("Filter \(i + 1): ON \(t) Fc \(String(format: "%.1f", f.freq)) Hz Gain \(String(format: "%.2f", f.gain)) dB Q \(String(format: "%.3f", f.q))")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+    static func save(_ p: Profile, as name: String) throws {
+        try text(p).write(to: url(name), atomically: true, encoding: .utf8)
+    }
+}

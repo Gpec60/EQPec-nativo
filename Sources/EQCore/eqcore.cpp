@@ -417,6 +417,7 @@ void eqc_set_limiter(eqc_engine *e, int type, double thr) {
 }
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d) { if (d) { e->dsp = *d; publish(e); } }
 double eqc_agc_db(eqc_engine *e) { return e->agcDb.load(std::memory_order_relaxed); }
+void eqc_set_agc_db(eqc_engine *e, double db) { if (!e || !std::isfinite(db)) return; db = std::fmax(-6, std::fmin(6, db)); e->agcG = std::pow(10, db / 20); e->agcDb.store((float)db); }
 double eqc_take_comp_db(eqc_engine *e) { float g = e->compMin.exchange(1.f, std::memory_order_relaxed); return 20 * std::log10(std::fmax(1e-6, (double)g)); }
 void eqc_set_presence(eqc_engine *e, double db) { e->presence = std::fmax(-6, std::fmin(6, db)); publish(e); }
 void eqc_set_bypass(eqc_engine *e, int b) { e->bypass = b ? 1 : 0; publish(e); }
@@ -545,6 +546,16 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     int bad = 0;
     double minLim = 1.0, compMin = 1.0;
 
+    // solo gli stadi che fanno qualcosa (i filtri piatti e fermi si saltano: con 64 parametrici costa poco)
+    int act[kMaxStages], nAct = 0;
+    {
+        auto isId = [](const Coef &c) { return c.b0 == 1 && c.b1 == 0 && c.b2 == 0 && c.a1 == 0 && c.a2 == 0; };
+        for (int i = 0; i < p.n; i++) {
+            bool still = isId(p.c[i]) && (e->ramp == 0 || isId(e->from[i])) &&
+                         e->z[0][i][0] == 0 && e->z[0][i][1] == 0 && e->z[1][i][0] == 0 && e->z[1][i][1] == 0;
+            if (!still) act[nAct++] = i;
+        }
+    }
     for (int t = 0; t < frames; t++) {
         // rampa dei coefficienti (interpolazione lineare)
         double a = 1.0;
@@ -561,7 +572,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 dry[ch] = std::isfinite(v) ? std::fmax(-4.0, std::fmin(4.0, v)) : 0.0;
             }
             double x = dry[ch];
-            for (int i = 0; i < p.n; i++) {
+            for (int k = 0; k < nAct; k++) {
+                const int i = act[k];
                 Coef c = p.c[i];
                 if (a < 1.0) {
                     const Coef &f = e->from[i];

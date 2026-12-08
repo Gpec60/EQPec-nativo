@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.5.2"
+let appVersion = "0.5.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -90,6 +90,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volLabel = label("", 11, Theme.dim, align: .right)
     var originalVolumes: [String: Float] = [:]
     var searchResults: [HeadphoneCatalog.Entry] = []
+    let hpLabel = label("", 10)
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
 
     // MARK: avvio
@@ -114,6 +115,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sig.resume()
         signal(SIGTERM, SIG_IGN)
         signalSource = sig
+        restoreAutoState()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
         if powered { askMicrophoneThenStart() } else { refreshPower() }
@@ -194,10 +196,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let uid = outputUID, let v = saved[uid], let dev = AudioDevice.byUID(uid) { dev.setHwVolume(v) }
     }
 
+    /// I tre automatici (Auto-tono, Segui la musica, Livello intelligente) ricordano dov'erano arrivati:
+    /// se EQPec si riapre entro 2 minuti (cambio stile) ripartono da li', e il timbro non cambia.
+    func saveAutoState() {
+        d.set([autoB, autoT, tiltB, tiltT, eqc_agc_db(audio.dsp), Date().timeIntervalSince1970], forKey: "autoState")
+        d.set(genre, forKey: "autoGenre")
+    }
+    func restoreAutoState() {
+        guard let a = d.array(forKey: "autoState") as? [Double], a.count == 6,
+              Date().timeIntervalSince1970 - a[5] < 120 else { return }
+        if cur.dsp.autoOn { autoB = a[0]; autoT = a[1] }
+        if cur.dsp.followOn { tiltB = a[2]; tiltT = a[3]; genre = d.string(forKey: "autoGenre") ?? ""; tiltWant = DSPData.tilt(genre) ?? (0, 0) }
+        if cur.dsp.agcOn { eqc_set_agc_db(audio.dsp, a[4]) }
+        d.removeObject(forKey: "autoState")
+        applyDSP()
+        Log.write(String(format: "automatici ripresi: auto-tono B%+.1f A%+.1f, segui la musica B%+.1f A%+.1f, livello %+.1f dB", a[0], a[1], a[2], a[3], a[4]))
+    }
+
     func shutdown() {
         guard !quitting else { return }
         quitting = true
         saveState()
+        saveAutoState()
         if audio.running { stopAndRestore() }
     }
 
@@ -319,6 +339,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         qPopup.selectItem(at: qi)
         dial.value = cur.level
         rebuildPresetMenu()
+        refreshHPLabel()
+    }
+    func refreshHPLabel() {
+        let mine = MyHeadphones.names()
+        let isMine = mine.contains(cur.profile.name)
+        hpLabel.stringValue = (cur.profile.filters.isEmpty ? "Nessun profilo cuffia" : "Cuffia: \(cur.profile.name)\(isMine ? " (mio)" : "")")
+            + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
+        hpLabel.toolTip = hpLabel.stringValue
     }
 
     func refreshCurve() {
@@ -899,21 +927,142 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc func searchHeadphone(_ s: NSSearchField) {
-        searchResults = catalog.search(s.stringValue)
-        guard !s.stringValue.isEmpty else { return }
+        let q = s.stringValue.trimmingCharacters(in: .whitespaces)
+        searchResults = q.isEmpty ? [] : catalog.search(q)
+        let words = q.lowercased().split(whereSeparator: { " -_.,/".contains($0) }).map(String.init)
+        func compact(_ t: String) -> String { String(t.lowercased().filter { !" -_.,/".contains($0) }) }
+        let mine = MyHeadphones.names().filter { n in words.allSatisfy { compact(n).contains(compact($0)) } }
         let m = NSMenu()
-        if searchResults.isEmpty {
-            searchResults = catalog.similar(s.stringValue)
-            m.addItem(withTitle: searchResults.isEmpty ? "Nessuna cuffia trovata" : "\"\(s.stringValue)\" non c'è. Modelli simili:", action: nil, keyEquivalent: "")
+        func header(_ t: String) {
+            let h = NSMenuItem(title: t, action: nil, keyEquivalent: "")
+            h.attributedTitle = NSAttributedString(string: t.uppercased(), attributes: [.font: Theme.font(10, .regular), .foregroundColor: NSColor.secondaryLabelColor])
+            h.isEnabled = false; m.addItem(h)
         }
-        for (i, e) in searchResults.enumerated() {
-            let it = NSMenuItem(title: HeadphoneCatalog.label(e), action: #selector(pickHeadphone(_:)), keyEquivalent: "")
-            it.target = self; it.tag = i; m.addItem(it)
+        if !mine.isEmpty {
+            header("I miei profili cuffie")
+            for n in mine {
+                let it = NSMenuItem(title: n + "  ·  mio", action: nil, keyEquivalent: "")
+                if n == cur.profile.name { it.state = .on }
+                let sub = NSMenu()
+                for (t, sel) in [("Usa", #selector(useMyHeadphone(_:))), ("Aggiorna con profilo e bande attuali", #selector(updateMyHeadphone(_:))),
+                                 ("Rinomina…", #selector(renameMyHeadphone(_:))), ("Elimina…", #selector(deleteMyHeadphone(_:)))] {
+                    let x = NSMenuItem(title: t, action: sel, keyEquivalent: ""); x.target = self; x.representedObject = n; sub.addItem(x)
+                }
+                it.submenu = sub; m.addItem(it)
+            }
+            m.addItem(.separator())
         }
-        m.addItem(.separator())
+        if !q.isEmpty {
+            if searchResults.isEmpty {
+                searchResults = catalog.similar(q)
+                m.addItem(withTitle: searchResults.isEmpty ? "Nessuna cuffia trovata nel catalogo" : "\"\(q)\" non c'è nel catalogo. Modelli simili:", action: nil, keyEquivalent: "")
+            } else if !mine.isEmpty { header("Catalogo AutoEQ") }
+            for (i, e) in searchResults.enumerated() {
+                let it = NSMenuItem(title: HeadphoneCatalog.label(e), action: #selector(pickHeadphone(_:)), keyEquivalent: "")
+                it.target = self; it.tag = i; m.addItem(it)
+            }
+            m.addItem(.separator())
+        } else if mine.isEmpty { return }
         let std = NSMenuItem(title: "Profilo standard (generico)", action: #selector(pickStandard), keyEquivalent: "")
         std.target = self; m.addItem(std)
         m.popUp(positioning: nil, at: NSPoint(x: 0, y: s.isFlipped ? s.bounds.height + 4 : -4), in: s)
+    }
+
+    // MARK: i miei profili cuffie
+
+    /// Profilo cuffia attuale + le tue bande (come filtri, con le stesse Q): stesso identico suono.
+    func profileWithBands(_ name: String) -> Profile? {
+        let gf = graphicFilters()
+        var qs = [Double](repeating: 0, count: 31)
+        eqc_graphic_qs(audio.dsp, &qs)
+        var fl = cur.profile.filters
+        for i in 0..<31 where abs(gf[i]) > 0.001 { fl.append(Filter(type: "peaking", freq: Presets.isoFreqs[i], gain: gf[i], q: qs[i])) }
+        guard fl.count <= Int(EQC_MAX_PARAM) else { return nil }
+        return Profile(name: name, preamp: cur.profile.preamp, filters: fl)
+    }
+    func writeMyHeadphone(_ name: String) {
+        guard let p = profileWithBands(name) else { flash("Troppi filtri insieme: leviga o azzera qualche banda e riprova"); return }
+        do { try MyHeadphones.save(p, as: name) } catch { flash("Non riesco a salvare il profilo cuffia."); return }
+        pushUndo()
+        cur.profile = p
+        cur.gains = [Double](repeating: 0, count: 31)
+        applySetup(); saveState()
+        flash("Profilo cuffia salvato: \(name) · bande di nuovo piatte, stesso suono")
+    }
+    @objc func saveMyHeadphone() {
+        let base = cur.profile.name == HeadphoneCatalog.standard.name ? "" : cur.profile.name
+        let parts = base.split(separator: " ", maxSplits: 1).map(String.init)
+        let a = NSAlert(); a.messageText = "Salva profilo cuffia"
+        a.informativeText = "Salvo il profilo cuffia attuale più le tue bande. Poi le bande tornano piatte: il suono resta identico e le bande restano libere per il tuo gusto.\n\nLo ritrovi cercando la cuffia, in cima: «I miei profili cuffie»."
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 60))
+        let brand = NSTextField(frame: NSRect(x: 70, y: 32, width: 230, height: 24)); brand.stringValue = parts.first ?? ""; brand.placeholderString = "es. Sennheiser"
+        let model = NSTextField(frame: NSRect(x: 70, y: 2, width: 230, height: 24)); model.stringValue = parts.count > 1 ? parts[1] : ""; model.placeholderString = "es. HD 567"
+        let l1 = NSTextField(labelWithString: "Marca"); l1.frame = NSRect(x: 0, y: 36, width: 66, height: 18)
+        let l2 = NSTextField(labelWithString: "Modello"); l2.frame = NSRect(x: 0, y: 6, width: 66, height: 18)
+        [brand, model, l1, l2].forEach { v.addSubview($0) }
+        a.accessoryView = v; a.addButton(withTitle: "Salva"); a.addButton(withTitle: "Annulla")
+        a.window.initialFirstResponder = parts.isEmpty ? brand : model
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = Self.safeName((brand.stringValue.trimmingCharacters(in: .whitespaces) + " " + model.stringValue.trimmingCharacters(in: .whitespaces)).trimmingCharacters(in: .whitespaces))
+        guard !name.isEmpty else { flash("Scrivi almeno marca o modello"); return }
+        if FileManager.default.fileExists(atPath: MyHeadphones.url(name).path) {
+            let c = NSAlert(); c.messageText = "«\(name)» esiste già. Sostituirlo?"
+            c.addButton(withTitle: "Sostituisci"); c.addButton(withTitle: "Annulla")
+            guard c.runModal() == .alertFirstButtonReturn else { return }
+        }
+        writeMyHeadphone(name)
+    }
+    @objc func useMyHeadphone(_ it: NSMenuItem) {
+        guard let n = it.representedObject as? String else { return }
+        guard let p = MyHeadphones.load(n) else { flash("Profilo «\(n)» vuoto o illeggibile"); return }
+        pushUndo()
+        cur.profile = p
+        applySetup(); saveState()
+        flash("Profilo cuffia: \(n) (mio)")
+    }
+    @objc func updateMyHeadphone(_ it: NSMenuItem) {
+        guard let n = it.representedObject as? String else { return }
+        let a = NSAlert(); a.messageText = "Aggiornare «\(n)»?"
+        a.informativeText = "Ci salvo il profilo cuffia attuale (\(cur.profile.filters.isEmpty ? "nessuno" : cur.profile.name)) più le tue bande. Poi le bande tornano piatte, il suono non cambia."
+        a.addButton(withTitle: "Aggiorna"); a.addButton(withTitle: "Annulla")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        writeMyHeadphone(n)
+    }
+    @objc func renameMyHeadphone(_ it: NSMenuItem) {
+        guard let n = it.representedObject as? String, let nn = askName("Rinomina profilo cuffia", n), nn != n else { return }
+        if FileManager.default.fileExists(atPath: MyHeadphones.url(nn).path) { flash("Esiste già «\(nn)»"); return }
+        do { try FileManager.default.moveItem(at: MyHeadphones.url(n), to: MyHeadphones.url(nn)) } catch { flash("Non riesco a rinominare."); return }
+        if cur.profile.name == n { cur.profile.name = nn; saveState() }
+        refreshHPLabel(); flash("Rinominato: \(nn)")
+    }
+    @objc func deleteMyHeadphone(_ it: NSMenuItem) {
+        guard let n = it.representedObject as? String else { return }
+        let a = NSAlert(); a.messageText = "Eliminare il profilo cuffia «\(n)»?"
+        a.informativeText = "Il suono attuale non cambia: si cancella solo il profilo salvato."
+        a.addButton(withTitle: "Elimina"); a.addButton(withTitle: "Annulla")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        try? FileManager.default.removeItem(at: MyHeadphones.url(n))
+        refreshHPLabel(); flash("Eliminato: \(n)")
+    }
+    @objc func importMyHeadphone() {
+        let p = NSOpenPanel()
+        p.allowedFileTypes = ["txt"]
+        p.message = "Scegli un profilo cuffia in formato AutoEQ (ParametricEQ.txt) o Equalizer APO"
+        guard p.runModal() == .OK, let u = p.url, let t = try? String(contentsOf: u, encoding: .utf8) else { return }
+        let start = u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "")
+        let prof = Presets.parseAutoEQ(t, name: start)
+        guard !prof.filters.isEmpty else { flash("Nel file non ci sono filtri leggibili"); return }
+        guard let n = askName("Nome del profilo cuffia (marca e modello)", start) else { return }
+        if FileManager.default.fileExists(atPath: MyHeadphones.url(n).path) {
+            let c = NSAlert(); c.messageText = "«\(n)» esiste già. Sostituirlo?"
+            c.addButton(withTitle: "Sostituisci"); c.addButton(withTitle: "Annulla")
+            guard c.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do { try t.write(to: MyHeadphones.url(n), atomically: true, encoding: .utf8) } catch { flash("Non riesco a salvare."); return }
+        pushUndo()
+        cur.profile = Profile(name: n, preamp: prof.preamp, filters: prof.filters)
+        applySetup(); saveState()
+        flash("Profilo cuffia importato: \(n) (\(prof.filters.count) filtri)")
     }
 
     @objc func pickStandard() {
@@ -1416,8 +1565,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         search.placeholderString = "Cerca cuffia e premi Invio"
         search.sendsWholeSearchString = true
         search.target = self; search.action = #selector(searchHeadphone(_:))
-        put(search, 830, 600, 240, 22)
-        put(label("\(catalog.entries.count) modelli AutoEQ · profilo cuffia + tue bande", 10), 832, 626, 240, 14)
+        put(search, 830, 598, 240, 22)
+        for (i, (t, sel)) in [("Salva cuffia…", #selector(saveMyHeadphone)), ("Importa .txt…", #selector(importMyHeadphone))].enumerated() {
+            let b = NSButton(title: t, target: self, action: sel); b.bezelStyle = .rounded; b.controlSize = .small
+            b.font = Theme.font(11, .regular)
+            put(b, 826 + CGFloat(i) * 124, 623, 122, 24)
+        }
+        hpLabel.lineBreakMode = .byTruncatingTail
+        put(hpLabel, 832, 650, 240, 14)
 
         // fascia chiara in basso
         let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0

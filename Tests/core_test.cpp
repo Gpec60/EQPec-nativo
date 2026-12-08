@@ -309,6 +309,22 @@ int main() {
         eqc_engine *f = eqc_create(48000);
         eqc_destroy(f);
     }
+    {   // profilo cuffia salvato dalle bande: profilo + bande come filtri parametrici = stesso suono
+        eqc_engine *a = eqc_create(48000), *b = eqc_create(48000);
+        double g[EQC_BANDS], gf[EQC_BANDS], qs[EQC_BANDS];
+        for (int i = 0; i < EQC_BANDS; i++) g[i] = 4 * sin(i * 0.5) + (i == 20 ? 5 : 0);
+        eqc_filter pf[3] = {{EQC_LOWSHELF, 105, 3, 0.7, 1}, {EQC_PEAK, 3000, -2, 1.2, 1}, {EQC_HIGHSHELF, 9000, 2, 0.7, 1}};
+        eqc_set_graphic(a, g); eqc_set_param(a, pf, 3, -3);
+        eqc_graphic_filters(a, gf); eqc_graphic_qs(a, qs);
+        std::vector<eqc_filter> all(pf, pf + 3);
+        for (int i = 0; i < EQC_BANDS; i++) if (fabs(gf[i]) > 0.001) all.push_back({EQC_PEAK, eqc_band_freq(i), gf[i], qs[i], 1});
+        eqc_set_param(b, all.data(), (int)all.size(), -3);
+        double maxerr = 0;
+        for (int k = 0; k < 200; k++) { double fr[1] = {20 * pow(1000, k / 199.0)}, oa[1], ob[1]; eqc_response(a, fr, oa, 1); eqc_response(b, fr, ob, 1); maxerr = fmax(maxerr, fabs(oa[0] - ob[0])); }
+        printf("profilo cuffia dalle bande: %d filtri, differenza massima %.4f dB\n", (int)all.size(), maxerr);
+        CHECK(maxerr < 0.01 && all.size() <= EQC_MAX_PARAM, "profilo dalle bande diverso: %.3f dB", maxerr);
+        eqc_destroy(a); eqc_destroy(b);
+    }
     eqc_destroy(e);
     printf(fails ? "%d prove fallite\n" : "tutte le prove passate\n", fails);
     return fails ? 1 : 0;

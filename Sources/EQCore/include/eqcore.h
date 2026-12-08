@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 #define EQC_BANDS 31
-#define EQC_MAX_PARAM 20
+#define EQC_MAX_PARAM 64
 
 typedef enum { EQC_PEAK = 0, EQC_LOWSHELF = 1, EQC_HIGHSHELF = 2, EQC_HIGHPASS = 3, EQC_LOWPASS = 4, EQC_NOTCH = 5 } eqc_type;
 
@@ -76,6 +76,8 @@ void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 double eqc_take_comp_db(eqc_engine *e);
 // guadagno attuale del Livello intelligente (dB)
 double eqc_agc_db(eqc_engine *e);
+// riporta il Livello intelligente a un valore (dB), es. dopo un riavvio dell'app
+void eqc_set_agc_db(eqc_engine *e, double db);
 // numeri non validi trovati e azzerati: fase (1 filtri, 2 moduli, 3 convoluzione, 4 compressore/livello, 5 limitatore), 0 = niente
 int eqc_take_nan(eqc_engine *e, unsigned long *count);
 // Convoluzione: risposta all'impulso gia' alla frequenza del dispositivo (1 o 2 canali, max 4 s).
