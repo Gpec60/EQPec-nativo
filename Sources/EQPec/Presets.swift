@@ -156,6 +156,26 @@ final class HeadphoneCatalog {
         return Array(hits.sorted { (score($0), $0.n.count) < (score($1), $1.n.count) }.prefix(limit))
     }
 
+    /// Indovina il modello dal nome del dispositivo (USB / Bluetooth), es. "Sony WH-1000XM4",
+    /// "AirPods Pro di Giuseppe", "Giuseppe's AirPods Max", "HD 660S USB Audio".
+    static func guess(_ cat: HeadphoneCatalog, deviceName: String) -> Entry? {
+        var name = deviceName.replacingOccurrences(of: "’", with: "'")
+        if let r = name.range(of: "'s ") { name = String(name[r.upperBound...]) }         // "Giuseppe's AirPods"
+        if let r = name.range(of: " di ", options: .backwards) { name = String(name[..<r.lowerBound]) }  // "AirPods di Giuseppe"
+        let noise: Set<String> = ["headphones", "headphone", "headset", "cuffie", "usb", "audio", "bluetooth", "stereo", "output",
+                                  "uscita", "device", "dac", "amp", "le", "the", "wireless", "hands-free", "a2dp", "(bluetooth)"]
+        var words = name.lowercased().split(whereSeparator: { " ()[],".contains($0) }).map(String.init).filter { !noise.contains($0) }
+        guard !words.isEmpty else { return nil }
+        // prova con tutte le parole, poi togliendone una alla volta dalla fine (es. "WH-1000XM4 Sony Edition")
+        while !words.isEmpty {
+            let q = words.joined(separator: " ")
+            if q.count >= 3, let hit = cat.search(q, limit: 1).first { return hit }
+            words.removeLast()
+            if words.count == 1 && words[0].count < 4 { break }   // una sola parola corta (es. "sony"): troppo vago
+        }
+        return nil
+    }
+
     static func label(_ e: Entry) -> String {
         let k = ["over-ear": "cuffia", "in-ear": "in-ear", "earbud": "earbud"][e.k] ?? e.k
         return "\(e.n)  ·  \(k)  ·  \(e.s)"

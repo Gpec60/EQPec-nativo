@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.6"
+let appVersion = "0.1.7"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -98,6 +98,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             outputUID = audio.output?.uid
             d.set(outputUID, forKey: "outputUID")
             applyOutputVolume()
+            outputChanged()
         }
         inputName.stringValue = audio.input?.name ?? "BlackHole"
         refreshOutputs()
@@ -439,6 +440,46 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         d.set(level, forKey: "level")
         d.set(eqOn, forKey: "eqOn")
         d.set(try? JSONEncoder().encode(profile), forKey: "profile")
+        // ogni uscita (cuffie USB, Bluetooth, jack) ricorda il suo profilo e le sue bande
+        if let uid = currentDeviceUID {
+            let rec = DeviceSetup(profile: profile, gains: gains, level: level)
+            d.set(try? JSONEncoder().encode(rec), forKey: "dev_" + uid)
+        }
+    }
+
+    struct DeviceSetup: Codable { var profile: Profile; var gains: [Double]; var level: Double }
+    var currentDeviceUID: String?
+
+    /// Uscita cambiata: rimetti le impostazioni ricordate, oppure riconosci le cuffie dal nome.
+    func outputChanged() {
+        guard let out = audio.output, out.uid != currentDeviceUID else { return }
+        let first = currentDeviceUID == nil
+        currentDeviceUID = out.uid
+        if let data = d.data(forKey: "dev_" + out.uid), let rec = try? JSONDecoder().decode(DeviceSetup.self, from: data) {
+            profile = rec.profile; gains = rec.gains.count == 31 ? rec.gains : gains; level = rec.level
+            refreshDSP(); saveState()
+            if !first { flash("\(out.name): " + (profile.name.isEmpty ? "impostazioni ricordate" : "profilo \(profile.name)")) }
+            return
+        }
+        if first { saveState(); return }  // prima apertura: tieni quello che c'e'
+        if out.isBuiltIn {
+            flash("Uscita del Mac: il jack non dice che cuffie sono. Cercale in \"Cerca cuffia\": le ricordo per questa uscita.")
+            saveState()
+            return
+        }
+        if let e = HeadphoneCatalog.guess(catalog, deviceName: out.name) {
+            catalog.profile(e) { [weak self] p in
+                guard let self = self, let p = p, self.currentDeviceUID == out.uid else { return }
+                self.profile = p
+                self.gains = [Double](repeating: 0, count: 31)
+                self.level = 0
+                self.refreshDSP(); self.saveState()
+                self.flash("Riconosciute: \(e.n) · profilo AutoEQ (\(e.s)). Reset per toglierlo.")
+            }
+        } else {
+            flash("\(out.name): cuffie non trovate nel catalogo. Cercale a mano, le ricordo.")
+            saveState()
+        }
     }
 
     // MARK: finestra
