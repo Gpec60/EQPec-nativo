@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.3.0"
+let appVersion = "0.4.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -53,8 +53,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let qChoices: [(String, Double)] = [("Q 0.7 · molto largo", 0.7), ("Q 1.0 · largo", 1.0), ("Q 1.4 · medio", 1.4),
                                                ("Q 2.0", 2.0), ("Q 3.0 · stretto", 3.0), ("Q 4.3 · una banda", 4.3)]
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
-    let presSlider = NSSlider(value: 0, minValue: -6, maxValue: 6, target: nil, action: nil)
-    let presLabel = label("0 dB", 11, Theme.dim, align: .right)
+    let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
+    let dspScroll = NSScrollView()
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP"], trackingMode: .selectOne, target: nil, action: nil)
+    let dspSummary = label("DSP: tutti spenti", 11, Theme.dim)
+    var bandViews: [NSView] = []
+    var macVolume = 1.0
+    var loadedIR = ""
+    var slProfiles: [Int: Profile] = [:]
+    var lastLimLog = Date.distantPast
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     static let limChoices = ["Limitatore spento", "Limitatore morbido", "True-peak (trasparente)", "Valvolare", "Nastro"]
     let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
@@ -270,15 +277,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // MARK: EQ
 
     func applySetup() {
+        eqc_set_graphic_q(audio.dsp, cur.bandQ)
         eqc_set_graphic(audio.dsp, cur.gains)
-        var cf = cur.profile.filters.map { $0.c }
-        eqc_set_param(audio.dsp, &cf, Int32(cf.count), cur.profile.preamp)
+        applyParam()
         eqc_set_level(audio.dsp, cur.level)
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
-        eqc_set_presence(audio.dsp, cur.presence)
         eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
-        presSlider.doubleValue = cur.presence
-        presLabel.stringValue = Self.dbText(cur.presence)
+        applyDSP()
+        sliders.bandQ = cur.bandQ
         limPopup.selectItem(at: max(0, min(4, cur.limType)))
         thrSlider.doubleValue = cur.limThr
         thrLabel.stringValue = Self.dbText(cur.limThr)
@@ -305,11 +311,147 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         (abs(v) < 0.05 ? "0" : String(format: v > 0 ? "+%.1f" : "%.1f", v)).replacingOccurrences(of: "-", with: "−") + " dB"
     }
 
-    /// Presenza: campana larga a 3 kHz (voci e strumenti piu' "davanti" o piu' morbidi).
-    @objc func presenceMoved(_ s: NSSlider) {
-        cur.presence = (s.doubleValue * 2).rounded() / 2
+    /// Profilo cuffia, piu' "Suona come": la tua cuffia corretta, piu' il contrario della correzione dell'altra.
+    func applyParam() {
+        var filters = cur.profile.filters
+        var pre = cur.profile.preamp
+        let t = cur.dsp.slTarget
+        if cur.dsp.slOn && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
+            if let other = slProfiles[t] {
+                filters += other.filters.map { var f = $0; f.gain = -f.gain; return f }
+                filters = Array(filters.prefix(Int(EQC_MAX_PARAM)))
+                // margine: quanto la curva combinata sale sopra 0 dB
+                if let tmp = eqc_create(48000) {
+                    var c = filters.map { $0.c }
+                    eqc_set_param(tmp, &c, Int32(c.count), 0)
+                    pre = -max(0, eqc_peak_gain(tmp))
+                    eqc_destroy(tmp)
+                }
+            } else {
+                loadSoundLike(t)
+            }
+        }
+        var cf = filters.map { $0.c }
+        eqc_set_param(audio.dsp, &cf, Int32(cf.count), pre)
+    }
+
+    func loadSoundLike(_ t: Int) {
+        let name = DSPData.highEnd[t]
+        guard let e = catalog.search(name, limit: 1).first else { flash("\(name): profilo non trovato"); return }
+        catalog.profile(e) { [weak self] p in
+            guard let self = self, let p = p else { self?.flash("\(name): profilo non disponibile (serve internet)"); return }
+            self.slProfiles[t] = p
+            if self.cur.dsp.slOn && self.cur.dsp.slTarget == t { self.applyParam(); self.refreshCurve() }
+        }
+    }
+
+    /// Moduli DSP: al motore, alla scheda e al riassunto.
+    func applyDSP() {
+        cur.presence = cur.dsp.presOn ? cur.dsp.presDb : 0
         eqc_set_presence(audio.dsp, cur.presence)
-        presLabel.stringValue = Self.dbText(cur.presence)
+        var dd = DSPData.engine(cur.dsp, macVolume: macVolume)
+        eqc_set_dsp(audio.dsp, &dd)
+        if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
+        loadIRIfNeeded()
+        dspPanel.irName = cur.dsp.convFile
+        dspPanel.refresh()
+        var on: [String] = []
+        let s = cur.dsp
+        for (b, n) in [(s.presOn, "Presenza"), (s.bassOn, "Bassi"), (s.trebleOn, "Acuti"), (s.loudOn, "Loudness"), (s.voiceOn, "Voce"),
+                       (s.hpOn, "Anti-rombo"), (s.lpOn, "Alti morbidi"), (s.humOn, "Anti-ronzio"), (s.xfeedOn, "Crossfeed"),
+                       (s.widthOn, "Ampiezza"), (s.bmonoOn, "Bassi mono"), (s.ambOn, "Ambiente"), (s.balOn, "Bilanciamento"),
+                       (s.compOn, "Compressore"), (s.punchOn, "Punch"), (s.dessOn, "De-esser"), (s.warmOn, "Calore"),
+                       (s.excOn, "Brillantezza"), (s.bplusOn, "Bassi+"), (s.elecOn, "Elettronica"), (s.spkOn, "Casse"),
+                       (s.slOn, "Suona come"), (s.convOn, "Convoluzione")] where b { on.append(n) }
+        dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP: " + on.joined(separator: ", ")
+        dspSummary.toolTip = dspSummary.stringValue
+        dspSummary.textColor = on.isEmpty ? Theme.dim : Theme.accent
+    }
+
+    /// Convoluzione: carica il file alla frequenza attuale (anche dopo un cambio di frequenza).
+    func loadIRIfNeeded() {
+        let f = cur.dsp.convFile
+        let key = f.isEmpty ? "" : "\(f)@\(audio.sampleRate)"
+        guard key != loadedIR else { return }
+        loadedIR = key
+        if f.isEmpty { _ = eqc_set_ir(audio.dsp, nil, nil, 0); return }
+        let url = DSPData.irDir.appendingPathComponent(f)
+        let rate = audio.sampleRate > 0 ? audio.sampleRate : 48000
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ir = DSPData.readIR(url, rate: rate)
+            DispatchQueue.main.async {
+                guard self.loadedIR == key else { return }
+                guard let pair = ir else { self.flash("Non riesco a leggere \(f)"); _ = eqc_set_ir(self.audio.dsp, nil, nil, 0); return }
+                let (l, r) = pair
+                l.withUnsafeBufferPointer { lp in
+                    if let r = r { r.withUnsafeBufferPointer { rp in _ = eqc_set_ir(self.audio.dsp, lp.baseAddress, rp.baseAddress, Int32(l.count)) } }
+                    else { _ = eqc_set_ir(self.audio.dsp, lp.baseAddress, nil, Int32(l.count)) }
+                }
+                Log.write("convoluzione: \(f) \(l.count) campioni a \(rate) Hz, \(r == nil ? 1 : 2) canali")
+            }
+        }
+    }
+
+    @objc func chooseIR() {
+        let p = NSOpenPanel()
+        p.allowedFileTypes = ["wav", "wave", "aif", "aiff", "caf"]
+        p.message = "Scegli una risposta all'impulso (.wav)"
+        guard p.runModal() == .OK, let u = p.url else { return }
+        let dst = DSPData.irDir.appendingPathComponent(u.lastPathComponent)
+        if u.standardizedFileURL != dst.standardizedFileURL {
+            try? FileManager.default.removeItem(at: dst)
+            do { try FileManager.default.copyItem(at: u, to: dst) } catch { flash("Non riesco a copiare il file"); return }
+        }
+        guard DSPData.readIR(dst, rate: 48000) != nil else { flash("File non valido: serve un .wav con una risposta all'impulso"); return }
+        cur.dsp.convFile = dst.lastPathComponent
+        cur.dsp.convOn = true
+        loadedIR = ""
+        applyDSP(); refreshCurve(); saveState()
+        flash("Convoluzione: \(dst.lastPathComponent)")
+    }
+
+    func showTab(_ k: Int) {
+        tabSeg.selectedSegment = k
+        for v in bandViews { v.isHidden = k == 1 }
+        graph.isHidden = k == 1
+        dspScroll.isHidden = k != 1
+        d.set(k, forKey: "tab")
+    }
+    @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
+
+    /// Clic sul numero di una banda: il suo Q.
+    func bandQMenu(_ i: Int, _ view: NSView, _ p: NSPoint) {
+        let m = NSMenu()
+        let names = SlidersView.freqLabel(i)
+        let head = NSMenuItem(title: "Q della banda \(names) Hz", action: nil, keyEquivalent: ""); head.isEnabled = false
+        m.addItem(head)
+        for (t, q) in Self.bandQChoices {
+            let it = NSMenuItem(title: t, action: #selector(bandQPicked(_:)), keyEquivalent: "")
+            it.target = self; it.representedObject = [Double(i), q]
+            if abs(cur.bandQ[i] - q) < 0.01 { it.state = .on }
+            m.addItem(it)
+        }
+        m.addItem(.separator())
+        let all = NSMenuItem(title: "Tutte le bande come questa", action: #selector(bandQAll(_:)), keyEquivalent: "")
+        all.target = self; all.representedObject = Double(i)
+        m.addItem(all)
+        m.popUp(positioning: nil, at: p, in: view)
+    }
+    static let bandQChoices: [(String, Double)] = [("0.5 · larghissima", 0.5), ("0.7 · molto larga", 0.7), ("1.0 · larga", 1.0),
+        ("1.4 · media", 1.4), ("2.0 · normale", 2.0), ("3.0 · stretta", 3.0), ("4.3 · un terzo d'ottava", 4.3), ("6.0 · molto stretta", 6.0), ("8.0 · strettissima", 8.0)]
+    @objc func bandQPicked(_ it: NSMenuItem) {
+        guard let v = it.representedObject as? [Double] else { return }
+        cur.bandQ[Int(v[0])] = v[1]
+        eqc_set_graphic_q(audio.dsp, cur.bandQ)
+        sliders.bandQ = cur.bandQ
+        refreshCurve(); saveState()
+        flash("Banda \(SlidersView.freqLabel(Int(v[0]))) Hz: Q \(v[1])")
+    }
+    @objc func bandQAll(_ it: NSMenuItem) {
+        guard let i = it.representedObject as? Double else { return }
+        cur.bandQ = [Double](repeating: cur.bandQ[Int(i)], count: 31)
+        eqc_set_graphic_q(audio.dsp, cur.bandQ)
+        sliders.bandQ = cur.bandQ
         refreshCurve(); saveState()
     }
 
@@ -320,7 +462,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         saveState()
         let info = ["Nessuna protezione: oltre 0 dB il suono si taglia (clip).",
                     "Morbido: abbassa solo i picchi oltre la soglia.",
-                    "True-peak: guarda avanti 1,3 ms e anche fra un campione e l'altro. Il più pulito.",
+                    "True-peak: guarda avanti 4 ms e anche fra un campione e l'altro. Il più pulito.",
                     "Valvolare: sopra la soglia arrotonda come una valvola (un po' di calore).",
                     "Nastro: sopra la soglia comprime dolce come un registratore a nastro."]
         flash(info[cur.limType])
@@ -418,16 +560,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applySetup(); saveState()
     }
 
+    /// Q per tutte le bande insieme (e quanto un cursore trascina i vicini).
     @objc func qPicked(_ s: NSPopUpButton) {
         cur.qIndex = s.indexOfSelectedItem
         sliders.q = Self.qChoices[cur.qIndex].1
-        saveState()
+        cur.bandQ = [Double](repeating: Self.qChoices[cur.qIndex].1, count: 31)
+        eqc_set_graphic_q(audio.dsp, cur.bandQ)
+        sliders.bandQ = cur.bandQ
+        refreshCurve(); saveState()
     }
 
     /// Reset: tutto piatto (bande a 0, nessun profilo, Livello 0). Suono identico all'originale.
     @objc func resetBands() {
-        let keep = (cur.qIndex, cur.layout, cur.limType, cur.limThr)
-        cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1; cur.limType = keep.2; cur.limThr = keep.3
+        let keep = (cur.qIndex, cur.layout, cur.limType, cur.limThr, cur.dsp.convFile)
+        cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1; cur.limType = keep.2; cur.limThr = keep.3; cur.dsp.convFile = keep.4
         applySetup(); saveState(); flash("Reset: EQ piatto, suono originale")
     }
 
@@ -508,7 +654,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let safe = String(name.map { "/:\\".contains($0) ? "-" : $0 })
         cur.name = name
         do {
-            try Presets.save(Presets.userDir.appendingPathComponent(safe + ".json"), cur, graphicFilters: graphicFilters(), q: eqc_graphic_q())
+            try Presets.save(Presets.userDir.appendingPathComponent(safe + ".json"), cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
             applySetup(); saveState()
             flash("Salvato: \(name)")
         } catch { flash("Non riesco a salvare.") }
@@ -522,9 +668,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard p.runModal() == .OK, let u = p.url else { return }
         do {
             if u.pathExtension.lowercased() == "json" {
-                try Presets.save(u, cur, graphicFilters: graphicFilters(), q: eqc_graphic_q())
+                try Presets.save(u, cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
             } else {
-                try Presets.exportAPO(u, cur, graphicFilters: graphicFilters(), q: eqc_graphic_q())
+                try Presets.exportAPO(u, cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
             }
             flash("Esportato: \(u.lastPathComponent)")
         } catch { flash("Non riesco a esportare.") }
@@ -604,6 +750,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         graph.spectrum = spec
         let l = eqc_take_limiter_db(audio.dsp)
+        if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
         if l < -0.05 { limDb = min(l, Date() < limShownUntil ? limDb : 0); limShownUntil = Date().addingTimeInterval(1.5) }
         if Date() < limShownUntil {
             limiterLabel.stringValue = "limitatore " + String(format: "%.1f dB", limDb).replacingOccurrences(of: "-", with: "−")
@@ -619,6 +766,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func tick() {
+        eqc_housekeeping(audio.dsp)
+        if let b = AudioDevice.blackHole(), audio.running {
+            let v = Double(b.outputVolume ?? 1) * Double(volSlider.isEnabled ? volSlider.doubleValue : 1)
+            if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
+        }
         latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", audio.latencyMs) : "—"
         let hard = UInt(eqc_hard_clips(audio.dsp))
         clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) campioni"
@@ -876,19 +1028,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(pillOn, W - 150, 40, 118, 36, in: head)
 
         // curva e spettro
-        section("Curva e spettro", 32, 110)
         put(graph, 32, 128, 768, 236)
 
-        // bande
-        section("Bande", 32, 380, 80)
+        // bande / DSP
+        tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
+        tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
+        put(tabSeg, 32, 102, 120, 22)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 112, 374, 96, 24)
         popup(qPopup, Self.qChoices.map { $0.0 })
         qPopup.target = self; qPopup.action = #selector(qPicked(_:))
         put(qPopup, 212, 374, 150, 24)
-        put(label("Q = quanto un cursore trascina i vicini · Opzione ⌥ = uno solo", 10.5), 372, 380, 340, 14)
-        put(textButton("Reset", Theme.accent, self, #selector(resetBands)), 740, 376, 60, 20)
+        let help = label("Q per tutte · clic sul numero = Q di una banda · ⌥ = un cursore solo", 10.5)
+        put(help, 372, 380, 360, 14)
+        let reset = textButton("Reset", Theme.accent, self, #selector(resetBands))
+        put(reset, 740, 376, 60, 20)
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }
             self.cur.gains[i] = g
@@ -897,6 +1052,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         sliders.onEnd = { [weak self] in self?.saveState() }
         put(sliders, 32, 404, 768, 214)
+        sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
+        bandViews = [bandsPopup, qPopup, help, reset, sliders]
+        // scheda DSP: al posto di curva e cursori
+        dspPanel.onChange = { [weak self] st, end in
+            guard let self = self else { return }
+            let wasSL = (self.cur.dsp.slOn, self.cur.dsp.slTarget)
+            // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
+            if st.spk != self.cur.dsp.spk, st.spkOn, st.spk >= 0, st.spk < DSPData.speakers.count {
+                var n = st; let sp = DSPData.speakers[st.spk]
+                n.ambOn = sp.room > 0; n.amb = Double(sp.room) / 100
+                n.widthOn = sp.width != 100; n.width = Double(sp.width) / 100
+                if sp.crossfeed { n.xfeedOn = true; n.xfeedLevel = 1 }
+                self.cur.dsp = n
+            } else {
+                self.cur.dsp = st
+            }
+            if self.cur.dsp.slOn && self.cur.profile.filters.isEmpty {
+                self.cur.dsp.slOn = false
+                self.flash("Suona come: prima scegli la tua cuffia (cerca in basso a destra)")
+            }
+            if self.cur.dsp.convOn && self.cur.dsp.convFile.isEmpty { self.cur.dsp.convOn = false; self.chooseIR() }
+            if wasSL != (self.cur.dsp.slOn, self.cur.dsp.slTarget) { self.applyParam() }
+            self.applyDSP(); self.refreshCurve()
+            if end { self.saveState() }
+        }
+        dspPanel.onLoadIR = { [weak self] in self?.chooseIR() }
+        dspPanel.onAllOff = { [weak self] in
+            guard let self = self else { return }
+            self.cur.dsp.allOff(); self.applyParam(); self.applyDSP(); self.refreshCurve(); self.saveState()
+            self.flash("DSP: tutti spenti")
+        }
+        dspPanel.build()
+        dspScroll.documentView = dspPanel
+        dspScroll.hasVerticalScroller = true
+        dspScroll.drawsBackground = false
+        dspScroll.autohidesScrollers = true
+        put(dspScroll, 32, 138, 768, 480)
+        showTab(d.integer(forKey: "tab") == 1 ? 1 : 0)
 
         // livello
         section("Livello", 830, 110)
@@ -909,12 +1102,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(dial, 846, 120, 200, 156)
         put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 274, 60, 18)
 
-        // presenza
-        section("Presenza · 3 kHz", 830, 298, 200)
-        presSlider.target = self; presSlider.action = #selector(presenceMoved(_:))
-        presSlider.controlSize = .small; presSlider.isContinuous = true
-        put(presSlider, 828, 314, 192, 20)
-        put(presLabel, 1020, 316, 50, 16)
+        // DSP accesi
+        put(dspSummary, 830, 306, 240, 16)
 
         // misure e limitatore
         section("Ingresso · Uscita", 830, 344, 240)

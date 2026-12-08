@@ -32,7 +32,8 @@ private struct PresetFile: Codable {
     var eqpec_nativo: Native?
     struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double]
                              var level: Double?; var q_index: Int?; var layout: Int?
-                             var presence: Double?; var lim_type: Int?; var lim_thr: Double? }
+                             var presence: Double?; var lim_type: Int?; var lim_thr: Double?
+                             var band_q: [Double]?; var dsp: DSPSetup? }
 }
 
 /// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
@@ -46,6 +47,8 @@ struct Setup: Codable, Equatable {
     var presence = 0.0
     var limType = 1          // 0 spento, 1 morbido, 2 true-peak, 3 valvolare, 4 nastro
     var limThr = -0.5        // dBFS
+    var bandQ = [Double](repeating: Presets.graphicQ, count: 31)   // Q di ogni banda
+    var dsp = DSPSetup()
     static let flat = Setup()
     init() {}
     // le impostazioni salvate dalle versioni precedenti non hanno tutti i campi
@@ -60,6 +63,9 @@ struct Setup: Codable, Equatable {
         presence = try c.decodeIfPresent(Double.self, forKey: .presence) ?? 0
         limType = try c.decodeIfPresent(Int.self, forKey: .limType) ?? 1
         limThr = try c.decodeIfPresent(Double.self, forKey: .limThr) ?? -0.5
+        if let q = try c.decodeIfPresent([Double].self, forKey: .bandQ), q.count == 31 { bandQ = q }
+        if let d = try c.decodeIfPresent(DSPSetup.self, forKey: .dsp) { dsp = d }
+        else if presence != 0 { dsp.presOn = true; dsp.presDb = presence }   // 0.3.0: Presenza era un cursore a parte
     }
 }
 
@@ -108,6 +114,8 @@ enum Presets {
                 if let q = n.q_index { st.qIndex = q }
                 if let l = n.layout { st.layout = l }
                 st.presence = n.presence ?? 0
+                if let q = n.band_q, q.count == 31 { st.bandQ = q }
+                if let d = n.dsp { st.dsp = d } else if st.presence != 0 { st.dsp.presOn = true; st.dsp.presDb = st.presence }
                 if let t = n.lim_type { st.limType = t }
                 if let t = n.lim_thr { st.limThr = t }
                 return st
@@ -131,22 +139,23 @@ enum Presets {
 
     /// Salva un preset completo (bande, profilo, Livello, Q, numero di bande).
     /// Il campo "bands" resta leggibile anche da EQPec Python.
-    static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], q: Double) throws {
+    static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], qs: [Double]) throws {
         var bands = st.profile.filters
-        for (f, g) in zip(isoFreqs, graphicFilters) where abs(g) > 0.01 {
-            bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: q))
+        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
+            bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: qs[i]))
         }
         let p = PresetFile(name: st.name, preamp_db: st.profile.preamp + st.level, bypass: false, bands: bands,
                            eqpec_nativo: .init(profile: st.profile.filters, profile_preamp: st.profile.preamp, graphic: st.gains,
                                                level: st.level, q_index: st.qIndex, layout: st.layout,
-                                               presence: st.presence, lim_type: st.limType, lim_thr: st.limThr))
+                                               presence: st.presence, lim_type: st.limType, lim_thr: st.limThr,
+                                               band_q: st.bandQ, dsp: st.dsp))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)
     }
 
     /// Esporta in formato Equalizer APO / AutoEQ (testo), usabile in altri equalizzatori.
-    static func exportAPO(_ url: URL, _ st: Setup, graphicFilters: [Double], q: Double) throws {
+    static func exportAPO(_ url: URL, _ st: Setup, graphicFilters: [Double], qs: [Double]) throws {
         var lines = ["Preamp: \(String(format: "%.1f", st.profile.preamp + st.level)) dB"]
         var n = 1
         func add(_ t: String, _ f: Double, _ g: Double, _ qq: Double) {
@@ -156,7 +165,7 @@ enum Presets {
         for f in st.profile.filters where f.enabled {
             add(f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK", f.freq, f.gain, f.q)
         }
-        for (f, g) in zip(isoFreqs, graphicFilters) where abs(g) > 0.01 { add("PK", f, g, q) }
+        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
         if abs(st.presence) > 0.01 { add("PK", 3000, st.presence, 0.7) }
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }

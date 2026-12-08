@@ -1,0 +1,355 @@
+import AppKit
+import AVFoundation
+import EQCore
+
+/// Tutti i moduli DSP: stanno in A, in B e nei preset. Spenti = suono identico.
+struct DSPSetup: Codable, Equatable {
+    var presOn = false, presDb = 2.0
+    var bassOn = false, bassDb = 3.0
+    var trebleOn = false, trebleDb = 2.0
+    var loudOn = false, loudStrength = 0.5
+    var voiceOn = false, voiceDb = 4.5
+    var hpOn = false, hpFreq = 30.0
+    var lpOn = false, lpFreq = 16000.0
+    var humOn = false, humMains = 0          // 0 = 50 Hz, 1 = 60 Hz
+    var xfeedOn = false, xfeedLevel = 1
+    var widthOn = false, width = 1.0
+    var bmonoOn = false
+    var ambOn = false, amb = 0.3
+    var balOn = false, balance = 0.0
+    var compOn = false, compPreset = 0
+    var punchOn = false, punch = 0.4
+    var dessOn = false, dess = 0.5
+    var warmOn = false, warmDb = 4.0
+    var excOn = false, exc = 0.4
+    var bplusOn = false, bplus = 0.5
+    var elecOn = false, elecAmount = 0.5, elecPre = -1, elecFin = -1
+    var spkOn = false, spk = -1, spkAmount = 1.0
+    var slOn = false, slTarget = -1
+    var convOn = false, convMix = 1.0, convFile = ""
+
+    init() {}
+    // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
+    init(from dec: Decoder) throws {
+        self.init()
+        let c = try dec.container(keyedBy: CodingKeys.self)
+        func g<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decodeIfPresent(T.self, forKey: k) { v = x } }
+        g(.presOn, &presOn); g(.presDb, &presDb); g(.bassOn, &bassOn); g(.bassDb, &bassDb); g(.trebleOn, &trebleOn); g(.trebleDb, &trebleDb)
+        g(.loudOn, &loudOn); g(.loudStrength, &loudStrength); g(.voiceOn, &voiceOn); g(.voiceDb, &voiceDb)
+        g(.hpOn, &hpOn); g(.hpFreq, &hpFreq); g(.lpOn, &lpOn); g(.lpFreq, &lpFreq); g(.humOn, &humOn); g(.humMains, &humMains)
+        g(.xfeedOn, &xfeedOn); g(.xfeedLevel, &xfeedLevel); g(.widthOn, &widthOn); g(.width, &width); g(.bmonoOn, &bmonoOn)
+        g(.ambOn, &ambOn); g(.amb, &amb); g(.balOn, &balOn); g(.balance, &balance); g(.compOn, &compOn); g(.compPreset, &compPreset)
+        g(.punchOn, &punchOn); g(.punch, &punch); g(.dessOn, &dessOn); g(.dess, &dess); g(.warmOn, &warmOn); g(.warmDb, &warmDb)
+        g(.excOn, &excOn); g(.exc, &exc); g(.bplusOn, &bplusOn); g(.bplus, &bplus)
+        g(.elecOn, &elecOn); g(.elecAmount, &elecAmount); g(.elecPre, &elecPre); g(.elecFin, &elecFin)
+        g(.spkOn, &spkOn); g(.spk, &spk); g(.spkAmount, &spkAmount); g(.slOn, &slOn); g(.slTarget, &slTarget)
+        g(.convOn, &convOn); g(.convMix, &convMix); g(.convFile, &convFile)
+    }
+
+    var anyOn: Bool {
+        presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
+            || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn
+    }
+    mutating func allOff() {
+        presOn = false; bassOn = false; trebleOn = false; loudOn = false; voiceOn = false; hpOn = false; lpOn = false; humOn = false
+        xfeedOn = false; widthOn = false; bmonoOn = false; ambOn = false; balOn = false; compOn = false; punchOn = false; dessOn = false
+        warmOn = false; excOn = false; bplusOn = false; elecOn = false; spkOn = false; slOn = false; convOn = false
+    }
+}
+
+/// Elettronica (pre e finali): caratteri ISPIRATI a tipi e marche, non misure.
+struct Amp: Decodable { let group: String; let name: String; let note: String; let h2, h3, bass, bloom, pres, air: Double }
+/// Casse in cuffia: curve di carattere ISPIRATE a marche note, piu' stanza e larghezza.
+struct Speaker: Decodable { let brand: String; let model: String; let note: String; let bands: [[Double]]; let room: Int; let width: Int; let crossfeed: Bool }
+
+enum DSPData {
+    static let amps: [Amp] = load("amps.json")
+    static let speakers: [Speaker] = load("speakers.json")
+    /// Suona come: cuffie di alto livello (profilo AutoEQ incluso nell'app)
+    static let highEnd = ["Sennheiser HD 800 S", "Sennheiser HD 600", "Sennheiser HD 650", "Sennheiser HD 660 S",
+        "Focal Utopia", "Focal Clear", "Focal Elear", "Focal Elegia", "Audeze LCD-2", "Audeze LCD-X",
+        "HIFIMAN Arya", "HIFIMAN Ananda", "HIFIMAN HE6se", "HIFIMAN Edition XS", "Sony MDR-Z1R",
+        "Meze 99 Classics", "Bowers & Wilkins Px8", "AKG K712", "Beyerdynamic DT 1990 Pro MKII",
+        "Fostex TH-X00", "Grado SR325e", "Bang & Olufsen Beoplay H95", "Apple AirPods Max", "Philips Fidelio X2HR",
+        "Sennheiser IE 900", "Sennheiser IE 600", "Etymotic ER4SR", "Campfire Audio Andromeda",
+        "Shure SE846", "Moondrop Variations", "ThieAudio Monarch MKII", "Moondrop Blessing 2"]
+    private static func load<T: Decodable>(_ f: String) -> [T] {
+        guard let d = try? Data(contentsOf: Presets.resources.appendingPathComponent(f)) else { return [] }
+        return (try? JSONDecoder().decode([T].self, from: d)) ?? []
+    }
+
+    /// Dai valori dell'interfaccia alla struttura del motore.
+    static func engine(_ s: DSPSetup, macVolume: Double) -> eqc_dsp {
+        var d = eqc_dsp()
+        d.bass_on = s.bassOn ? 1 : 0; d.bass_db = s.bassDb
+        d.loud_on = s.loudOn ? 1 : 0; d.loud_strength = s.loudStrength; d.mac_volume = macVolume
+        d.comp_on = s.compOn ? 1 : 0; d.comp_preset = Int32(s.compPreset)
+        d.xfeed_on = s.xfeedOn ? 1 : 0; d.xfeed_level = Int32(s.xfeedLevel)
+        d.width_on = s.widthOn ? 1 : 0; d.width = s.width
+        d.treble_on = s.trebleOn ? 1 : 0; d.treble_db = s.trebleDb
+        d.hp_on = s.hpOn ? 1 : 0; d.hp_freq = s.hpFreq
+        d.lp_on = s.lpOn ? 1 : 0; d.lp_freq = s.lpFreq
+        d.hum_on = s.humOn ? 1 : 0; d.hum_mains = s.humMains == 1 ? 60 : 50
+        d.bmono_on = s.bmonoOn ? 1 : 0
+        d.bplus_on = s.bplusOn ? 1 : 0; d.bplus = s.bplus
+        d.voice_on = s.voiceOn ? 1 : 0; d.voice_db = s.voiceDb
+        d.amb_on = s.ambOn ? 1 : 0; d.amb = s.amb
+        d.dess_on = s.dessOn ? 1 : 0; d.dess = s.dess
+        d.warm_on = s.warmOn ? 1 : 0; d.warm_db = s.warmDb
+        d.exc_on = s.excOn ? 1 : 0; d.exc = s.exc
+        d.punch_on = s.punchOn ? 1 : 0; d.punch = s.punch
+        d.bal_on = s.balOn ? 1 : 0; d.balance = s.balance
+        // elettronica: il pre colora la meta' di un finale
+        var h2 = 0.0, h3 = 0.0, bass = 0.0, bloom = 0.0, pres = 0.0, air = 0.0
+        for (i, k) in [(s.elecPre, 0.5), (s.elecFin, 1.0)] where i >= 0 && i < amps.count {
+            let a = amps[i]
+            h2 += a.h2 * k; h3 += a.h3 * k; bass += a.bass * k; bloom += a.bloom * k; pres += a.pres * k; air += a.air * k
+        }
+        d.elec_on = s.elecOn && (s.elecPre >= 0 || s.elecFin >= 0) ? 1 : 0; d.elec_amount = s.elecAmount
+        d.elec_h2 = h2; d.elec_h3 = h3; d.elec_bass = bass; d.elec_bloom = bloom; d.elec_pres = pres; d.elec_air = air
+        // casse in cuffia
+        if s.spkOn && s.spk >= 0 && s.spk < speakers.count {
+            let b = speakers[s.spk].bands.prefix(6).map { v -> eqc_filter in
+                eqc_filter(type: Int32(v[0]), freq: v[1], gain: v[2] * s.spkAmount, q: v[3], enabled: 1)
+            }
+            var arr = b + [eqc_filter](repeating: eqc_filter(type: 0, freq: 1000, gain: 0, q: 1, enabled: 0), count: 6 - b.count)
+            d.spk_on = 1; d.spk_n = Int32(b.count)
+            d.spk = (arr[0], arr[1], arr[2], arr[3], arr[4], arr[5])
+            arr.removeAll()
+        }
+        d.conv_on = s.convOn ? 1 : 0; d.conv_mix = s.convMix
+        return d
+    }
+
+    static var irDir: URL {
+        let u = Presets.supportDir.appendingPathComponent("Convoluzione")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    /// Legge un file audio (wav, aiff, caf) alla frequenza del dispositivo: max 2 canali, max 3 secondi.
+    static func readIR(_ url: URL, rate: Double) -> ([Float], [Float]?)? {
+        guard let f = try? AVAudioFile(forReading: url), f.length > 0 else { return nil }
+        let inFmt = f.processingFormat
+        let chans = min(2, Int(inFmt.channelCount))
+        guard let src = AVAudioPCMBuffer(pcmFormat: inFmt, frameCapacity: AVAudioFrameCount(min(f.length, Int64(inFmt.sampleRate * 10)))) else { return nil }
+        do { try f.read(into: src) } catch { return nil }
+        guard let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: AVAudioChannelCount(chans), interleaved: false),
+              let conv = AVAudioConverter(from: inFmt, to: outFmt) else { return nil }
+        let cap = AVAudioFrameCount(Double(src.frameLength) * rate / inFmt.sampleRate + 1024)
+        guard let dst = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: cap) else { return nil }
+        var done = false
+        var err: NSError?
+        conv.convert(to: dst, error: &err) { _, status in
+            if done { status.pointee = .endOfStream; return nil }
+            done = true; status.pointee = .haveData; return src
+        }
+        guard err == nil, dst.frameLength > 0, let ch = dst.floatChannelData else { return nil }
+        let n = min(Int(dst.frameLength), Int(rate * 3))
+        let l = Array(UnsafeBufferPointer(start: ch[0], count: n))
+        let r = chans == 2 ? Array(UnsafeBufferPointer(start: ch[1], count: n)) : nil
+        return (l, r)
+    }
+}
+
+/// Scheda DSP: righe semplici "interruttore · nome · regolazione · valore", in gruppi.
+final class DSPPanel: FlippedView {
+    var setup = DSPSetup() { didSet { if !updating { refresh() } } }
+    var onChange: ((DSPSetup, Bool) -> Void)?     // (nuovo stato, fine del gesto)
+    var onLoadIR: (() -> Void)?
+    var onAllOff: (() -> Void)?
+    var irName = ""
+    private var updating = false
+
+    private enum Kind { case slider(Double, Double, (Double) -> String), popup([String]), none, irButton }
+    private struct Row {
+        let title: String
+        let help: String
+        let kind: Kind
+        let get: (DSPSetup) -> (Bool, Double)
+        let set: (inout DSPSetup, Bool?, Double) -> Void
+    }
+    private var rows: [Row] = []
+    private var toggles: [NSButton?] = [], sliders: [NSSlider?] = [], popups: [NSPopUpButton?] = [], values: [NSTextField] = []
+    private var irLabel: NSTextField?
+
+    static func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+    static func db(_ v: Double) -> String { (abs(v) < 0.05 ? "0" : String(format: v > 0 ? "+%.1f" : "%.1f", v)).replacingOccurrences(of: "-", with: "−") + " dB" }
+    static func hz(_ v: Double) -> String { v >= 1000 ? String(format: "%.1f kHz", v / 1000).replacingOccurrences(of: ".0 ", with: " ") : "\(Int(v)) Hz" }
+
+    // gruppi: (titolo, righe)
+    private func spec() -> [(String, [Row])] {
+        let ampNames = ["Nessuno"] + DSPData.amps.map { "\($0.name) · \($0.note)" }
+        let spkNames = ["Nessuna"] + DSPData.speakers.map { "\($0.brand) \($0.model) · \($0.note)" }
+        return [
+            ("Tono", [
+                Row(title: "Presenza", help: "voci e strumenti davanti (3 kHz)", kind: .slider(-6, 6, Self.db),
+                    get: { ($0.presOn, $0.presDb) }, set: { s, on, v in if let on = on { s.presOn = on } else { s.presDb = (v * 2).rounded() / 2 } }),
+                Row(title: "Bassi", help: "più corpo sotto 80 Hz", kind: .slider(0, 8, Self.db),
+                    get: { ($0.bassOn, $0.bassDb) }, set: { s, on, v in if let on = on { s.bassOn = on } else { s.bassDb = (v * 2).rounded() / 2 } }),
+                Row(title: "Acuti", help: "più o meno brillanti (10 kHz)", kind: .slider(-6, 6, Self.db),
+                    get: { ($0.trebleOn, $0.trebleDb) }, set: { s, on, v in if let on = on { s.trebleOn = on } else { s.trebleDb = (v * 2).rounded() / 2 } }),
+                Row(title: "Loudness", help: "a volume basso tornano bassi e alti", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.loudOn, $0.loudStrength) }, set: { s, on, v in if let on = on { s.loudOn = on } else { s.loudStrength = v } }),
+                Row(title: "Voce", help: "voci più chiare, solo al centro", kind: .slider(0, 8, Self.db),
+                    get: { ($0.voiceOn, $0.voiceDb) }, set: { s, on, v in if let on = on { s.voiceOn = on } else { s.voiceDb = (v * 2).rounded() / 2 } }),
+                Row(title: "Anti-rombo", help: "toglie i bassissimi", kind: .slider(20, 120, Self.hz),
+                    get: { ($0.hpOn, $0.hpFreq) }, set: { s, on, v in if let on = on { s.hpOn = on } else { s.hpFreq = (v / 5).rounded() * 5 } }),
+                Row(title: "Alti morbidi", help: "ammorbidisce alti duri e fruscio", kind: .slider(6000, 20000, Self.hz),
+                    get: { ($0.lpOn, $0.lpFreq) }, set: { s, on, v in if let on = on { s.lpOn = on } else { s.lpFreq = (v / 500).rounded() * 500 } }),
+                Row(title: "Anti-ronzio", help: "toglie il ronzio della corrente", kind: .popup(["50 Hz (Italia)", "60 Hz"]),
+                    get: { ($0.humOn, Double($0.humMains)) }, set: { s, on, v in if let on = on { s.humOn = on } else { s.humMains = Int(v) } }),
+            ]),
+            ("Spazio", [
+                Row(title: "Crossfeed", help: "in cuffia come con le casse", kind: .popup(["Leggero", "Medio", "Forte"]),
+                    get: { ($0.xfeedOn, Double($0.xfeedLevel)) }, set: { s, on, v in if let on = on { s.xfeedOn = on } else { s.xfeedLevel = Int(v) } }),
+                Row(title: "Ampiezza", help: "0% mono · 100% normale · 200% largo", kind: .slider(0, 2, Self.pct),
+                    get: { ($0.widthOn, $0.width) }, set: { s, on, v in if let on = on { s.widthOn = on } else { s.width = (v * 20).rounded() / 20 } }),
+                Row(title: "Bassi mono", help: "bassi compatti e centrati (sotto 120 Hz)", kind: .none,
+                    get: { ($0.bmonoOn, 0) }, set: { s, on, _ in if let on = on { s.bmonoOn = on } }),
+                Row(title: "Ambiente", help: "una stanza piccola, senza eco", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.ambOn, $0.amb) }, set: { s, on, v in if let on = on { s.ambOn = on } else { s.amb = v } }),
+                Row(title: "Bilanciamento", help: "sinistra ↔ destra", kind: .slider(-1, 1, { v in abs(v) < 0.03 ? "centro" : (v < 0 ? "S " : "D ") + Self.pct(abs(v)) }),
+                    get: { ($0.balOn, $0.balance) }, set: { s, on, v in if let on = on { s.balOn = on } else { s.balance = (v * 20).rounded() / 20 } }),
+            ]),
+            ("Dinamica", [
+                Row(title: "Compressore", help: "pianissimi più udibili", kind: .popup(["Dolce", "Serale", "Forte"]),
+                    get: { ($0.compOn, Double($0.compPreset)) }, set: { s, on, v in if let on = on { s.compOn = on } else { s.compPreset = Int(v) } }),
+                Row(title: "Punch", help: "attacchi di batteria e corde", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
+                Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
+            ]),
+            ("Colore", [
+                Row(title: "Calore", help: "saturazione morbida tipo valvola", kind: .slider(0, 12, Self.db),
+                    get: { ($0.warmOn, $0.warmDb) }, set: { s, on, v in if let on = on { s.warmOn = on } else { s.warmDb = (v * 2).rounded() / 2 } }),
+                Row(title: "Brillantezza", help: "alti più vivi senza alzarli", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.excOn, $0.exc) }, set: { s, on, v in if let on = on { s.excOn = on } else { s.exc = v } }),
+                Row(title: "Bassi+", help: "bassi suggeriti a cuffie piccole", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.bplusOn, $0.bplus) }, set: { s, on, v in if let on = on { s.bplusOn = on } else { s.bplus = v } }),
+                Row(title: "Elettronica", help: "pre", kind: .popup(ampNames),
+                    get: { ($0.elecOn, Double($0.elecPre + 1)) }, set: { s, on, v in if let on = on { s.elecOn = on } else { s.elecPre = Int(v) - 1 } }),
+                Row(title: "", help: "finale", kind: .popup(ampNames),
+                    get: { (false, Double($0.elecFin + 1)) }, set: { s, _, v in s.elecFin = Int(v) - 1 }),
+                Row(title: "", help: "intensità", kind: .slider(0, 1, Self.pct),
+                    get: { (false, $0.elecAmount) }, set: { s, _, v in s.elecAmount = v }),
+            ]),
+            ("Casse e cuffie", [
+                Row(title: "Casse in cuffia", help: "carattere", kind: .popup(spkNames),
+                    get: { ($0.spkOn, Double($0.spk + 1)) }, set: { s, on, v in if let on = on { s.spkOn = on } else { s.spk = Int(v) - 1 } }),
+                Row(title: "", help: "intensità", kind: .slider(0, 1.5, Self.pct),
+                    get: { (false, $0.spkAmount) }, set: { s, _, v in s.spkAmount = v }),
+                Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
+                    get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
+            ]),
+            ("Convoluzione", [
+                Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
+                    get: { ($0.convOn, 0) }, set: { s, on, _ in if let on = on { s.convOn = on } }),
+                Row(title: "", help: "livello", kind: .slider(0, 1, Self.pct),
+                    get: { (false, $0.convMix) }, set: { s, _, v in s.convMix = v }),
+            ]),
+        ]
+    }
+
+    static let rowH: CGFloat = 26
+    func build() {
+        subviews.forEach { $0.removeFromSuperview() }
+        rows = []; toggles = []; sliders = []; popups = []; values = []
+        let colW = (bounds.width - 24) / 2
+        var col = 0
+        var y: [CGFloat] = [0, 0]
+        let groups = spec()
+        // gruppi a sinistra: Tono, Dinamica, Convoluzione; a destra: Spazio, Colore, Casse
+        let place = [0, 1, 0, 1, 1, 0]
+        for (gi, (title, rs)) in groups.enumerated() {
+            col = place[gi]
+            let x0 = CGFloat(col) * (colW + 24)
+            let t = label("", 10, Theme.dim)
+            t.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
+            t.frame = NSRect(x: x0, y: y[col] + 6, width: colW, height: 14); addSubview(t)
+            y[col] += 24
+            for r in rs {
+                let idx = rows.count
+                rows.append(r)
+                let yy = y[col]
+                var tg: NSButton? = nil
+                if !r.title.isEmpty {
+                    let b = NSButton(checkboxWithTitle: r.title, target: self, action: #selector(toggled(_:)))
+                    b.font = Theme.font(12, .regular); b.tag = idx
+                    b.frame = NSRect(x: x0, y: yy, width: 128, height: 22); addSubview(b); tg = b
+                } else {
+                    let h = label(r.help, 11, Theme.dim, align: .right)
+                    h.frame = NSRect(x: x0, y: yy + 3, width: 120, height: 16); addSubview(h)
+                }
+                toggles.append(tg)
+                let cx = x0 + 132, cw = colW - 132 - 66
+                var sl: NSSlider? = nil, pp: NSPopUpButton? = nil
+                let val = label("", 11, Theme.dim, align: .right)
+                switch r.kind {
+                case .slider(let lo, let hi, _):
+                    let s = NSSlider(value: lo, minValue: lo, maxValue: hi, target: self, action: #selector(slid(_:)))
+                    s.controlSize = .small; s.isContinuous = true; s.tag = idx
+                    s.frame = NSRect(x: cx, y: yy + 2, width: cw, height: 20); addSubview(s); sl = s
+                case .popup(let items):
+                    let p = NSPopUpButton(frame: NSRect(x: cx, y: yy, width: cw + 60, height: 22), pullsDown: false)
+                    p.addItems(withTitles: items); p.controlSize = .small; p.font = Theme.font(11, .regular)
+                    p.target = self; p.action = #selector(picked(_:)); p.tag = idx
+                    addSubview(p); pp = p
+                case .none:
+                    let h = label(r.help, 11, Theme.dim); h.frame = NSRect(x: cx, y: yy + 3, width: cw + 60, height: 16); addSubview(h)
+                case .irButton:
+                    let b = NSButton(title: "Carica file…", target: self, action: #selector(loadIR))
+                    b.bezelStyle = .rounded; b.controlSize = .small; b.font = Theme.font(11, .regular)
+                    b.frame = NSRect(x: cx - 4, y: yy - 1, width: 96, height: 24); addSubview(b)
+                    let n = label("nessun file", 11, Theme.dim); n.frame = NSRect(x: cx + 96, y: yy + 3, width: cw - 36, height: 16); addSubview(n)
+                    irLabel = n
+                }
+                sliders.append(sl); popups.append(pp)
+                val.frame = NSRect(x: x0 + colW - 64, y: yy + 3, width: 64, height: 16); addSubview(val)
+                values.append(val)
+                tg?.toolTip = r.help
+                y[col] += Self.rowH
+            }
+            y[col] += 4
+        }
+        let off = NSButton(title: "Spegni tutti", target: self, action: #selector(allOff))
+        off.isBordered = false
+        off.attributedTitle = NSAttributedString(string: "Spegni tutti", attributes: [.foregroundColor: Theme.accent, .font: Theme.font(11, .regular)])
+        off.frame = NSRect(x: bounds.width - 90, y: 2, width: 90, height: 18); addSubview(off)
+        setFrameSize(NSSize(width: bounds.width, height: max(y[0], y[1]) + 8))
+        refresh()
+    }
+
+    func refresh() {
+        for (i, r) in rows.enumerated() {
+            let (on, v) = r.get(setup)
+            toggles[i]?.state = on ? .on : .off
+            sliders[i]?.doubleValue = v
+            popups[i]?.selectItem(at: max(0, Int(v)))
+            if case .slider(_, _, let fmt) = r.kind { values[i].stringValue = fmt(v) }
+        }
+        irLabel?.stringValue = irName.isEmpty ? "nessun file" : irName
+    }
+
+    private func changed(_ end: Bool) { updating = true; onChange?(setup, end); updating = false }
+    @objc private func toggled(_ b: NSButton) { rows[b.tag].set(&setup, b.state == .on, 0); changed(true); refresh() }
+    @objc private func slid(_ s: NSSlider) {
+        let r = rows[s.tag]
+        r.set(&setup, nil, s.doubleValue)
+        // muovere una regolazione accende il modulo
+        var k = s.tag
+        while k > 0 && rows[k].title.isEmpty { k -= 1 }
+        if !rows[k].title.isEmpty && !rows[k].get(setup).0 { rows[k].set(&setup, true, 0) }
+        let end = NSApp.currentEvent?.type == .leftMouseUp
+        changed(end); refresh()
+    }
+    @objc private func picked(_ p: NSPopUpButton) {
+        rows[p.tag].set(&setup, nil, Double(p.indexOfSelectedItem))
+        var k = p.tag
+        while k > 0 && rows[k].title.isEmpty { k -= 1 }
+        if !rows[k].title.isEmpty && !rows[k].get(setup).0 { rows[k].set(&setup, true, 0) }
+        changed(true); refresh()
+    }
+    @objc private func loadIR() { onLoadIR?() }
+    @objc private func allOff() { onAllOff?() }
+}

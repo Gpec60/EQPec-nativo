@@ -118,6 +118,12 @@ final class SlidersView: FlippedView {
     var gains = [Double](repeating: 0, count: 31) { didSet { needsDisplay = true } }
     var onChange: ((Int, Double) -> Void)?
     var onEnd: (() -> Void)?
+    var onLabelClick: ((Int, NSPoint) -> Void)?
+    var bandQ = [Double](repeating: 2.0, count: 31) { didSet { needsDisplay = true } }
+    static func freqLabel(_ i: Int) -> String {
+        ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
+         "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"][max(0, min(30, i))]
+    }
     /// indici (0..30) delle bande mostrate
     var visible: [Int] = Array(0..<31) { didSet { needsDisplay = true } }
     static let layouts: [(String, [Int])] = [("31 bande", Array(0..<31)),
@@ -153,10 +159,11 @@ final class SlidersView: FlippedView {
             (k == active ? Theme.text : Theme.alu).setFill()
             let r: CGFloat = n < 31 ? 6 : 5
             NSBezierPath(ovalIn: NSRect(x: x - r, y: yy - r, width: 2 * r, height: 2 * r)).fill()
-            Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: n < 31 ? 10 : 8.5)
+            let qDiff = abs(bandQ[i] - 2.0) > 0.01 && bandQ.contains { abs($0 - bandQ[i]) > 0.01 }
+            Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: n < 31 ? 10 : 8.5, color: qDiff ? Theme.accent : Theme.dim)
         }
         if let k = active ?? hover, k < n {
-            Theme.draw(String(format: "%+.1f", gains[visible[k]]), at: NSPoint(x: cx(k), y: 8), size: 10, color: Theme.accent)
+            Theme.draw(String(format: "%+.1f", gains[visible[k]]) + String(format: "  Q %.1f", bandQ[visible[k]]), at: NSPoint(x: cx(k), y: 8), size: 10, color: Theme.accent)
         }
     }
 
@@ -212,7 +219,9 @@ final class SlidersView: FlippedView {
         publish(vals)
     }
     override func mouseDown(with e: NSEvent) {
-        let k = slot(at: convert(e.locationInWindow, from: nil))
+        let pt = convert(e.locationInWindow, from: nil)
+        let k = slot(at: pt)
+        if pt.y > bottom + 6 { onLabelClick?(visible[k], NSPoint(x: cx(k), y: bounds.height)); return }
         active = k
         base = visible.map { gains[$0] }
         if e.clickCount == 2 { var v = base; v[k] = 0; publish(v) } else { set(k, e) }
