@@ -89,6 +89,7 @@ struct eqc_engine {
     double z[2][kMaxStages][2];
     double gainNow;
     double mix;                // 1 = EQ, 0 = bypass
+    double limGain;            // guadagno del limitatore (1 = non interviene)
     std::atomic<unsigned long> clips;
 };
 
@@ -147,7 +148,7 @@ eqc_engine *eqc_create(double fs) {
     for (int i = 0; i < kMaxStages; i++) e->cur.c[i] = e->from[i] = identity();
     e->cur.n = kMaxStages; e->cur.gain = 1; e->cur.bypass = 0;
     for (auto &s : e->slots) s = e->cur;
-    e->gainNow = 1; e->mix = 1; e->ramp = 0; e->clips.store(0);
+    e->gainNow = 1; e->mix = 1; e->limGain = 1; e->ramp = 0; e->clips.store(0);
     publish(e);
     return e;
 }
@@ -211,6 +212,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double mixTarget = p.bypass ? 0.0 : 1.0;
     const double mixStep = 1.0 / (0.015 * e->fs);      // dissolvenza bypass 15 ms
     const double gainCoef = 1.0 - std::exp(-1.0 / (0.010 * e->fs));
+    const double relCoef = 1.0 - std::exp(-1.0 / (0.150 * e->fs));
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
     unsigned long clipped = 0;
@@ -224,9 +226,10 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         e->gainNow += (p.gain - e->gainNow) * gainCoef;
         const double wet = 0.5 - 0.5 * std::cos(M_PI * e->mix);  // dissolvenza morbida
 
+        double xs[2], dry[2];
         for (int ch = 0; ch < 2; ch++) {
-            const double dry = in[ch][t];
-            double x = dry;
+            dry[ch] = in[ch][t];
+            double x = dry[ch];
             for (int i = 0; i < p.n; i++) {
                 Coef c = p.c[i];
                 if (a < 1.0) {
@@ -240,13 +243,22 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 s[1] = c.b2 * x - c.a2 * y;
                 x = y;
             }
-            x *= e->gainNow;
-            // protezione morbida sopra -1 dBFS (solo quando serve)
-            const double th = 0.891;
-            if (x > th) { x = th + (1 - th) * std::tanh((x - th) / (1 - th)); clipped++; }
-            else if (x < -th) { x = -th - (1 - th) * std::tanh((-x - th) / (1 - th)); clipped++; }
-            double y = wet * x + (1 - wet) * dry;
-            out[ch][t] = (float)y;
+            xs[ch] = x * e->gainNow;
+        }
+        // limitatore stereo: sotto -0.5 dBFS non fa niente; sopra abbassa subito e risale in ~150 ms
+        // (stesso guadagno sui due canali: l'immagine stereo non si sposta)
+        {
+            const double ceil = 0.944;
+            double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1]));
+            double need = pk > ceil ? ceil / pk : 1.0;
+            if (need < e->limGain) e->limGain = need;
+            else e->limGain += (1.0 - e->limGain) * relCoef;
+            if (e->limGain < 0.999) clipped++;
+        }
+        for (int ch = 0; ch < 2; ch++) {
+            double x = xs[ch] * e->limGain;
+            if (x > 1.0) x = 1.0; else if (x < -1.0) x = -1.0;
+            out[ch][t] = (float)(wet * x + (1 - wet) * dry[ch]);
         }
     }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);

@@ -148,13 +148,45 @@ final class HeadphoneCatalog {
            let b = try? JSONDecoder().decode([String: String].self, from: d) { builtin = b }
     }
 
+    /// minuscole, senza spazi/trattini/punti: "HD-560 s" -> "hd560s"
+    static func compact(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+    private lazy var compactNames: [String] = entries.map { Self.compact($0.n) }
+
     func search(_ q: String, limit: Int = 25) -> [Entry] {
-        let words = q.lowercased().split(separator: " ").map(String.init)
+        let words = q.lowercased().split(whereSeparator: { " -_.,/".contains($0) }).map { Self.compact(String($0)) }.filter { !$0.isEmpty }
         guard !words.isEmpty else { return [] }
-        let hits = entries.filter { e in let n = e.n.lowercased(); return words.allSatisfy { n.contains($0) } }
+        // le parole si cercano anche attaccate: "hd 560s", "hd560s", "hd-560-s" trovano tutti "HD 560S"
+        let joined = words.joined()
+        let hits = entries.indices.filter { i in
+            let n = compactNames[i]
+            return words.allSatisfy { n.contains($0) } || n.contains(joined)
+        }.map { entries[$0] }
         func score(_ e: Entry) -> Int { (Self.rank.firstIndex(of: e.s) ?? 9) + (e.k == "over-ear" ? 0 : 1) }
         return Array(hits.sorted { (score($0), $0.n.count) < (score($1), $1.n.count) }.prefix(limit))
     }
+
+    /// Nessun risultato: modelli simili (stessa marca/sigla, numero piu' corto). Es. "HD 567" -> HD 560S, HD 565, HD 569.
+    func similar(_ q: String, limit: Int = 12) -> [Entry] {
+        var words = q.lowercased().split(whereSeparator: { " -_.,/".contains($0) }).map { Self.compact(String($0)) }.filter { !$0.isEmpty }
+        guard let wi = words.lastIndex(where: { $0.contains(where: { $0.isNumber }) }) else { return [] }
+        while words[wi].count > 2 {
+            words[wi].removeLast()
+            let r = search(words.joined(separator: " "), limit: 200)
+            if !r.isEmpty {
+                var seen = Set<String>()
+                return Array(r.filter { seen.insert($0.n).inserted }.prefix(limit))
+            }
+        }
+        return []
+    }
+
+    /// Profilo standard quando le cuffie non sono nel catalogo: correzione generica e leggera
+    /// verso una curva neutra (un po' di bassi profondi, presenza ammorbidita). Non e' una misura.
+    static let standard = Profile(name: "Profilo standard (generico)", preamp: -2.5, filters: [
+        Filter(type: "lowshelf", freq: 105, gain: 2.5, q: 0.7),
+        Filter(type: "peaking", freq: 3000, gain: -1.5, q: 1.2),
+        Filter(type: "peaking", freq: 7000, gain: -1.0, q: 2.0),
+    ])
 
     /// Indovina il modello dal nome del dispositivo (USB / Bluetooth), es. "Sony WH-1000XM4",
     /// "AirPods Pro di Giuseppe", "Giuseppe's AirPods Max", "HD 660S USB Audio".

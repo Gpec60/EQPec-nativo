@@ -204,7 +204,7 @@ final class SlidersView: FlippedView {
 /// Manopola Livello (dB). Trascina su/giu', rotella, doppio clic = 0.
 final class DialView: FlippedView {
     var value: Double = 0 { didSet { needsDisplay = true } }
-    let minV = -24.0, maxV = 6.0
+    let minV = -24.0, maxV = 12.0
     var onChange: ((Double) -> Void)?
     private var startY: CGFloat = 0, startV = 0.0
 

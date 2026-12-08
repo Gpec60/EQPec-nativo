@@ -333,12 +333,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         searchResults = catalog.search(s.stringValue)
         guard !s.stringValue.isEmpty else { return }
         let m = NSMenu()
-        if searchResults.isEmpty { m.addItem(withTitle: "Nessuna cuffia trovata", action: nil, keyEquivalent: "") }
+        var header: String?
+        if searchResults.isEmpty {
+            searchResults = catalog.similar(s.stringValue)
+            header = searchResults.isEmpty ? "Nessuna cuffia trovata" : "\"\(s.stringValue)\" non c'è. Modelli simili:"
+        }
+        if let h = header { m.addItem(withTitle: h, action: nil, keyEquivalent: "") }
+        let std = NSMenuItem(title: "Profilo standard (generico)", action: #selector(pickStandard), keyEquivalent: "")
+        std.target = self
         for (i, e) in searchResults.enumerated() {
             let it = NSMenuItem(title: HeadphoneCatalog.label(e), action: #selector(pickHeadphone(_:)), keyEquivalent: "")
             it.target = self; it.tag = i; m.addItem(it)
         }
+        m.addItem(.separator())
+        m.addItem(std)
         m.popUp(positioning: nil, at: NSPoint(x: 0, y: s.isFlipped ? s.bounds.height + 4 : -4), in: s)
+    }
+
+    @objc func pickStandard() {
+        profile = HeadphoneCatalog.standard
+        gains = [Double](repeating: 0, count: 31); level = 0
+        refreshDSP(); saveState()
+        flash("Profilo standard (generico): non è una misura delle tue cuffie")
     }
 
     @objc func pickHeadphone(_ it: NSMenuItem) {
@@ -363,6 +379,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func flash(_ s: String) { flashText = s; flashUntil = Date().addingTimeInterval(4); tick() }
 
     var lastMove = Date()
+    var lastClips: UInt = 0
     var watchdogRestarts = 0
     var lastLog = Date.distantPast
 
@@ -409,7 +426,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 : "Permesso Microfono mancante: Preferenze di Sistema › Sicurezza e Privacy › Privacy › Microfono › EQPec"
             color = mic == .authorized ? Theme.amber : Theme.red
         } else {
-            text = (eqOn ? "In funzione · " : "EQ spento · ") + detail + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
+            let clips = UInt(eqc_clip_count(audio.dsp))
+            let limiting = clips != lastClips
+            lastClips = clips
+            text = (eqOn ? "In funzione · " : "EQ spento · ") + detail + (limiting ? " · limitatore attivo" : "") + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
             if audio.overloads > 0 { color = Theme.amber }
         }
         statusLabel.stringValue = text
@@ -477,8 +497,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 self.flash("Riconosciute: \(e.n) · profilo AutoEQ (\(e.s)). Reset per toglierlo.")
             }
         } else {
-            flash("\(out.name): cuffie non trovate nel catalogo. Cercale a mano, le ricordo.")
-            saveState()
+            profile = HeadphoneCatalog.standard
+            gains = [Double](repeating: 0, count: 31); level = 0
+            refreshDSP(); saveState()
+            flash("\(out.name): non nel catalogo, uso il profilo standard (generico). Puoi cambiarlo.")
         }
     }
 
