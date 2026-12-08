@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.4"
+let appVersion = "0.1.5"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -38,6 +38,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let statusDot = label("●", 10, Theme.amber)
     let statusLabel = label("Avvio…", 11)
     let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let bandsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let volLabel = label("", 10, Theme.dim, align: .right)
     /// volume originale delle uscite (per rimetterlo quando EQPec si chiude)
@@ -195,6 +196,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let uid = s.selectedItem?.representedObject as? String, uid != outputUID || !audio.running else { return }
         outputUID = uid
         startAudio()
+    }
+
+    /// Cambia il numero di cursori: la curva attuale viene ricampionata sui nuovi cursori.
+    @objc func bandsPicked(_ s: NSPopUpButton) {
+        let vis = SlidersView.layouts[s.indexOfSelectedItem].1
+        d.set(s.indexOfSelectedItem, forKey: "bandLayout")
+        if vis.count < 31 {
+            // media morbida attorno a ogni nuovo cursore, per non perdere la forma
+            let half = 1
+            let vals = vis.map { c -> Double in
+                let r = max(0, c - half)...min(30, c + half)
+                return ((r.map { gains[$0] }.reduce(0, +) / Double(r.count)) * 10).rounded() / 10
+            }
+            gains = SlidersView.expand(vals, vis)
+        }
+        sliders.visible = vis
+        refreshDSP(); saveState()
     }
 
     @objc func latencyPicked(_ s: NSPopUpButton) {
@@ -475,7 +493,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(power, W - 92, 10, 64, 70)
         // grafico e bande
         put(graph, 32, 80, 768, 212)
-        put(label("31 bande · morbide (tieni Opzione ⌥ per muoverne una sola)", 11), 32, 300, 420, 16)
+        bandsPopup.addItems(withTitles: SlidersView.layouts.map { $0.0 })
+        bandsPopup.controlSize = .small
+        bandsPopup.font = Theme.font(11, .regular)
+        bandsPopup.selectItem(at: max(0, min(2, d.integer(forKey: "bandLayout"))))
+        sliders.visible = SlidersView.layouts[bandsPopup.indexOfSelectedItem].1
+        bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
+        put(bandsPopup, 28, 295, 96, 24)
+        put(label("cursori morbidi · tieni Opzione ⌥ per muoverne uno solo", 11), 132, 300, 400, 16)
         put(textButton("Reset", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }

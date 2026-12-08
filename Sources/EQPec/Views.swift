@@ -84,79 +84,106 @@ final class GraphView: FlippedView {
     }
 }
 
-/// 31 cursori verticali (+-12 dB). Doppio clic = 0. Rotella = 0,5 dB. Tasto Opzione = passi fini.
+/// Cursori verticali (+-12 dB): 31, 15 o 10 bande. Il motore lavora sempre a 31 bande:
+/// con 15 o 10 cursori le bande intermedie seguono una linea morbida fra i cursori.
+/// Doppio clic = 0. Rotella = 0,5 dB. Opzione = una sola banda, passi fini.
 final class SlidersView: FlippedView {
     var gains = [Double](repeating: 0, count: 31) { didSet { needsDisplay = true } }
     var onChange: ((Int, Double) -> Void)?
     var onEnd: (() -> Void)?
+    /// indici (0..30) delle bande mostrate
+    var visible: [Int] = Array(0..<31) { didSet { needsDisplay = true } }
+    static let layouts: [(String, [Int])] = [("31 bande", Array(0..<31)),
+                                            ("15 bande", Array(stride(from: 1, through: 29, by: 2))),
+                                            ("10 bande", Array(stride(from: 2, through: 29, by: 3)))]
     private var active: Int?
     private var hover: Int?
     private let labels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
                           "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
+    private var n: Int { visible.count }
     private var top: CGFloat { 22 }
     private var bottom: CGFloat { bounds.height - 26 }
-    private func cx(_ i: Int) -> CGFloat { 16 + CGFloat(i) * (bounds.width - 32) / 30 }
+    private func cx(_ k: Int) -> CGFloat { n < 2 ? bounds.midX : 16 + CGFloat(k) * (bounds.width - 32) / CGFloat(n - 1) }
     private func y(_ g: Double) -> CGFloat { (top + bottom) / 2 - CGFloat(g) * (bottom - top) / 24 }
-    private func band(at p: NSPoint) -> Int { max(0, min(30, Int(((p.x - 16) / ((bounds.width - 32) / 30)).rounded()))) }
+    private func slot(at p: NSPoint) -> Int { max(0, min(n - 1, Int(((p.x - 16) / ((bounds.width - 32) / CGFloat(max(1, n - 1)))).rounded()))) }
 
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
     }
-    override func mouseMoved(with e: NSEvent) { hover = band(at: convert(e.locationInWindow, from: nil)); needsDisplay = true }
+    override func mouseMoved(with e: NSEvent) { hover = slot(at: convert(e.locationInWindow, from: nil)); needsDisplay = true }
     override func mouseExited(with e: NSEvent) { hover = nil; needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
         let mid = y(0)
-        for i in 0..<31 {
-            let x = cx(i)
+        for k in 0..<n {
+            let x = cx(k), i = visible[k]
             Theme.line.setFill()
             NSRect(x: x - 1, y: top, width: 2, height: bottom - top).fill()
             let yy = y(gains[i])
             Theme.accent.setFill()
             NSRect(x: x - 1, y: min(mid, yy), width: 2, height: abs(yy - mid)).fill()
-            (i == active ? Theme.text : Theme.alu).setFill()
-            NSBezierPath(ovalIn: NSRect(x: x - 5, y: yy - 5, width: 10, height: 10)).fill()
-            Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: 8.5)
+            (k == active ? Theme.text : Theme.alu).setFill()
+            let r: CGFloat = n < 31 ? 6 : 5
+            NSBezierPath(ovalIn: NSRect(x: x - r, y: yy - r, width: 2 * r, height: 2 * r)).fill()
+            Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: n < 31 ? 10 : 8.5)
         }
-        if let i = active ?? hover {
-            Theme.draw(String(format: "%+.1f", gains[i]), at: NSPoint(x: cx(i), y: 8), size: 10, color: Theme.accent)
+        if let k = active ?? hover, k < n {
+            Theme.draw(String(format: "%+.1f", gains[visible[k]]), at: NSPoint(x: cx(k), y: 8), size: 10, color: Theme.accent)
         }
     }
 
-    /// Morbido (predefinito): il cursore trascina anche le bande vicine, per una curva raccordata.
-    /// Tenendo premuto Opzione si muove solo quella banda, a passi fini.
+    /// Dai valori dei cursori visibili a tutte le 31 bande (linea fra un cursore e l'altro, piatta ai bordi).
+    static func expand(_ vals: [Double], _ vis: [Int]) -> [Double] {
+        guard vis.count < 31, vis.count >= 2 else { return vals.count == 31 ? vals : [Double](repeating: 0, count: 31) }
+        return (0..<31).map { i in
+            if i <= vis[0] { return vals[0] }
+            if i >= vis[vis.count - 1] { return vals[vis.count - 1] }
+            let k = vis.lastIndex { $0 <= i }!
+            let t = Double(i - vis[k]) / Double(vis[k + 1] - vis[k])
+            return ((vals[k] + (vals[k + 1] - vals[k]) * t) * 10).rounded() / 10
+        }
+    }
+
+    private func publish(_ vals: [Double]) {
+        let full = Self.expand(vals, visible)
+        for j in 0..<31 where full[j] != gains[j] { gains[j] = full[j]; onChange?(j, full[j]) }
+    }
+
+    /// Morbido (predefinito): il cursore trascina un po' anche i vicini, per una curva raccordata.
     private var base: [Double] = []
-    static let spread: [Double] = [1, 0.7, 0.4, 0.18, 0.06]
-    private func set(_ i: Int, _ e: NSEvent) {
+    private var spread: [Double] { n == 31 ? [1, 0.7, 0.4, 0.18, 0.06] : n == 15 ? [1, 0.45, 0.12] : [1, 0.25] }
+    private func set(_ k: Int, _ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         let single = e.modifierFlags.contains(.option)
         let step = single ? 0.1 : 0.5
         var g = Double(((bottom + top) / 2 - p.y) / (bottom - top) * 24)
         g = max(-12, min(12, (g / step).rounded() * step))
-        if base.count != 31 { base = gains }
-        let delta = g - base[i]
-        for j in 0..<31 {
-            let d = abs(j - i)
-            let w = single ? (d == 0 ? 1 : 0) : (d < Self.spread.count ? Self.spread[d] : 0)
+        if base.count != n { base = visible.map { gains[$0] } }
+        let delta = g - base[k]
+        var vals = visible.map { gains[$0] }
+        for j in 0..<n {
+            let d = abs(j - k)
+            let w = single ? (d == 0 ? 1 : 0) : (d < spread.count ? spread[d] : 0)
             guard w > 0 else { continue }
-            let nv = max(-12, min(12, ((base[j] + delta * w) * 10).rounded() / 10))
-            if nv != gains[j] { gains[j] = nv; onChange?(j, nv) }
+            vals[j] = max(-12, min(12, ((base[j] + delta * w) * 10).rounded() / 10))
         }
+        publish(vals)
     }
     override func mouseDown(with e: NSEvent) {
-        let i = band(at: convert(e.locationInWindow, from: nil))
-        active = i
-        base = gains
-        if e.clickCount == 2 { gains[i] = 0; onChange?(i, 0) } else { set(i, e) }
+        let k = slot(at: convert(e.locationInWindow, from: nil))
+        active = k
+        base = visible.map { gains[$0] }
+        if e.clickCount == 2 { var v = base; v[k] = 0; publish(v) } else { set(k, e) }
     }
-    override func mouseDragged(with e: NSEvent) { if let i = active { set(i, e) } }
+    override func mouseDragged(with e: NSEvent) { if let k = active { set(k, e) } }
     override func mouseUp(with e: NSEvent) { active = nil; base = []; needsDisplay = true; onEnd?() }
     override func scrollWheel(with e: NSEvent) {
-        let i = band(at: convert(e.locationInWindow, from: nil))
+        let k = slot(at: convert(e.locationInWindow, from: nil))
         guard abs(e.scrollingDeltaY) > 0.5 else { return }
-        let g = max(-12, min(12, gains[i] + (e.scrollingDeltaY > 0 ? 0.5 : -0.5)))
-        if g != gains[i] { gains[i] = g; onChange?(i, g); onEnd?() }
+        var v = visible.map { gains[$0] }
+        v[k] = max(-12, min(12, v[k] + (e.scrollingDeltaY > 0 ? 0.5 : -0.5)))
+        publish(v); onEnd?()
     }
 }
 
