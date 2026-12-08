@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.7"
+let appVersion = "0.1.8"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -98,7 +98,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             outputUID = audio.output?.uid
             d.set(outputUID, forKey: "outputUID")
             applyOutputVolume()
-            outputChanged()
         }
         inputName.stringValue = audio.input?.name ?? "BlackHole"
         refreshOutputs()
@@ -460,11 +459,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         d.set(level, forKey: "level")
         d.set(eqOn, forKey: "eqOn")
         d.set(try? JSONEncoder().encode(profile), forKey: "profile")
-        // ogni uscita (cuffie USB, Bluetooth, jack) ricorda il suo profilo e le sue bande
-        if let uid = currentDeviceUID {
-            let rec = DeviceSetup(profile: profile, gains: gains, level: level)
-            d.set(try? JSONEncoder().encode(rec), forKey: "dev_" + uid)
-        }
     }
 
     struct DeviceSetup: Codable { var profile: Profile; var gains: [Double]; var level: Double }
