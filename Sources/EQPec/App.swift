@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.1.5"
+let appVersion = "0.1.6"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -39,6 +39,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let statusLabel = label("Avvio…", 11)
     let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let bandsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let qPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    static let qChoices: [(String, Double)] = [("Q 0.7 · molto largo", 0.7), ("Q 1.0 · largo", 1.0), ("Q 1.4 · medio", 1.4),
+                                               ("Q 2.0", 2.0), ("Q 3.0 · stretto", 3.0), ("Q 4.3 · una banda", 4.3)]
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let volLabel = label("", 10, Theme.dim, align: .right)
     /// volume originale delle uscite (per rimetterlo quando EQPec si chiude)
@@ -213,6 +216,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         sliders.visible = vis
         refreshDSP(); saveState()
+    }
+
+    @objc func qPicked(_ s: NSPopUpButton) {
+        d.set(s.indexOfSelectedItem, forKey: "qIndex")
+        sliders.q = Self.qChoices[s.indexOfSelectedItem].1
     }
 
     @objc func latencyPicked(_ s: NSPopUpButton) {
@@ -500,7 +508,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sliders.visible = SlidersView.layouts[bandsPopup.indexOfSelectedItem].1
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 28, 295, 96, 24)
-        put(label("cursori morbidi · tieni Opzione ⌥ per muoverne uno solo", 11), 132, 300, 400, 16)
+        qPopup.addItems(withTitles: Self.qChoices.map { $0.0 })
+        qPopup.controlSize = .small
+        qPopup.font = Theme.font(11, .regular)
+        qPopup.selectItem(at: d.object(forKey: "qIndex") == nil ? 2 : max(0, min(5, d.integer(forKey: "qIndex"))))
+        sliders.q = Self.qChoices[qPopup.indexOfSelectedItem].1
+        qPopup.target = self; qPopup.action = #selector(qPicked(_:))
+        put(qPopup, 128, 295, 150, 24)
+        put(label("quanto un cursore trascina i vicini · Opzione ⌥ = uno solo", 11), 286, 300, 380, 16)
         put(textButton("Reset", Theme.accent, self, #selector(resetBands)), 740, 297, 60, 20)
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }

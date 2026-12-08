@@ -152,7 +152,14 @@ final class SlidersView: FlippedView {
 
     /// Morbido (predefinito): il cursore trascina un po' anche i vicini, per una curva raccordata.
     private var base: [Double] = []
-    private var spread: [Double] { n == 31 ? [1, 0.7, 0.4, 0.18, 0.06] : n == 15 ? [1, 0.45, 0.12] : [1, 0.25] }
+    /// Q scelto dall'utente: quanto un cursore trascina i vicini.
+    /// Larghezza di banda (ottave) di un filtro con quel Q; a meta' larghezza il vicino si muove del 50%.
+    var q: Double = 1.4
+    private var spread: [Double] {
+        let bw = 2 / log(2.0) * asinh(1 / (2 * q))
+        let stepOct = n == 31 ? 1.0 / 3 : n == 15 ? 2.0 / 3 : 1.0
+        return (0..<12).map { d in d == 0 ? 1 : exp(-pow(Double(d) * stepOct / (bw / 2), 2) * log(2.0)) }.filter { $0 > 0.03 }
+    }
     private func set(_ k: Int, _ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         let single = e.modifierFlags.contains(.option)
