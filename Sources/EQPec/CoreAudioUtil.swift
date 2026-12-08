@@ -102,6 +102,9 @@ struct AudioDevice: Equatable {
     /// Il ponte da usare: il driver EQPec se c'e', altrimenti BlackHole 2ch.
     static func blackHole() -> AudioDevice? {
         let bh = all().filter { $0.isBlackHole && $0.inputs > 0 && !$0.isHiddenMirror }
+        // menu Audio > Ponte: "blackhole" = usa BlackHole anche se c'e' il driver EQPec (per confronto)
+        if UserDefaults.standard.string(forKey: "bridge") == "blackhole",
+           let b = bh.first(where: { !$0.isEQPecDriver && $0.name.contains("2ch") }) ?? bh.first(where: { !$0.isEQPecDriver }) { return b }
         return bh.first { $0.isEQPecDriver } ?? bh.first { $0.name.contains("2ch") } ?? bh.first
     }
     var isHiddenMirror: Bool { uid.contains("_2_UID") }

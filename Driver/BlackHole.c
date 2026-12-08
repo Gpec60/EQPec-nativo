@@ -338,7 +338,9 @@ static const UInt32                 kDevice_SampleRatesSize             = sizeof
 #define                             kBytes_Per_Frame                    (kNumber_Of_Channels * kBytes_Per_Channel)
 #define                             kRing_Buffer_Frame_Size             ((65536 + kLatency_Frame_Size))
 static Float32*                     gRingBuffer = NULL;
-static Float64                      gLastReadEnd = 0;   // EQPec: end of the last read (sample time)
+#define                             kChunkFrames 32
+#define                             kChunks (kRing_Buffer_Frame_Size / kChunkFrames)
+static UInt64                       gChunkTime[kChunks];   // EQPec: time (block index + 1) each block was written
 
 
 //==================================================================================================
@@ -4576,11 +4578,18 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
             // Copy the buffers.
             memcpy(ioMainBuffer, gRingBuffer + ringBufferFrameLocationStart * kNumber_Of_Channels, firstPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
             memcpy((Float32*)ioMainBuffer + firstPartFrameSize * kNumber_Of_Channels, gRingBuffer, secondPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
-            // EQPec: what has been read is erased, so a block that arrives late (or never) gives
-            // a short silence instead of audio from 1.5 s before (the "shot" and crackle at the start of a song).
-            vDSP_vclr(gRingBuffer + ringBufferFrameLocationStart * kNumber_Of_Channels, 1, firstPartFrameSize * kNumber_Of_Channels);
-            if (secondPartFrameSize) vDSP_vclr(gRingBuffer, 1, secondPartFrameSize * kNumber_Of_Channels);
-            gLastReadEnd = inIOCycleInfo->mInputTime.mSampleTime + inIOBufferFrameSize;
+            // EQPec: every block of 32 frames remembers WHEN it was written. A block that is not from this
+            // moment (it is 1.5 s old: the writer was late or absent) is read as silence, never as old audio.
+            // Nothing is erased, so a second read of the same time still finds the audio.
+            {
+                UInt64 t0 = (UInt64)inIOCycleInfo->mInputTime.mSampleTime;
+                for (UInt32 f = 0; f < inIOBufferFrameSize; f++)
+                {
+                    UInt64 t = t0 + f;
+                    if (gChunkTime[(t / kChunkFrames) % kChunks] != t / kChunkFrames + 1)
+                        for (UInt32 c = 0; c < kNumber_Of_Channels; c++) ((Float32*)ioMainBuffer)[f * kNumber_Of_Channels + c] = 0;
+                }
+            }
             
             // Finally we'll apply the output volume to the buffer.
 	    if(kEnableVolumeControl)
@@ -4604,16 +4613,14 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
         // TODO: Mix into the buffers but we will need to clear the buffers at some point.
         // Issue with outputting from mirrored device and main device at the same time. Not currently mixing. 
         
-        // EQPec: frames whose time has already been read are dropped: written now they would only come
-        // back 1.5 s later, as garbage, when the ring wraps around.
+        // EQPec: write everything, and mark each block of 32 frames with its time (see the read side).
         Float64 outStart = inIOCycleInfo->mOutputTime.mSampleTime;
-        UInt32 skip = 0;
-        if (gLastReadEnd > outStart)
         {
-            Float64 late = gLastReadEnd - outStart;
-            skip = late >= inIOBufferFrameSize ? inIOBufferFrameSize : (UInt32)late;
+            UInt64 t0 = (UInt64)outStart;
+            for (UInt64 t = t0; t < t0 + inIOBufferFrameSize; t += kChunkFrames - ((t) % kChunkFrames))
+                gChunkTime[(t / kChunkFrames) % kChunks] = t / kChunkFrames + 1;
         }
-        for (UInt32 f = skip; f < inIOBufferFrameSize; )
+        for (UInt32 f = 0; f < inIOBufferFrameSize; )
         {
             UInt32 pos = (UInt32)(((UInt64)outStart + f) % kRing_Buffer_Frame_Size);
             UInt32 n = kRing_Buffer_Frame_Size - pos;

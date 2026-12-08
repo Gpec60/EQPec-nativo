@@ -20,7 +20,8 @@ struct eqc_hal {
     double phase;
     std::atomic<float> pin[2], pout[2];
     float ring[kRing], ringIn[kRing];
-    std::atomic<unsigned long> jumpIn, jumpOut;
+    std::atomic<unsigned long> jumpIn, jumpOut, holes;
+    int zeroRun; float lastNZ;   // buchi: tratti di zeri esatti dentro musica
     std::atomic<float> maxMs;   // tempo massimo di un giro (ms) dall'ultima lettura   // salti bruschi (colpi) in ingresso e in uscita
     float lastIn[2], lastOut[2];
     std::atomic<unsigned> wpos;
@@ -33,7 +34,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
@@ -57,7 +58,7 @@ void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n) {
     for (int k = 0; k < n; k++) dst[k] = h->ringIn[(w - (unsigned)n + (unsigned)k) & (kRing - 1)];
 }
 float eqc_hal_take_max_ms(eqc_hal *h) { return h ? h->maxMs.exchange(0.f) : 0.f; }
-unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
+unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
 
@@ -125,6 +126,12 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
                 h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
                 if (std::fabs(h->L[t] - h->lastIn[0]) > 0.5f || std::fabs(h->R[t] - h->lastIn[1]) > 0.5f) j++;
                 h->lastIn[0] = h->L[t]; h->lastIn[1] = h->R[t];
+                if (h->L[t] == 0.f && h->R[t] == 0.f) h->zeroRun++;
+                else {
+                    float a = std::fabs(h->L[t]) + std::fabs(h->R[t]);
+                    if (h->zeroRun >= 8 && h->zeroRun < 48000 && h->lastNZ > 1e-3f && a > 1e-3f) h->holes.fetch_add(1, std::memory_order_relaxed);
+                    h->zeroRun = 0; h->lastNZ = a;
+                }
             }
             if (j) h->jumpIn.fetch_add(j, std::memory_order_relaxed);
         }

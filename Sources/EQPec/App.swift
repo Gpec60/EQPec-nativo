@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.5.0"
+let appVersion = "0.5.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -66,6 +66,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var loadedIR = ""
     var slProfiles: [Int: Profile] = [:]
     var lastLimLog = Date.distantPast
+    var lastHoles: UInt = 0
     var lastJumps: (UInt, UInt) = (0, 0)
     // moduli automatici
     var autoB = 0.0, autoT = 0.0, autoLB: Double?, autoLT: Double?
@@ -1002,6 +1003,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 Log.write("salti bruschi: ingresso +\(ji - lastJumps.0), uscita +\(jo - lastJumps.1) | \(dspSummary.stringValue) | Livello int. \(String(format: "%.1f", eqc_agc_db(audio.dsp))) dB | limitatore \(Self.limChoices[max(0, min(4, cur.limType))]) soglia \(cur.limThr) | Livello \(cur.level) | bypass \(bypass)")
             }
             lastJumps = (ji, jo)
+            let hz = audio.jumps(2)
+            if hz < lastHoles { lastHoles = 0 }
+            if hz > lastHoles { Log.write("buchi nell'ingresso: +\(hz - lastHoles) (audio mancante dal ponte \(audio.bridgeName))") }
+            lastHoles = hz
             let ms = Double(audio.takeMaxMs()), budget = Double(audio.bufferFrames) / max(1, audio.sampleRate) * 1000
             if ms > budget * 0.5 { Log.write(String(format: "giro lento: %.1f ms su %.1f ms | ", ms, budget) + dspSummary.stringValue) }
             if !window.isVisible || !window.occlusionState.contains(.visible) {
@@ -1185,6 +1190,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
         au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
         au.addItem(.separator())
+        let bmode = d.string(forKey: "bridge") ?? "eqpec"
+        let b1 = NSMenuItem(title: "Ponte: EQPec 2ch", action: #selector(bridgeEQPec), keyEquivalent: "")
+        b1.target = self; b1.state = bmode == "blackhole" ? .off : .on; au.addItem(b1)
+        let b2 = NSMenuItem(title: "Ponte: BlackHole 2ch", action: #selector(bridgeBlackHole), keyEquivalent: "")
+        b2.target = self; b2.state = bmode == "blackhole" ? .on : .off; au.addItem(b2)
+        bridgeItems = [b1, b2]
+        au.addItem(.separator())
         au.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
         au.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
         audioItem.submenu = au
@@ -1198,6 +1210,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         NSApp.mainMenu = main
     }
 
+    var bridgeItems: [NSMenuItem] = []
+    @objc func bridgeEQPec() { setBridge("eqpec") }
+    @objc func bridgeBlackHole() { setBridge("blackhole") }
+    /// Sceglie il driver ponte (per confrontare EQPec 2ch e BlackHole 2ch) e riparte subito.
+    func setBridge(_ m: String) {
+        d.set(m, forKey: "bridge")
+        bridgeItems.first?.state = m == "blackhole" ? .off : .on
+        bridgeItems.last?.state = m == "blackhole" ? .on : .off
+        startAudio()
+        Log.write("ponte scelto: \(audio.bridgeName)")
+        flash("Ponte: \(audio.bridgeName)")
+    }
     @objc func styleLight() { setStyle(dark: false) }
     @objc func styleDark() { setStyle(dark: true) }
     /// Lo stile vale da quando EQPec si riapre: lo riapro subito (il suono si ferma un attimo).

@@ -45,8 +45,10 @@ final class AudioEngine {
         if let h = hal { eqc_hal_copy_recent(h, &b, Int32(n)) }
         return b
     }
+    var bridgeName = "-"
     func takeMaxMs() -> Float { hal.map { eqc_hal_take_max_ms($0) } ?? 0 }
     func jumps(_ out: Bool) -> UInt { hal.map { UInt(eqc_hal_jumps($0, out ? 1 : 0)) } ?? 0 }
+    func jumps(_ kind: Int32) -> UInt { hal.map { UInt(eqc_hal_jumps($0, kind)) } ?? 0 }
     func recentIn(_ n: Int) -> [Float] {
         var b = [Float](repeating: 0, count: n)
         if let h = hal { eqc_hal_copy_recent_in(h, &b, Int32(n)) }
@@ -71,6 +73,7 @@ final class AudioEngine {
         guard let bh = AudioDevice.blackHole() else {
             return "BlackHole non trovato: installalo e riapri EQPec."
         }
+        bridgeName = bh.name
         let outs = AudioDevice.all().filter { $0.isRealOutput || (testMode && $0.outputs > 0 && $0.uid != bh.uid) }
         guard let out = outs.first(where: { $0.uid == outputUID }) ?? outs.first(where: { $0.isBuiltIn }) ?? outs.first else {
             return "Nessuna uscita audio trovata."

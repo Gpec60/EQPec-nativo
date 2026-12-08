@@ -25,7 +25,7 @@ void eqc_hal_take_peaks(eqc_hal *h, float in_lr[2], float out_lr[2]);
 void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
 // ultimi n campioni d'ingresso (mono, prima dell'EQ)
 void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n);
-// salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita
+// salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita, 2 = buchi (tratti di zeri esatti dentro la musica in ingresso)
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
 // tempo massimo di elaborazione di un giro (ms) dall'ultima lettura
 float eqc_hal_take_max_ms(eqc_hal *h);
