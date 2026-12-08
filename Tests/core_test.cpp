@@ -1,3 +1,4 @@
+#include <cstring>
 // Prova del core: si compila con clang++ -std=c++17 -O2 -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/core_test.cpp
 #include "eqcore.h"
 #include <cmath>
@@ -147,6 +148,100 @@ int main() {
         d.loud_on = 0; d.bass_on = 1; d.bass_db = 4; eqc_set_dsp(f, &d); eqc_response(f, fr, o, 3);
         printf("bassi +4: 50 Hz %+.1f, 1 kHz %+.1f\n", o[0], o[1]);
         CHECK(o[0] > 3 && fabs(o[1]) < 0.3, "bassi");
+        eqc_destroy(f);
+    }
+    // tutti i moduli: accesi cambiano il suono, niente NaN, e spenti si torna identici
+    {
+        const char *names[] = {"acuti", "anti-rombo", "alti morbidi", "anti-ronzio", "bassi mono", "bassi+", "voce", "ambiente",
+                               "de-esser", "calore", "brillantezza", "punch", "bilanciamento", "elettronica", "casse"};
+        for (int m = 0; m < 15; m++) {
+            eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1;
+            switch (m) {
+                case 0: d.treble_on = 1; d.treble_db = 4; break;
+                case 1: d.hp_on = 1; d.hp_freq = 80; break;
+                case 2: d.lp_on = 1; d.lp_freq = 8000; break;
+                case 3: d.hum_on = 1; d.hum_mains = 50; break;
+                case 4: d.bmono_on = 1; break;
+                case 5: d.bplus_on = 1; d.bplus = 1; break;
+                case 6: d.voice_on = 1; d.voice_db = 5; break;
+                case 7: d.amb_on = 1; d.amb = 0.5; break;
+                case 8: d.dess_on = 1; d.dess = 1; break;
+                case 9: d.warm_on = 1; d.warm_db = 8; break;
+                case 10: d.exc_on = 1; d.exc = 1; break;
+                case 11: d.punch_on = 1; d.punch = 1; break;
+                case 12: d.bal_on = 1; d.balance = 0.5; break;
+                case 13: d.elec_on = 1; d.elec_amount = 1; d.elec_h2 = 1; d.elec_h3 = 0.15; d.elec_bass = 1; d.elec_air = -1; break;
+                case 14: d.spk_on = 1; d.spk_n = 2; d.spk[0] = {EQC_LOWSHELF, 120, 1.5, 0.7, 1}; d.spk[1] = {EQC_PEAK, 3000, -1.5, 1, 1}; break;
+            }
+            eqc_set_dsp(f, &d);
+            const int N = 48000; std::vector<float> L(N), R(N), L0, R0; unsigned x = 7;
+            for (int i = 0; i < N; i++) { x = x * 1664525u + 1013904223u; float nz = ((x >> 9) / 8388608.0f - 1) * 0.05f;
+                L[i] = 0.3f * (float)sin(2 * M_PI * 50 * i / 48000) * (i % 12000 < 600 ? 1.0f : 0.3f) + nz + 0.2f * (float)sin(2 * M_PI * 6000 * i / 48000);
+                R[i] = 0.5f * L[i] + nz; }
+            L0 = L; R0 = R;
+            for (int i = 0; i < N; i += 256) eqc_process(f, &L[i], &R[i], &L[i], &R[i], N - i < 256 ? N - i : 256);
+            double diff = 0; bool ok = true;
+            for (int i = 0; i < N; i++) { diff = fmax(diff, fabs(L[i] - L0[i]) + fabs(R[i] - R0[i])); if (!std::isfinite(L[i]) || !std::isfinite(R[i])) ok = false; }
+            std::memset(&d, 0, sizeof d); d.width = 1; d.mac_volume = 1; eqc_set_dsp(f, &d);
+            std::vector<float> a(9600, 0.1f), b(9600, -0.1f);
+            for (int r = 0; r < 30; r++) { std::fill(a.begin(), a.end(), 0.1f); std::fill(b.begin(), b.end(), -0.1f); eqc_process(f, a.data(), b.data(), a.data(), b.data(), 9600); }
+            double back = 0; for (int i = 0; i < 9600; i++) back = fmax(back, fabs(a[i] - 0.1f) + fabs(b[i] + 0.1f));
+            printf("%-13s: cambia %.3f, spento torna identico (diff %.1g)\n", names[m], diff, back);
+            CHECK(ok, "%s: NaN", names[m]);
+            CHECK(diff > 1e-3, "%s non fa niente", names[m]);
+            CHECK(back < 1e-6, "%s spento non torna identico", names[m]);
+            eqc_destroy(f);
+        }
+    }
+    // Q per banda: la curva passa per i cursori anche con Q diversi
+    {
+        eqc_engine *f = eqc_create(48000); unsigned x = 11; double worst = 0, worstg = 0;
+        for (int trial = 0; trial < 20; trial++) {
+            double g[EQC_BANDS], q[EQC_BANDS];
+            for (int i = 0; i < EQC_BANDS; i++) { g[i] = 0;
+                x = x * 1664525u + 1013904223u; double qs[] = {0.5, 0.7, 1.0, 1.4, 2.0, 2.9, 4.3, 6.0, 8.0}; q[i] = qs[(x >> 16) % 9]; }
+            for (int b = 0; b < 4; b++) { x = x * 1664525u + 1013904223u; int c = (x >> 16) % EQC_BANDS; x = x * 1664525u + 1013904223u;
+                double a = ((x >> 16) % 17) - 8.0; for (int i = 0; i < EQC_BANDS; i++) g[i] += a * exp(-0.5 * (i - c) * (i - c) / 4.0); }
+            for (int i = 0; i < EQC_BANDS; i++) g[i] = round(g[i] * 2) / 2;
+            eqc_set_graphic_q(f, q); eqc_set_graphic(f, g);
+            double fr[EQC_BANDS], o[EQC_BANDS]; for (int i = 0; i < EQC_BANDS; i++) fr[i] = eqc_band_freq(i);
+            eqc_response(f, fr, o, EQC_BANDS);
+            for (int i = 0; i < EQC_BANDS - 1; i++) worst = fmax(worst, fabs(o[i] - g[i]));   // 20 kHz escluso (vicino a Nyquist)
+            double gf[EQC_BANDS]; eqc_graphic_filters(f, gf); for (double v : gf) worstg = fmax(worstg, fabs(v));
+        }
+        printf("Q per banda: errore ai cursori %.2f dB, filtro piu' spinto %.1f dB\n", worst, worstg);
+        CHECK(worst < 0.5, "Q per banda: curva lontana dai cursori %.2f", worst);
+        eqc_destroy(f);
+    }
+    // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
+    {
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
+        std::vector<float> ir(1000, 0.f); ir[0] = 1.f;
+        CHECK(eqc_set_ir(f, ir.data(), nullptr, (int)ir.size()) == 0, "ir");
+        eqc_set_dsp(f, &d);
+        const int N = 48000; std::vector<float> L(N), R(N), L0;
+        for (int i = 0; i < N; i++) { L[i] = 0.2f * (float)sin(i * 0.031); R[i] = 0.1f * (float)sin(i * 0.017); }
+        L0 = L;
+        for (int i = 0; i < N; i += 300) eqc_process(f, &L[i], &R[i], &L[i], &R[i], N - i < 300 ? N - i : 300);
+        int D = eqc_conv_latency(); double err = 0;
+        for (int i = 4800; i < N; i++) err = fmax(err, fabs(L[i] - L0[i - D]));
+        printf("convoluzione impulso: errore %.2g (ritardo %d campioni = %.1f ms)\n", err, D, D / 48.0);
+        CHECK(err < 1e-4, "convoluzione impulso sbagliata: %.3g", err);
+        std::vector<float> lr(4 * 48000), rr(4 * 48000); unsigned x = 3;
+        for (size_t i = 0; i < lr.size(); i++) { x = x * 1664525u + 1013904223u; double env = exp(-(double)i / 30000.0);
+            lr[i] = (float)(env * ((x >> 9) / 8388608.0 - 1)); rr[i] = -lr[i] * 0.8f; }
+        eqc_set_ir(f, lr.data(), rr.data(), (int)lr.size());
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<float> A(48000 * 5, 0.f), Bv(48000 * 5, 0.f); A[100] = 1;
+        for (size_t i = 0; i < A.size(); i += 512) { int n = (int)std::min<size_t>(512, A.size() - i); eqc_process(f, &A[i], &Bv[i], &A[i], &Bv[i], n); eqc_housekeeping(f); }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        double pk = 0; bool fin = true; for (float v : A) { pk = fmax(pk, fabs(v)); if (!std::isfinite(v)) fin = false; }
+        printf("convoluzione 4 s stereo: 5 s di audio in %.0f ms (%.1f%% di un core), picco %.2f\n", ms, ms / 50.0, pk);
+        CHECK(fin && ms < 2500, "convoluzione troppo lenta o NaN");
+        eqc_destroy(f);
+    }
+    {
+        eqc_engine *f = eqc_create(48000);
         eqc_destroy(f);
     }
     eqc_destroy(e);

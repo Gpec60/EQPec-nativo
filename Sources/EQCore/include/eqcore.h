@@ -9,7 +9,7 @@ extern "C" {
 #define EQC_BANDS 31
 #define EQC_MAX_PARAM 20
 
-typedef enum { EQC_PEAK = 0, EQC_LOWSHELF = 1, EQC_HIGHSHELF = 2 } eqc_type;
+typedef enum { EQC_PEAK = 0, EQC_LOWSHELF = 1, EQC_HIGHSHELF = 2, EQC_HIGHPASS = 3, EQC_LOWPASS = 4, EQC_NOTCH = 5 } eqc_type;
 
 typedef struct {
     int type;        // eqc_type
@@ -30,14 +30,17 @@ void eqc_set_graphic(eqc_engine *e, const double gains_db[EQC_BANDS]);
 void eqc_set_param(eqc_engine *e, const eqc_filter *filters, int count, double profile_preamp_db);
 void eqc_set_level(eqc_engine *e, double level_db);
 void eqc_set_bypass(eqc_engine *e, int bypass);
-// Limitatore: 0 spento, 1 morbido, 2 true-peak con anticipo (1,3 ms, trasparente), 3 valvolare, 4 nastro.
+// Limitatore: 0 spento, 1 morbido, 2 true-peak con anticipo (4 ms, trasparente), 3 valvolare, 4 nastro.
 // soglia in dBFS (-12..0): sopra la soglia il limitatore lavora.
 enum { EQC_LIM_OFF = 0, EQC_LIM_SOFT = 1, EQC_LIM_TRUEPEAK = 2, EQC_LIM_TUBE = 3, EQC_LIM_TAPE = 4 };
 void eqc_set_limiter(eqc_engine *e, int type, double threshold_db);
 // Presenza: campana larga attorno a 3 kHz (voci, strumenti "davanti"), -6..+6 dB.
 void eqc_set_presence(eqc_engine *e, double db);
 
-// Moduli DSP, in quest'ordine dopo l'EQ: Bassi, Loudness, (Livello), Compressore, Crossfeed, Ampiezza, Limitatore.
+// Moduli DSP (tutti spenti = suono identico). Ordine: filtri (EQ, Presenza, Bassi, Acuti, Loudness,
+// Anti-rombo, Alti morbidi, Anti-ronzio, Casse, Elettronica) -> Livello -> armoniche Elettronica -> Voce ->
+// Bassi mono -> Bassi+ -> Ampiezza -> Crossfeed -> Ambiente -> De-esser -> Calore -> Brillantezza -> Punch ->
+// Convoluzione -> Compressore -> Bilanciamento -> Limitatore.
 typedef struct {
     int bass_on;     double bass_db;       // scaffale a 80 Hz, 0..+8 dB
     int loud_on;     double loud_strength; // 0..1
@@ -45,10 +48,35 @@ typedef struct {
     int comp_on;     int comp_preset;      // 0 Dolce, 1 Serale, 2 Forte
     int xfeed_on;    int xfeed_level;      // 0 Leggero, 1 Medio, 2 Forte
     int width_on;    double width;         // 0 = mono, 1 = normale, 2 = largo
+    int treble_on;   double treble_db;     // Acuti: scaffale a 10 kHz, -6..+6
+    int hp_on;       double hp_freq;       // Anti-rombo: passa-alto 20..120 Hz
+    int lp_on;       double lp_freq;       // Alti morbidi: passa-basso 6..20 kHz
+    int hum_on;      int hum_mains;        // Anti-ronzio 50 o 60 Hz (+ 2a e 3a armonica)
+    int bmono_on;                          // Bassi mono sotto 120 Hz
+    int bplus_on;    double bplus;         // Bassi+ (armoniche dei bassi) 0..1
+    int voice_on;    double voice_db;      // Voce: 2,5 kHz solo al centro, 0..8 dB
+    int amb_on;      double amb;           // Ambiente (prime riflessioni) 0..1
+    int dess_on;     double dess;          // De-esser 0..1
+    int warm_on;     double warm_db;       // Calore (saturazione morbida) 0..12 dB
+    int exc_on;      double exc;           // Brillantezza 0..1
+    int punch_on;    double punch;         // Punch 0..1
+    int bal_on;      double balance;       // Bilanciamento -1 (sinistra) .. +1 (destra)
+    int elec_on;     double elec_amount;   // Elettronica 0..1 con i valori sommati di pre + finale:
+    double elec_h2, elec_h3;               //   % di 2a e 3a armonica a -12 dBFS
+    double elec_bass, elec_bloom, elec_pres, elec_air;  // dB a 70 Hz, 1,2 kHz, 3 kHz, 12 kHz
+    int spk_on;      int spk_n;  eqc_filter spk[6];     // Casse in cuffia: filtri del carattere
+    int conv_on;     double conv_mix;      // Convoluzione: 0..1 (1 = solo convoluto)
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
 double eqc_take_comp_db(eqc_engine *e);
+// Convoluzione: risposta all'impulso gia' alla frequenza del dispositivo (1 o 2 canali, max 4 s).
+// Thread interfaccia. Ritorna 0 se ok. len 0 = toglie la risposta.
+int eqc_set_ir(eqc_engine *e, const float *left, const float *right, int len);
+// latenza aggiunta dalla convoluzione (campioni)
+int eqc_conv_latency(void);
+// libera la memoria delle risposte non piu' usate (chiamare ogni tanto dal thread interfaccia)
+void eqc_housekeeping(eqc_engine *e);
 double eqc_band_freq(int band);
 
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
@@ -67,6 +95,9 @@ unsigned long eqc_hard_clips(eqc_engine *e);
 // guadagni reali dei 31 filtri grafici (per esportare in Equalizer APO) e loro Q
 void eqc_graphic_filters(eqc_engine *e, double out_gains[EQC_BANDS]);
 double eqc_graphic_q(void);
+// Q di ogni banda grafica (0.5..8; NULL = tutte al valore normale 2.0) e lettura per l'esportazione
+void eqc_set_graphic_q(eqc_engine *e, const double q[EQC_BANDS]);
+void eqc_graphic_qs(eqc_engine *e, double out_q[EQC_BANDS]);
 
 #ifdef __cplusplus
 }
