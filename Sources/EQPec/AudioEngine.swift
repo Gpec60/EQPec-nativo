@@ -22,7 +22,7 @@ final class AudioEngine {
     private var procID: AudioDeviceIOProcID?
     private var hal: OpaquePointer?
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
-    var onRestartNeeded: (() -> Void)?
+    var onRestartNeeded: ((String) -> Void)?
 
     init() {
         dsp = eqc_create(48000)!
@@ -169,9 +169,15 @@ final class AudioEngine {
                 Log.write("fermo (sovraccarico) n. \(self.overloads) | EQPec ha usato al massimo \(String(format: "%.1f", self.takeMaxMs())) ms su \(String(format: "%.1f", Double(self.bufferFrames) / max(1, self.sampleRate) * 1000)) ms | Musica aperta \(music)")
             }
         }
-        listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in Log.write("il ponte ha cambiato frequenza: \(AudioDevice.byUID(bh.uid)?.nominalRate ?? 0) Hz"); self?.onRestartNeeded?() }
-        listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
-        listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
+        // si riparte solo se la frequenza e' cambiata davvero (il Bluetooth manda avvisi anche senza cambi)
+        let myRate = sampleRate
+        func rateOf(_ id: AudioObjectID) -> Double { Double(CA.get(id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(0))) }
+        listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(bh.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il ponte ha cambiato frequenza: \(r) Hz") } }
+        listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(agg); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il collegamento ha cambiato frequenza: \(r) Hz") } }
+        listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(out.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("l'uscita ha cambiato frequenza: \(r) Hz") } }
         if manageSystemOutput && AudioDevice.defaultOutput() != bh.id {
             let ok = AudioDevice.setDefaultOutput(bh.id)
             Log.write("uscita del Mac -> BlackHole: \(ok ? "ok" : "NON riuscito")")

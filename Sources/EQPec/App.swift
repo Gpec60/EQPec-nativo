@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.6.0"
+let appVersion = "0.6.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -102,7 +102,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         buildWindow()
         buildStatusItem()
         applySetup()
-        audio.onRestartNeeded = { [weak self] in self?.scheduleRestart() }
+        audio.onRestartNeeded = { [weak self] why in self?.scheduleRestart(why) }
         watcher = SystemWatcher(devicesChanged: { [weak self] in self?.devicesChanged() },
                                 defaultOutputChanged: { [weak self] in self?.defaultOutputChanged() })
         knownOutputs = Set(AudioDevice.all().filter { $0.isRealOutput }.map { $0.uid })
@@ -180,8 +180,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         volLabel.stringValue = "\(Int((v * 100).rounded()))%"
     }
 
-    func scheduleRestart() {
+    func scheduleRestart(_ why: String) {
         guard !restartPending, !quitting, powered else { return }
+        Log.write("riavvio audio: " + why)
         restartPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             self.restartPending = false
@@ -236,22 +237,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         knownOutputs = now
         if let newUID = added.first {
             outputUID = newUID           // collegato un DAC / cuffie USB / Bluetooth: lo uso subito
-            scheduleRestart()
+            scheduleRestart("collegata una nuova uscita: \(AudioDevice.byUID(newUID)?.name ?? newUID)")
         } else if let c = outputUID, !now.contains(c), audio.running {
             outputUID = outs.first { $0.isBuiltIn }?.uid ?? outs.first?.uid
-            scheduleRestart()
+            scheduleRestart("l'uscita in uso è sparita")
         } else if !audio.running {
-            scheduleRestart()
+            scheduleRestart("dispositivi cambiati mentre l'audio era fermo")
         }
         refreshOutputs()
     }
 
+    /// Il Mac ha cambiato uscita da solo (es. AirPods che si ricollegano): se e' la stessa uscita che
+    /// EQPec sta gia' usando, rimetto solo il ponte come uscita del Mac, senza fermare la musica.
     func defaultOutputChanged() {
         guard !quitting, audio.running else { return }
         let id = AudioDevice.defaultOutput()
         guard let dev = AudioDevice.all().first(where: { $0.id == id }), dev.isRealOutput else { return }
+        if dev.uid == audio.output?.uid, let b = AudioDevice.blackHole() {
+            let ok = AudioDevice.setDefaultOutput(b.id)
+            Log.write("il Mac aveva rimesso \(dev.name) come uscita: ripristinato il ponte senza fermare l'audio (\(ok ? "ok" : "non riuscito"))")
+            return
+        }
         outputUID = dev.uid
-        scheduleRestart()
+        scheduleRestart("uscita del Mac cambiata in \(dev.name)")
     }
 
     func refreshOutputs() {
@@ -1220,7 +1228,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             text = "Fermo"; color = Theme.amber
         } else if Date().timeIntervalSince(lastMove) > 3 {
             text = "L'audio non gira verso \(outName)."; color = Theme.red
-            if watchdogRestarts < 3 { watchdogRestarts += 1; lastMove = Date(); Log.write("callback fermi: riavvio \(watchdogRestarts)"); scheduleRestart() }
+            if watchdogRestarts < 3 { watchdogRestarts += 1; lastMove = Date(); Log.write("callback fermi: riavvio \(watchdogRestarts)"); scheduleRestart("callback fermi") }
         } else if !audio.outputMapped {
             text = "Uscita \(outName) non trovata nel collegamento."; color = Theme.red
         } else if !macOnBH {
