@@ -30,6 +30,7 @@ struct DSPSetup: Codable, Equatable {
     var agcOn = false, agcAmount = 0.5
     var autoOn = false
     var followOn = false, followAmount = 1.0
+    var delayL = 0.0, delayR = 0.0, swapLR = false
 
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
@@ -48,6 +49,7 @@ struct DSPSetup: Codable, Equatable {
         g(.spkOn, &spkOn); g(.spk, &spk); g(.spkAmount, &spkAmount); g(.slOn, &slOn); g(.slTarget, &slTarget)
         g(.convOn, &convOn); g(.convMix, &convMix); g(.convFile, &convFile)
         g(.agcOn, &agcOn); g(.agcAmount, &agcAmount); g(.autoOn, &autoOn); g(.followOn, &followOn); g(.followAmount, &followAmount)
+        g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR)
     }
 
     var anyOn: Bool {
@@ -138,6 +140,7 @@ enum DSPData {
         d.conv_on = s.convOn ? 1 : 0; d.conv_mix = s.convMix
         d.agc_on = s.agcOn ? 1 : 0; d.agc_amount = s.agcAmount
         d.auto_bass = autoBass; d.auto_treble = autoTreble
+        d.delay_l_ms = s.delayL; d.delay_r_ms = s.delayR; d.swap_lr = s.swapLR ? 1 : 0
         return d
     }
 
@@ -384,4 +387,162 @@ final class DSPPanel: FlippedView {
     }
     @objc private func loadIR() { onLoadIR?() }
     @objc private func allOff() { onAllOff?() }
+}
+
+/// Scheda Casse (come nella versione Python): casse in cuffia con elenco e ricerca, stanza, elettronica, casse vere.
+final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    var setup = DSPSetup() { didSet { if !updating { refresh() } } }
+    var onChange: ((DSPSetup, Bool) -> Void)?
+    private var updating = false
+    private var shown: [Int] = Array(0..<DSPData.speakers.count)
+    private let table = NSTableView()
+    private let search = NSSearchField()
+    private let note = label("", 11, Theme.dim)
+    private var sliders: [String: NSSlider] = [:], values: [String: NSTextField] = [:]
+    private let xfPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let prePopup = NSPopUpButton(frame: .zero, pullsDown: false), finPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let elecCheck = NSButton(checkboxWithTitle: "Elettronica accesa", target: nil, action: nil)
+    private let spkCheck = NSButton(checkboxWithTitle: "Casse in cuffia accese", target: nil, action: nil)
+    private let swapCheck = NSButton(checkboxWithTitle: "Scambia sinistra e destra", target: nil, action: nil)
+
+    private func sec(_ t: String, _ x: CGFloat, _ y: CGFloat) {
+        let l = label("", 10, Theme.dim)
+        l.attributedStringValue = NSAttributedString(string: t.uppercased(), attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
+        l.frame = NSRect(x: x, y: y, width: 360, height: 14); addSubview(l)
+    }
+    private func row(_ key: String, _ title: String, _ x: CGFloat, _ y: CGFloat, _ lo: Double, _ hi: Double) {
+        let t = label(title, 12, Theme.text); t.frame = NSRect(x: x, y: y + 2, width: 110, height: 18); addSubview(t)
+        let s = NSSlider(value: lo, minValue: lo, maxValue: hi, target: self, action: #selector(slid(_:)))
+        s.controlSize = .small; s.isContinuous = true; s.identifier = NSUserInterfaceItemIdentifier(key)
+        s.frame = NSRect(x: x + 112, y: y + 2, width: 180, height: 20); addSubview(s); sliders[key] = s
+        let v = label("", 11, Theme.dim, align: .right); v.frame = NSRect(x: x + 296, y: y + 4, width: 64, height: 16); addSubview(v); values[key] = v
+    }
+    private func popup(_ p: NSPopUpButton, _ items: [String], _ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
+        p.removeAllItems(); p.addItems(withTitles: items); p.controlSize = .small; p.font = Theme.font(11, .regular)
+        p.target = self; p.action = #selector(picked(_:)); p.frame = NSRect(x: x, y: y, width: w, height: 22); addSubview(p)
+    }
+
+    func build() {
+        subviews.forEach { $0.removeFromSuperview() }
+        let L: CGFloat = 0, R: CGFloat = 398
+        // sinistra: casse in cuffia
+        sec("Casse in cuffia · carattere ispirato, non misure", L, 0)
+        spkCheck.target = self; spkCheck.action = #selector(checked(_:)); spkCheck.font = Theme.font(12, .regular)
+        spkCheck.frame = NSRect(x: L, y: 20, width: 200, height: 20); addSubview(spkCheck)
+        search.placeholderString = "Cerca marca o modello"; search.delegate = self
+        search.frame = NSRect(x: L + 204, y: 19, width: 166, height: 22); addSubview(search)
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c")); col.width = 350
+        table.addTableColumn(col); table.headerView = nil; table.rowHeight = 20
+        table.dataSource = self; table.delegate = self; table.backgroundColor = Theme.panel
+        let sc = NSScrollView(frame: NSRect(x: L, y: 46, width: 370, height: 196))
+        sc.documentView = table; sc.hasVerticalScroller = true; sc.drawsBackground = false
+        addSubview(sc)
+        note.frame = NSRect(x: L, y: 246, width: 370, height: 16); addSubview(note)
+        row("spkAmount", "Intensità", L, 268, 0, 1.5)
+        row("amb", "Stanza", L, 294, 0, 1)
+        row("width", "Larghezza", L, 320, 0, 2)
+        let xl = label("Crossfeed", 12, Theme.text); xl.frame = NSRect(x: L, y: 348, width: 110, height: 18); addSubview(xl)
+        popup(xfPopup, ["Spento", "Leggero", "Medio", "Forte"], L + 112, 346, 180)
+        let none = NSButton(title: "Nessuna cassa", target: self, action: #selector(noSpeaker))
+        none.bezelStyle = .rounded; none.controlSize = .small; none.frame = NSRect(x: L, y: 380, width: 130, height: 24); addSubview(none)
+        // destra: elettronica
+        sec("Elettronica · pre e finale", R, 0)
+        elecCheck.target = self; elecCheck.action = #selector(checked(_:)); elecCheck.font = Theme.font(12, .regular)
+        elecCheck.frame = NSRect(x: R, y: 20, width: 200, height: 20); addSubview(elecCheck)
+        let names = ["Nessuno"] + DSPData.amps.map { "\($0.name) · \($0.note)" }
+        let pl = label("Pre", 12, Theme.text); pl.frame = NSRect(x: R, y: 50, width: 110, height: 18); addSubview(pl)
+        popup(prePopup, names, R + 112, 48, 258)
+        let fl = label("Finale", 12, Theme.text); fl.frame = NSRect(x: R, y: 78, width: 110, height: 18); addSubview(fl)
+        popup(finPopup, names, R + 112, 76, 258)
+        row("elecAmount", "Intensità", R, 104, 0, 1)
+        // destra: casse vere
+        sec("Casse vere · in stanza", R, 150)
+        row("delayL", "Ritardo sinistra", R, 170, 0, 20)
+        row("delayR", "Ritardo destra", R, 196, 0, 20)
+        let h = label("Sei più vicino a una cassa? Ritarda quella: circa 3 ms ogni metro di differenza.", 10.5, Theme.dim)
+        h.frame = NSRect(x: R, y: 222, width: 370, height: 16); addSubview(h)
+        swapCheck.target = self; swapCheck.action = #selector(checked(_:)); swapCheck.font = Theme.font(12, .regular)
+        swapCheck.frame = NSRect(x: R, y: 244, width: 260, height: 20); addSubview(swapCheck)
+        row("balance", "Bilanciamento", R, 270, -1, 1)
+        refresh()
+    }
+
+    private func name(of i: Int) -> String { let s = DSPData.speakers[i]; return "\(s.brand) \(s.model)  ·  \(s.note)" }
+    func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let t = (tableView.makeView(withIdentifier: NSUserInterfaceItemIdentifier("cell"), owner: self) as? NSTextField) ?? {
+            let l = NSTextField(labelWithString: ""); l.identifier = NSUserInterfaceItemIdentifier("cell"); l.font = Theme.font(12, .regular); l.lineBreakMode = .byTruncatingTail; return l }()
+        t.stringValue = name(of: shown[row]); t.textColor = Theme.text
+        return t
+    }
+    func controlTextDidChange(_ obj: Notification) {
+        let q = search.stringValue.lowercased().trimmingCharacters(in: .whitespaces)
+        shown = DSPData.speakers.indices.filter { q.isEmpty || name(of: $0).lowercased().contains(q) }
+        table.reloadData(); selectCurrent()
+    }
+    private func selectCurrent() {
+        if let r = shown.firstIndex(of: setup.spk) { table.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false); table.scrollRowToVisible(r) }
+        else { table.deselectAll(nil) }
+    }
+
+    func refresh() {
+        spkCheck.state = setup.spkOn ? .on : .off
+        elecCheck.state = setup.elecOn ? .on : .off
+        swapCheck.state = setup.swapLR ? .on : .off
+        selectCurrent()
+        note.stringValue = setup.spk >= 0 && setup.spk < DSPData.speakers.count ? name(of: setup.spk) : "Nessuna cassa scelta"
+        let vals: [String: Double] = ["spkAmount": setup.spkAmount, "amb": setup.ambOn ? setup.amb : 0, "width": setup.widthOn ? setup.width : 1,
+                                      "elecAmount": setup.elecAmount, "delayL": setup.delayL, "delayR": setup.delayR, "balance": setup.balOn ? setup.balance : 0]
+        for (k, v) in vals { sliders[k]?.doubleValue = v }
+        func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+        values["spkAmount"]?.stringValue = pct(vals["spkAmount"]!); values["amb"]?.stringValue = pct(vals["amb"]!)
+        values["width"]?.stringValue = pct(vals["width"]!); values["elecAmount"]?.stringValue = pct(setup.elecAmount)
+        values["delayL"]?.stringValue = String(format: "%.1f ms", setup.delayL); values["delayR"]?.stringValue = String(format: "%.1f ms", setup.delayR)
+        let b = vals["balance"]!
+        values["balance"]?.stringValue = abs(b) < 0.03 ? "centro" : (b < 0 ? "S " : "D ") + pct(abs(b))
+        xfPopup.selectItem(at: setup.xfeedOn ? setup.xfeedLevel + 1 : 0)
+        prePopup.selectItem(at: setup.elecPre + 1); finPopup.selectItem(at: setup.elecFin + 1)
+    }
+
+    private func changed(_ end: Bool) { updating = true; onChange?(setup, end); updating = false; refresh() }
+    @objc private func rowClicked() {
+        let r = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
+        guard r >= 0 && r < shown.count else { return }
+        setup.spk = shown[r]; setup.spkOn = true
+        changed(true)
+    }
+    func tableViewSelectionDidChange(_ n: Notification) {
+        let r = table.selectedRow
+        guard r >= 0 && r < shown.count, shown[r] != setup.spk else { return }
+        setup.spk = shown[r]; setup.spkOn = true
+        changed(true)
+    }
+    @objc private func noSpeaker() { setup.spkOn = false; setup.spk = -1; changed(true) }
+    @objc private func checked(_ b: NSButton) {
+        if b === spkCheck { setup.spkOn = b.state == .on }
+        if b === elecCheck { setup.elecOn = b.state == .on }
+        if b === swapCheck { setup.swapLR = b.state == .on }
+        changed(true)
+    }
+    @objc private func picked(_ p: NSPopUpButton) {
+        let i = p.indexOfSelectedItem
+        if p === xfPopup { setup.xfeedOn = i > 0; if i > 0 { setup.xfeedLevel = i - 1 } }
+        if p === prePopup { setup.elecPre = i - 1; setup.elecOn = true }
+        if p === finPopup { setup.elecFin = i - 1; setup.elecOn = true }
+        changed(true)
+    }
+    @objc private func slid(_ s: NSSlider) {
+        let v = s.doubleValue
+        switch s.identifier?.rawValue ?? "" {
+        case "spkAmount": setup.spkAmount = v
+        case "amb": setup.amb = v; setup.ambOn = v > 0.005
+        case "width": setup.width = (v * 20).rounded() / 20; setup.widthOn = abs(setup.width - 1) > 0.001
+        case "elecAmount": setup.elecAmount = v; setup.elecOn = true
+        case "delayL": setup.delayL = (v * 10).rounded() / 10
+        case "delayR": setup.delayR = (v * 10).rounded() / 10
+        case "balance": setup.balance = (v * 20).rounded() / 20; setup.balOn = abs(setup.balance) > 0.001
+        default: break
+        }
+        changed(NSApp.currentEvent?.type == .leftMouseUp)
+    }
 }

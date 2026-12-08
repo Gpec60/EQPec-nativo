@@ -261,6 +261,23 @@ int main() {
         CHECK(fin && pk > 0.05, "risposta non valida blocca il suono");
         eqc_destroy(f);
     }
+    // casse vere: ritardo di un canale e scambio sinistro/destro
+    {
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.delay_l_ms = 1.0; d.swap_lr = 1;
+        eqc_set_dsp(f, &d);
+        std::vector<float> L(48000, 0.f), R(48000, 0.f); L[30000] = 0.5f;
+        for (int i = 0; i < 48000; i += 512) eqc_process(f, &L[i], &R[i], &L[i], &R[i], 48000 - i < 512 ? 48000 - i : 512);
+        int pos = -1; for (int i = 0; i < 48000; i++) if (fabs(R[i]) > 0.25f) pos = i;
+        double lmax = 0; for (float v : L) lmax = fmax(lmax, fabs(v));
+        printf("casse vere: impulso a sinistra esce a destra (scambio) con %d campioni di ritardo, sinistro %.2f\n", pos - 30000, lmax);
+        CHECK(pos - 30000 == 48 && lmax < 0.01, "ritardo/scambio");
+        d.delay_l_ms = 0; d.swap_lr = 0; eqc_set_dsp(f, &d);
+        std::vector<float> a(9600, 0.1f), b(9600, -0.1f);
+        for (int r = 0; r < 10; r++) { std::fill(a.begin(), a.end(), 0.1f); std::fill(b.begin(), b.end(), -0.1f); eqc_process(f, a.data(), b.data(), a.data(), b.data(), 9600); }
+        double back = 0; for (int i = 0; i < 9600; i++) back = fmax(back, fabs(a[i] - 0.1f) + fabs(b[i] + 0.1f));
+        CHECK(back < 1e-6, "ritardo/scambio spenti non tornano identici %.3g", back);
+        eqc_destroy(f);
+    }
     // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
     {
         eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;

@@ -68,6 +68,8 @@ typedef struct {
     int conv_on;     double conv_mix;      // Convoluzione: 0..1 (1 = solo convoluto)
     int agc_on;      double agc_amount;    // Livello intelligente: 0..1 (lento: sale 0,3 dB/s, scende 1 dB/s, max +-6 dB)
     double auto_bass, auto_treble;         // Auto-tono e Segui la musica: dB (calcolati dall'interfaccia, -6..+6)
+    double delay_l_ms, delay_r_ms;         // Casse vere: ritardo di ogni canale 0..20 ms (sei piu' vicino a una cassa)
+    int swap_lr;                           // scambia sinistro e destro
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura

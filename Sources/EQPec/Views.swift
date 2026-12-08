@@ -119,6 +119,9 @@ final class SlidersView: FlippedView {
     var onChange: ((Int, Double) -> Void)?
     var onEnd: (() -> Void)?
     var onLabelClick: ((Int, NSPoint) -> Void)?
+    var onBegin: (() -> Void)?
+    var drawMode = false
+    private var lastDraw: (Int, Double)?
     var bandQ = [Double](repeating: 2.0, count: 31) { didSet { needsDisplay = true } }
     static func freqLabel(_ i: Int) -> String {
         ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
@@ -222,15 +225,37 @@ final class SlidersView: FlippedView {
         let pt = convert(e.locationInWindow, from: nil)
         let k = slot(at: pt)
         if pt.y > bottom + 6 { onLabelClick?(visible[k], NSPoint(x: cx(k), y: bounds.height)); return }
+        onBegin?()
+        if drawMode { active = k; lastDraw = nil; paint(pt); return }
         active = k
         base = visible.map { gains[$0] }
         if e.clickCount == 2 { var v = base; v[k] = 0; publish(v) } else { set(k, e) }
     }
-    override func mouseDragged(with e: NSEvent) { if let k = active { set(k, e) } }
-    override func mouseUp(with e: NSEvent) { active = nil; base = []; needsDisplay = true; onEnd?() }
+    override func mouseDragged(with e: NSEvent) {
+        if drawMode { paint(convert(e.locationInWindow, from: nil)); return }
+        if let k = active { set(k, e) }
+    }
+    /// Disegna: ogni cursore sotto il mouse prende la sua altezza; fra due punti la linea e' dritta.
+    private func paint(_ p: NSPoint) {
+        let k = slot(at: p)
+        var g = Double(((bottom + top) / 2 - p.y) / (bottom - top) * 24)
+        g = max(-12, min(12, (g * 2).rounded() / 2))
+        var vals = visible.map { gains[$0] }
+        if let ld = lastDraw, ld.0 != k {
+            let k0 = ld.0, g0 = ld.1
+            let step = k > k0 ? 1 : -1
+            var j = k0
+            while j != k { let t = Double(j - k0) / Double(k - k0); vals[j] = ((g0 + (g - g0) * t) * 2).rounded() / 2; j += step }
+        }
+        vals[k] = g
+        lastDraw = (k, g); active = k
+        publish(vals)
+    }
+    override func mouseUp(with e: NSEvent) { active = nil; base = []; lastDraw = nil; needsDisplay = true; onEnd?() }
     override func scrollWheel(with e: NSEvent) {
         let k = slot(at: convert(e.locationInWindow, from: nil))
         guard abs(e.scrollingDeltaY) > 0.5 else { return }
+        if e.phase == .began || e.phase == [] { onBegin?() }
         var v = visible.map { gains[$0] }
         v[k] = max(-12, min(12, v[k] + (e.scrollingDeltaY > 0 ? 0.5 : -0.5)))
         publish(v); onEnd?()

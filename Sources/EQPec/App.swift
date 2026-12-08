@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.4.3"
+let appVersion = "0.5.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -55,7 +55,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Casse"], trackingMode: .selectOne, target: nil, action: nil)
+    let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    var dspGesture = false
+    var undoStack: [Setup] = [], redoStack: [Setup] = []
+    let drawCheck = NSButton(checkboxWithTitle: "Disegna", target: nil, action: nil)
     let dspSummary = label("DSP: tutti spenti", 11, Theme.dim)
     var bandViews: [NSView] = []
     var macVolume = 1.0
@@ -367,6 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var dd = DSPData.engine(cur.dsp, macVolume: macVolume, autoBass: ab, autoTreble: at)
         eqc_set_dsp(audio.dsp, &dd)
         if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
+        if spkPanel.setup != cur.dsp { spkPanel.setup = cur.dsp }
         loadIRIfNeeded()
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
@@ -481,11 +486,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         flash("Convoluzione: \(dst.lastPathComponent)")
     }
 
+    func dspChanged(_ st: DSPSetup, _ end: Bool) {
+        do {
+            if dspGesture == false { pushUndo(); dspGesture = true }
+            if end { dspGesture = false }
+            let self_ = self
+            let wasSL = (self_.cur.dsp.slOn, self_.cur.dsp.slTarget)
+            // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
+            if st.spk != self_.cur.dsp.spk, st.spkOn, st.spk >= 0, st.spk < DSPData.speakers.count {
+                var n = st; let sp = DSPData.speakers[st.spk]
+                n.ambOn = sp.room > 0; n.amb = Double(sp.room) / 100
+                n.widthOn = sp.width != 100; n.width = Double(sp.width) / 100
+                if sp.crossfeed { n.xfeedOn = true; n.xfeedLevel = 1 }
+                self_.cur.dsp = n
+            } else {
+                self_.cur.dsp = st
+            }
+            if self_.cur.dsp.slOn && self_.cur.profile.filters.isEmpty {
+                self_.cur.dsp.slOn = false
+                self_.flash("Suona come: prima scegli la tua cuffia (cerca in basso a destra)")
+            }
+            if self_.cur.dsp.convOn && self_.cur.dsp.convFile.isEmpty { self_.cur.dsp.convOn = false; self_.chooseIR() }
+            if wasSL != (self_.cur.dsp.slOn, self_.cur.dsp.slTarget) { self_.applyParam() }
+            self_.applyDSP(); self_.refreshCurve()
+            if end { self_.saveState() }
+        }
+    }
+
     func showTab(_ k: Int) {
         tabSeg.selectedSegment = k
-        for v in bandViews { v.isHidden = k == 1 }
-        graph.isHidden = k == 1
+        for v in bandViews { v.isHidden = k != 0 }
+        graph.isHidden = k != 0
         dspScroll.isHidden = k != 1
+        spkPanel.isHidden = k != 2
         d.set(k, forKey: "tab")
     }
     @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
@@ -512,6 +545,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ("1.4 · media", 1.4), ("2.0 · normale", 2.0), ("3.0 · stretta", 3.0), ("4.3 · un terzo d'ottava", 4.3), ("6.0 · molto stretta", 6.0), ("8.0 · strettissima", 8.0)]
     @objc func bandQPicked(_ it: NSMenuItem) {
         guard let v = it.representedObject as? [Double] else { return }
+        pushUndo()
         cur.bandQ[Int(v[0])] = v[1]
         eqc_set_graphic_q(audio.dsp, cur.bandQ)
         sliders.bandQ = cur.bandQ
@@ -645,6 +679,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Q per tutte le bande insieme (e quanto un cursore trascina i vicini).
     @objc func qPicked(_ s: NSPopUpButton) {
+        pushUndo()
         cur.qIndex = s.indexOfSelectedItem
         sliders.q = Self.qChoices[cur.qIndex].1
         cur.bandQ = [Double](repeating: Self.qChoices[cur.qIndex].1, count: 31)
@@ -653,8 +688,41 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         refreshCurve(); saveState()
     }
 
+    // MARK: annulla, ripeti, leviga, disegna
+
+    func pushUndo() {
+        if undoStack.last != cur { undoStack.append(cur) }
+        if undoStack.count > 60 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+    @objc func undoEQ() {
+        guard let prev = undoStack.popLast() else { flash("Niente da annullare"); return }
+        redoStack.append(cur); cur = prev
+        applySetup(); saveState(); flash("Annullato")
+    }
+    @objc func redoEQ() {
+        guard let next = redoStack.popLast() else { flash("Niente da ripetere"); return }
+        undoStack.append(cur); cur = next
+        applySetup(); saveState(); flash("Ripetuto")
+    }
+    /// Leviga: ogni banda va verso la media con le vicine (picchi e valli isolati spariscono, la forma resta).
+    @objc func smoothCurve() {
+        pushUndo()
+        let g = cur.gains
+        cur.gains = (0..<31).map { i in
+            let a = g[max(0, i - 1)], b = g[i], c = g[min(30, i + 1)]
+            return ((0.25 * a + 0.5 * b + 0.25 * c) * 10).rounded() / 10
+        }
+        applySetup(); saveState(); flash("Curva levigata (Annulla per tornare indietro)")
+    }
+    @objc func drawToggled() {
+        sliders.drawMode = drawCheck.state == .on
+        flash(sliders.drawMode ? "Disegna: trascina sopra i cursori, ognuno prende l'altezza del mouse" : "Disegna spento")
+    }
+
     /// Reset: tutto piatto (bande a 0, nessun profilo, Livello 0). Suono identico all'originale.
     @objc func resetBands() {
+        pushUndo()
         let keep = (cur.qIndex, cur.layout, cur.limType, cur.limThr, cur.dsp.convFile)
         cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1; cur.limType = keep.2; cur.limThr = keep.3; cur.dsp.convFile = keep.4
         applySetup(); saveState(); flash("Reset: EQ piatto, suono originale")
@@ -675,14 +743,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
             it.target = self; it.representedObject = obj; m.addItem(it)
         }
+        func head(_ t: String) { let h = NSMenuItem(title: t, action: nil, keyEquivalent: ""); h.isEnabled = false; m.addItem(h) }
         add("Reset (tutto piatto)", #selector(resetBands))
-        m.addItem(.separator())
-        for u in Presets.builtIn { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
         let user = Presets.user
-        if !user.isEmpty {
-            m.addItem(.separator())
-            for u in user { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
+        m.addItem(.separator())
+        head("I miei preset")
+        if user.isEmpty { head("   (nessuno: premi Salva)") }
+        for u in user {
+            let n = u.deletingPathExtension().lastPathComponent
+            add(n, #selector(pickPreset(_:)), u)
+            if n == cur.name { m.items.last?.state = .on }
         }
+        if let u = currentUserPreset {
+            let n = u.deletingPathExtension().lastPathComponent
+            m.addItem(.separator())
+            add("Aggiorna «\(n)» con le impostazioni attuali", #selector(updatePreset))
+            add("Rinomina «\(n)»…", #selector(renamePreset))
+            add("Duplica «\(n)»", #selector(duplicatePreset))
+            add("Elimina «\(n)»…", #selector(deletePreset))
+        }
+        m.addItem(.separator())
+        head("Preset inclusi")
+        for u in Presets.builtIn { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
     }
 
     func rebuildPresetMenu() {
@@ -695,6 +777,54 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         presetPopup.menu = m
     }
 
+    /// Il preset dell'utente in uso (stesso nome dell'impostazione attuale).
+    var currentUserPreset: URL? {
+        guard !cur.name.isEmpty else { return nil }
+        return Presets.user.first { $0.deletingPathExtension().lastPathComponent == cur.name }
+    }
+    static func safeName(_ n: String) -> String { String(n.map { "/:\\".contains($0) ? "-" : $0 }) }
+    func askName(_ title: String, _ start: String) -> String? {
+        let a = NSAlert(); a.messageText = title; a.informativeText = "Nome:"
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24)); tf.stringValue = start
+        a.accessoryView = tf; a.addButton(withTitle: "OK"); a.addButton(withTitle: "Annulla")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        let n = Self.safeName(tf.stringValue.trimmingCharacters(in: .whitespaces))
+        return n.isEmpty ? nil : n
+    }
+    func writePreset(_ name: String) -> Bool {
+        var st = cur; st.name = name
+        do { try Presets.save(Presets.userDir.appendingPathComponent(name + ".json"), st, graphicFilters: graphicFilters(), qs: cur.bandQ); return true }
+        catch { flash("Non riesco a salvare."); return false }
+    }
+    @objc func updatePreset() {
+        guard let u = currentUserPreset else { return }
+        if writePreset(u.deletingPathExtension().lastPathComponent) { flash("Aggiornato: \(cur.name)") }
+    }
+    @objc func renamePreset() {
+        guard let u = currentUserPreset, let n = askName("Rinomina preset", cur.name), n != cur.name else { return }
+        let dst = Presets.userDir.appendingPathComponent(n + ".json")
+        if FileManager.default.fileExists(atPath: dst.path) { flash("Esiste già un preset «\(n)»"); return }
+        cur.name = n
+        if writePreset(n) { try? FileManager.default.removeItem(at: u); saveState(); rebuildPresetMenu(); flash("Rinominato: \(n)") }
+    }
+    @objc func duplicatePreset() {
+        guard currentUserPreset != nil else { return }
+        var n = cur.name + " copia"; var k = 2
+        while FileManager.default.fileExists(atPath: Presets.userDir.appendingPathComponent(n + ".json").path) { n = cur.name + " copia \(k)"; k += 1 }
+        cur.name = n
+        if writePreset(n) { saveState(); rebuildPresetMenu(); flash("Duplicato: \(n)") }
+    }
+    @objc func deletePreset() {
+        guard let u = currentUserPreset else { return }
+        let a = NSAlert(); a.messageText = "Eliminare il preset «\(cur.name)»?"
+        a.informativeText = "Il suono attuale non cambia: si cancella solo il preset salvato."
+        a.addButton(withTitle: "Elimina"); a.addButton(withTitle: "Annulla")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        try? FileManager.default.removeItem(at: u)
+        let n = cur.name; cur.name = ""; saveState(); rebuildPresetMenu(); flash("Eliminato: \(n)")
+    }
+
     @objc func showPresetFolder() { NSWorkspace.shared.open(Presets.userDir) }
 
     @objc func pickPreset(_ it: NSMenuItem) {
@@ -704,6 +834,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func apply(file u: URL) {
         guard let st = Presets.load(u, current: cur) else { flash("File non riconosciuto."); return }
+        pushUndo()
         cur = st
         applySetup(); saveState()
         flash("Preset: \(st.name)")
@@ -725,7 +856,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func savePreset() {
         let a = NSAlert()
         a.messageText = "Salva preset"
-        a.informativeText = "Salva bande, Q, Livello e profilo cuffia. Nome:"
+        a.informativeText = "Salva tutto: bande, Q, Livello, profilo cuffia, DSP, casse e limitatore. Lo ritrovi nel menu dei preset, sotto «I miei preset». Nome:"
         let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         tf.stringValue = cur.name.isEmpty ? "Il mio EQ" : cur.name
         a.accessoryView = tf
@@ -734,8 +865,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let name = tf.stringValue.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
-        let safe = String(name.map { "/:\\".contains($0) ? "-" : $0 })
-        cur.name = name
+        let safe = Self.safeName(name)
+        if FileManager.default.fileExists(atPath: Presets.userDir.appendingPathComponent(safe + ".json").path) && safe != cur.name {
+            let c = NSAlert(); c.messageText = "Esiste già «\(safe)». Sostituirlo?"
+            c.addButton(withTitle: "Sostituisci"); c.addButton(withTitle: "Annulla")
+            guard c.runModal() == .alertFirstButtonReturn else { return }
+        }
+        cur.name = safe
         do {
             try Presets.save(Presets.userDir.appendingPathComponent(safe + ".json"), cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
             applySetup(); saveState()
@@ -1033,6 +1169,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         appItem.submenu = am
         let editItem = NSMenuItem(); main.addItem(editItem)
         let em = NSMenu(title: "Modifica")
+        em.addItem(withTitle: "Annulla modifica EQ", action: #selector(undoEQ), keyEquivalent: "z").target = self
+        let redoItem = NSMenuItem(title: "Ripeti modifica EQ", action: #selector(redoEQ), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]; redoItem.target = self; em.addItem(redoItem)
+        em.addItem(.separator())
         em.addItem(withTitle: "Taglia", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         em.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         em.addItem(withTitle: "Incolla", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -1139,15 +1279,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        put(tabSeg, 32, 102, 120, 22)
+        put(tabSeg, 32, 102, 180, 22)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
-        put(bandsPopup, 112, 374, 96, 24)
+        put(bandsPopup, 32, 374, 96, 24)
         popup(qPopup, Self.qChoices.map { $0.0 })
         qPopup.target = self; qPopup.action = #selector(qPicked(_:))
-        put(qPopup, 212, 374, 150, 24)
-        let help = label("Q per tutte · clic sul numero = Q di una banda · ⌥ = un cursore solo", 10.5)
-        put(help, 372, 380, 360, 14)
+        put(qPopup, 132, 374, 150, 24)
+        drawCheck.target = self; drawCheck.action = #selector(drawToggled); drawCheck.font = Theme.font(11, .regular)
+        drawCheck.toolTip = "Trascina sopra i cursori per disegnare la curva: ogni cursore prende l'altezza del mouse"
+        put(drawCheck, 292, 376, 78, 20)
+        let smooth = textButton("Leviga", Theme.accent, self, #selector(smoothCurve)); put(smooth, 372, 376, 52, 20)
+        smooth.toolTip = "Ammorbidisce picchi e valli della curva"
+        let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 428, 376, 58, 20)
+        let redoB = textButton("Ripeti", Theme.accent, self, #selector(redoEQ)); put(redoB, 488, 376, 50, 20)
+        let help = label("clic sul numero = Q di quella banda · ⌥ = un cursore solo", 10)
+        put(help, 544, 380, 196, 14)
         let reset = textButton("Reset", Theme.accent, self, #selector(resetBands))
         put(reset, 740, 376, 60, 20)
         sliders.onChange = { [weak self] i, g in
@@ -1159,33 +1306,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sliders.onEnd = { [weak self] in self?.saveState() }
         put(sliders, 32, 404, 768, 214)
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
-        bandViews = [bandsPopup, qPopup, help, reset, sliders]
+        bandViews = [bandsPopup, qPopup, help, reset, sliders, drawCheck, smooth, undoB, redoB]
+        sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
-        dspPanel.onChange = { [weak self] st, end in
-            guard let self = self else { return }
-            let wasSL = (self.cur.dsp.slOn, self.cur.dsp.slTarget)
-            // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
-            if st.spk != self.cur.dsp.spk, st.spkOn, st.spk >= 0, st.spk < DSPData.speakers.count {
-                var n = st; let sp = DSPData.speakers[st.spk]
-                n.ambOn = sp.room > 0; n.amb = Double(sp.room) / 100
-                n.widthOn = sp.width != 100; n.width = Double(sp.width) / 100
-                if sp.crossfeed { n.xfeedOn = true; n.xfeedLevel = 1 }
-                self.cur.dsp = n
-            } else {
-                self.cur.dsp = st
-            }
-            if self.cur.dsp.slOn && self.cur.profile.filters.isEmpty {
-                self.cur.dsp.slOn = false
-                self.flash("Suona come: prima scegli la tua cuffia (cerca in basso a destra)")
-            }
-            if self.cur.dsp.convOn && self.cur.dsp.convFile.isEmpty { self.cur.dsp.convOn = false; self.chooseIR() }
-            if wasSL != (self.cur.dsp.slOn, self.cur.dsp.slTarget) { self.applyParam() }
-            self.applyDSP(); self.refreshCurve()
-            if end { self.saveState() }
-        }
+        dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
+        spkPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
         dspPanel.onLoadIR = { [weak self] in self?.chooseIR() }
         dspPanel.onAllOff = { [weak self] in
             guard let self = self else { return }
+            self.pushUndo()
             self.cur.dsp.allOff(); self.applyParam(); self.applyDSP(); self.refreshCurve(); self.saveState()
             self.flash("DSP: tutti spenti")
         }
@@ -1195,7 +1324,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dspScroll.drawsBackground = false
         dspScroll.autohidesScrollers = true
         put(dspScroll, 32, 138, 768, 480)
-        showTab(d.integer(forKey: "tab") == 1 ? 1 : 0)
+        spkPanel.build()
+        put(spkPanel, 32, 138, 768, 480)
+        showTab(max(0, min(2, d.integer(forKey: "tab"))))
 
         // livello
         section("Livello", 830, 110)

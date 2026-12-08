@@ -24,7 +24,8 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 const double kGraphicQ = 2.0;
 const int kExtra = 22;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x4, Auto-tono x2
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + kExtra;
-const int kAmbN = 16384;   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
+const int kAmbN = 16384;
+const int kChN = 4096;    // ritardo per canale: fino a 20 ms a 192 kHz   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
 enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_N };
 const int kLA = 192;                                     // anticipo del limitatore true-peak (campioni)
 const double kPresenceF = 3000, kPresenceQ = 0.7;
@@ -59,6 +60,7 @@ struct Params {
     double balL, balR;                              // bilanciamento
     double fadeStep;
     int agc; double agcAmt, agcCeilDb;              // livello intelligente
+    int dlyN[2]; int swap;                          // casse vere: ritardo (campioni) e scambio
 };
 
 Coef identity() { return {1, 0, 0, 0, 0}; }
@@ -172,6 +174,8 @@ struct eqc_engine {
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
     std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
+    double chd[kChN][2]; int chPos, chCur[2], chOld[2], chXf[2];   // ritardo per canale (con dissolvenza al cambio)
+    double swapMix;
 };
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
@@ -256,6 +260,8 @@ static void publish(eqc_engine *e) {
     p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7);
     p.c[n++] = design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7);
     p.c[n++] = design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7);
+    for (int c = 0; c < 2; c++) p.dlyN[c] = std::max(0, std::min(kChN - 1, (int)std::lround(std::fmax(0, std::fmin(20, c ? d.delay_r_ms : d.delay_l_ms)) * fs / 1000)));
+    p.swap = d.swap_lr ? 1 : 0;
     p.agc = d.agc_on; p.agcAmt = std::fmax(0, std::fmin(1, d.agc_amount)); p.agcCeilDb = e->limThr;
     // moduli dopo il Livello
     const double REF_A = std::pow(10.0, -12 / 20.0);
@@ -328,7 +334,7 @@ static void reset_state(eqc_engine *e) {
     e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0;
     if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
-    std::memset(e->cdly, 0, sizeof(e->cdly));
+    std::memset(e->cdly, 0, sizeof(e->cdly)); std::memset(e->chd, 0, sizeof(e->chd));
     if (e->convCur) {
         eqconv::IR *c = e->convCur;
         std::fill(c->fdl.begin(), c->fdl.end(), eqconv::cpx(0, 0));
@@ -362,12 +368,14 @@ eqc_engine *eqc_create(double fs) {
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
+    std::memset(e->chd, 0, sizeof(e->chd)); e->chPos = 0; e->swapMix = 0;
+    for (int c = 0; c < 2; c++) { e->chCur[c] = e->chOld[c] = 0; e->chXf[c] = 0; }
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
     std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
     e->compEnv = -120; e->compMin.store(1.f); std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
     e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT;
-    e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
+    e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.dlyN[0] = e->cur.dlyN[1] = 0; e->cur.swap = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
     publish(e);
     return e;
 }
@@ -693,6 +701,31 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             if (grl < compMin) compMin = grl;
         }
         xs[0] *= p.balL; xs[1] *= p.balR;   // bilanciamento
+        {   // casse vere: ritardo per canale (dissolvenza di ~10 ms quando cambia) e scambio sinistro/destro
+            int w = e->chPos;
+            e->chd[w][0] = xs[0]; e->chd[w][1] = xs[1];
+            const int xfN = 512;
+            for (int c = 0; c < 2; c++) {
+                if (p.dlyN[c] != e->chCur[c] && e->chXf[c] == 0) { e->chOld[c] = e->chCur[c]; e->chCur[c] = p.dlyN[c]; e->chXf[c] = xfN; }
+                if (e->chCur[c] == 0 && e->chXf[c] == 0) continue;
+                int i1 = w - e->chCur[c]; if (i1 < 0) i1 += kChN;
+                double v = e->chd[i1][c];
+                if (e->chXf[c] > 0) {
+                    int i0 = w - e->chOld[c]; if (i0 < 0) i0 += kChN;
+                    double a = (double)e->chXf[c] / xfN;
+                    v = e->chd[i0][c] * a + v * (1 - a);
+                    e->chXf[c]--;
+                }
+                xs[c] = v;
+            }
+            e->chPos = (w + 1) % kChN;
+            double st = p.swap ? 1.0 : 0.0;
+            if (e->swapMix != st) e->swapMix = st > e->swapMix ? std::fmin(st, e->swapMix + p.fadeStep) : std::fmax(st, e->swapMix - p.fadeStep);
+            if (e->swapMix > 0) {
+                double m = e->swapMix, l = xs[0], r = xs[1];
+                xs[0] = l * (1 - m) + r * m; xs[1] = r * (1 - m) + l * m;
+            }
+        }
         if (agcActive) {
             double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1]));
             e->blkSs += 0.5 * (xs[0] * xs[0] + xs[1] * xs[1]); if (pk > e->blkPk) e->blkPk = pk; e->blkN++;
