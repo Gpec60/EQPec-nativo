@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.8.0"
+let appVersion = "0.8.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -169,7 +169,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let out = audio.output else { return }
         showOutputVolume()
         audio.watchOutputVolume { [weak self] in self?.showOutputVolume() }
-        let br = AudioDevice.blackHole()?.outputVolume ?? -1
+        var br = AudioDevice.blackHole()?.outputVolume ?? -1
+        // Il volume del Mac (tasti) agisce sul ponte e si moltiplica con quello dell'uscita vera: se il ponte era rimasto basso,
+        // accendere EQPec abbassava tutto. Alla prima accensione su questa uscita il ponte parte al massimo, cosi' il volume resta quello di prima.
+        if bridgeVolumeSetFor != out.uid, let b = AudioDevice.blackHole() {
+            if br >= 0 && br < 0.99 { b.setHwVolume(1); Log.write("ponte rimesso al 100% (era \(Int((br * 100).rounded()))%)"); br = 1 }
+            bridgeVolumeSetFor = out.uid
+        }
         let hv = out.hwVolume.map { "\(Int(($0 * 100).rounded()))%" } ?? "fisso"
         Log.write("volumi: uscita \(out.name) \(hv) · ponte \(Int((br * 100).rounded()))% (EQPec non li cambia)")
     }
@@ -205,7 +211,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     /// Spento: EQPec si ferma e il Mac torna a suonare direttamente sull'uscita scelta.
+    var bridgeVolumeSetFor: String?
     func stopAndRestore() {
+        bridgeVolumeSetFor = nil
         audio.stop(restoreTo: outputUID)
         restoreSystemOutput()
     }
