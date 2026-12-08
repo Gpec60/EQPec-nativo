@@ -866,6 +866,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 Log.write("salti bruschi: ingresso +\(ji - lastJumps.0), uscita +\(jo - lastJumps.1) | \(dspSummary.stringValue) | Livello int. \(String(format: "%.1f", eqc_agc_db(audio.dsp))) dB | limitatore \(Self.limChoices[max(0, min(4, cur.limType))]) soglia \(cur.limThr) | Livello \(cur.level) | bypass \(bypass)")
             }
             lastJumps = (ji, jo)
+            let ms = Double(audio.takeMaxMs()), budget = Double(audio.bufferFrames) / max(1, audio.sampleRate) * 1000
+            if ms > budget * 0.5 { Log.write(String(format: "giro lento: %.1f ms su %.1f ms | ", ms, budget) + dspSummary.stringValue) }
             if !window.isVisible || !window.occlusionState.contains(.visible) {
                 let l = eqc_take_limiter_db(audio.dsp)
                 if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }

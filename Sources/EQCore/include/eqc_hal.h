@@ -27,6 +27,8 @@ void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
 void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n);
 // salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
+// tempo massimo di elaborazione di un giro (ms) dall'ultima lettura
+float eqc_hal_take_max_ms(eqc_hal *h);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato
 int eqc_hal_has_output(eqc_hal *h);
 OSStatus eqc_hal_ioproc(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,

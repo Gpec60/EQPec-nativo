@@ -548,7 +548,10 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
 
         double xs[2], dry[2];
         for (int ch = 0; ch < 2; ch++) {
-            dry[ch] = std::isfinite(in[ch][t]) ? in[ch][t] : 0.0;
+            {   // ingresso non valido o assurdo (oltre +12 dB sopra il fondo scala): non deve rompere i filtri
+                double v = in[ch][t];
+                dry[ch] = std::isfinite(v) ? std::fmax(-4.0, std::fmin(4.0, v)) : 0.0;
+            }
             double x = dry[ch];
             for (int i = 0; i < p.n; i++) {
                 Coef c = p.c[i];

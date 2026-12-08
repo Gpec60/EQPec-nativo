@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import EQCore
 import Foundation
@@ -44,6 +45,7 @@ final class AudioEngine {
         if let h = hal { eqc_hal_copy_recent(h, &b, Int32(n)) }
         return b
     }
+    func takeMaxMs() -> Float { hal.map { eqc_hal_take_max_ms($0) } ?? 0 }
     func jumps(_ out: Bool) -> UInt { hal.map { UInt(eqc_hal_jumps($0, out ? 1 : 0)) } ?? 0 }
     func recentIn(_ n: Int) -> [Float] {
         var b = [Float](repeating: 0, count: n)
@@ -139,7 +141,14 @@ final class AudioEngine {
         output = out
         overloads = 0
         running = true
-        listen(agg, kAudioDeviceProcessorOverload) { [weak self] in self?.overloads += 1; if let n = self?.overloads, n <= 50 { Log.write("fermo (sovraccarico) n. \(n)") } }
+        listen(agg, kAudioDeviceProcessorOverload) { [weak self] in
+            guard let self = self else { return }
+            self.overloads += 1
+            if self.overloads <= 50 {
+                let music = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" }
+                Log.write("fermo (sovraccarico) n. \(self.overloads) | EQPec ha usato al massimo \(String(format: "%.1f", self.takeMaxMs())) ms su \(String(format: "%.1f", Double(self.bufferFrames) / max(1, self.sampleRate) * 1000)) ms | Musica aperta \(music)")
+            }
+        }
         listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in Log.write("il ponte ha cambiato frequenza: \(AudioDevice.byUID(bh.uid)?.nominalRate ?? 0) Hz"); self?.onRestartNeeded?() }
         listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
         listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
