@@ -37,7 +37,7 @@ int main() {
             for (int i = 0; i < N; i += 300) eqc_process(f, &L0[i], &R0[i], &L0[i], &R0[i], N - i < 300 ? N - i : 300);
             for (double &v : g) v = 0; eqc_set_graphic(f, g); eqc_set_level(f, 0);
             std::vector<float> a(4800, 0.25f), b(4800, -0.25f), a0 = a;
-            for (int r = 0; r < 20; r++) { a = a0; b = a0; for (auto &v : b) v = -v; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 4800); }
+            for (int r = 0; r < 60; r++) { a = a0; b = a0; for (auto &v : b) v = -v; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 4800); }
             double md = 0; for (size_t i = 0; i < a.size(); i++) md = fmax(md, fabs(a[i] - a0[i]));
             CHECK(md < 1e-6, "dopo il reset non torna identico: %.3g", md);
             eqc_destroy(f);
@@ -103,8 +103,8 @@ int main() {
             std::vector<float> a(9600), b(9600);
             for (int i = 0; i < 9600; i++) a[i] = 0.05f * (float)sin(2 * M_PI * 440 * i / 48000);
             std::vector<float> a0 = a; b = a;
-            for (int r = 0; r < 12; r++) { a = a0; b = a0; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 9600); }
-            double err = 0; int dl = ty == 2 ? 64 : 0;
+            for (int r = 0; r < 30; r++) { a = a0; b = a0; eqc_process(f, a.data(), b.data(), a.data(), b.data(), 9600); }
+            double err = 0; int dl = ty == 2 ? 192 : 0;
             for (int i = 2000; i < 9600; i++) err = fmax(err, fabs(a[i] - a0[i - dl]));
             printf("   a -26 dBFS differenza max %.4f\n", err);
             CHECK(err < (ty >= 3 ? 0.002 : 1e-6), "%s non trasparente sotto soglia: %.4f", names[ty], err);
@@ -115,6 +115,38 @@ int main() {
         double fr[3] = {3000, 100, 15000}, o[3]; eqc_response(f, fr, o, 3);
         printf("presenza +4: 3 kHz %.1f dB, 100 Hz %.1f, 15 kHz %.1f\n", o[0], o[1], o[2]);
         CHECK(fabs(o[0] - 4) < 0.1 && fabs(o[1]) < 0.3, "presenza");
+        eqc_destroy(f);
+    }
+    // moduli DSP
+    {
+        auto run = [](eqc_engine *f, float aL, float aR, double hz, double &oL, double &oR) {
+            const int N = 48000; std::vector<float> L(N), R(N);
+            for (int i = 0; i < N; i++) { float v = (float)sin(2 * M_PI * hz * i / 48000); L[i] = aL * v; R[i] = aR * v; }
+            for (int i = 0; i < N; i += 256) eqc_process(f, &L[i], &R[i], &L[i], &R[i], N - i < 256 ? N - i : 256);
+            double sl = 0, sr = 0; for (int i = 24000; i < N; i++) { sl += L[i] * L[i]; sr += R[i] * R[i]; }
+            oL = 10 * log10(sl / 24000 * 2 + 1e-30); oR = 10 * log10(sr / 24000 * 2 + 1e-30);
+        };
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1;
+        double l, r;
+        d.xfeed_on = 1; d.xfeed_level = 1; eqc_set_dsp(f, &d);
+        run(f, 0.1f, 0.1f, 1000, l, r); printf("crossfeed, centro 1 kHz: %.1f dB\n", l + 20);
+        CHECK(fabs(l + 20) < 1.5, "crossfeed cambia il centro: %.1f", l + 20);
+        run(f, 0.1f, 0.0f, 200, l, r); printf("crossfeed, solo sinistro 200 Hz: L %.1f R %.1f (passaggio %.1f dB)\n", l + 20, r + 20, r - l);
+        CHECK(r - l > -12 && r - l < -3, "crossfeed passaggio %.1f", r - l);
+        d.xfeed_on = 0; d.width_on = 1; d.width = 0; eqc_set_dsp(f, &d);
+        run(f, 0.1f, 0.0f, 1000, l, r); printf("mono: L %.1f R %.1f\n", l + 20, r + 20);
+        CHECK(fabs(l - r) < 0.1, "mono non mono");
+        d.width_on = 0; d.comp_on = 1; d.comp_preset = 1; eqc_set_dsp(f, &d);
+        double lq, lf; run(f, 0.01f, 0.01f, 1000, lq, r); run(f, 0.5f, 0.5f, 1000, lf, r);
+        printf("compressore serale: -40 dBFS -> %.1f, -6 dBFS -> %.1f (differenza %.1f invece di 34)\n", lq, lf, lf - lq);
+        CHECK(lf - lq < 25, "compressore non comprime");
+        d.comp_on = 0; d.loud_on = 1; d.loud_strength = 1; d.mac_volume = 0.25; eqc_set_dsp(f, &d);
+        double fr[3] = {50, 1000, 14000}, o[3]; eqc_response(f, fr, o, 3);
+        printf("loudness a volume 25%%: 50 Hz %+.1f, 1 kHz %+.1f, 14 kHz %+.1f\n", o[0], o[1], o[2]);
+        CHECK(o[0] > 5 && fabs(o[1]) < 1.5, "loudness");
+        d.loud_on = 0; d.bass_on = 1; d.bass_db = 4; eqc_set_dsp(f, &d); eqc_response(f, fr, o, 3);
+        printf("bassi +4: 50 Hz %+.1f, 1 kHz %+.1f\n", o[0], o[1]);
+        CHECK(o[0] > 3 && fabs(o[1]) < 0.3, "bassi");
         eqc_destroy(f);
     }
     eqc_destroy(e);

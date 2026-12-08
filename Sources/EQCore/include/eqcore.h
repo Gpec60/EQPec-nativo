@@ -36,6 +36,19 @@ enum { EQC_LIM_OFF = 0, EQC_LIM_SOFT = 1, EQC_LIM_TRUEPEAK = 2, EQC_LIM_TUBE = 3
 void eqc_set_limiter(eqc_engine *e, int type, double threshold_db);
 // Presenza: campana larga attorno a 3 kHz (voci, strumenti "davanti"), -6..+6 dB.
 void eqc_set_presence(eqc_engine *e, double db);
+
+// Moduli DSP, in quest'ordine dopo l'EQ: Bassi, Loudness, (Livello), Compressore, Crossfeed, Ampiezza, Limitatore.
+typedef struct {
+    int bass_on;     double bass_db;       // scaffale a 80 Hz, 0..+8 dB
+    int loud_on;     double loud_strength; // 0..1
+                     double mac_volume;    // 0..1 volume del Mac (tasti): piu' basso = piu' loudness
+    int comp_on;     int comp_preset;      // 0 Dolce, 1 Serale, 2 Forte
+    int xfeed_on;    int xfeed_level;      // 0 Leggero, 1 Medio, 2 Forte
+    int width_on;    double width;         // 0 = mono, 1 = normale, 2 = largo
+} eqc_dsp;
+void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
+// riduzione del compressore (dB, <= 0) dall'ultima lettura
+double eqc_take_comp_db(eqc_engine *e);
 double eqc_band_freq(int band);
 
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
