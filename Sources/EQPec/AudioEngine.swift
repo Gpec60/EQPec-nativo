@@ -73,16 +73,26 @@ final class AudioEngine {
     }
     func setTestTone(_ on: Bool) { if let h = hal { eqc_hal_set_test_tone(h, on ? 1 : 0) } }
 
-    /// Ritardo totale stimato (ms): ingresso + uscita + 2 buffer.
-    var latencyMs: Double {
-        guard running, agg != 0 else { return 0 }
-        func lat(_ scope: AudioObjectPropertyScope) -> Double {
-            Double(CA.get(agg, kAudioDevicePropertyLatency, scope, UInt32(0)))
-                + Double(CA.get(agg, kAudioDevicePropertySafetyOffset, scope, UInt32(0)))
+    /// Ritardo stimato (ms), diviso in "nostro" (ponte + 2 buffer + anticipo del limitatore) e "dell'uscita"
+    /// (quello che il Mac dichiara per l'uscita vera: con il Bluetooth e' quasi tutto).
+    struct Latency { var ours = 0.0, device = 0.0; var total: Double { ours + device } }
+    func latencyParts(truePeak: Bool = false, convolution: Bool = false) -> Latency {
+        guard running, agg != 0, sampleRate > 0 else { return Latency() }
+        func lat(_ obj: AudioObjectID, _ scope: AudioObjectPropertyScope) -> Double {
+            Double(CA.get(obj, kAudioDevicePropertyLatency, scope, UInt32(0)))
+                + Double(CA.get(obj, kAudioDevicePropertySafetyOffset, scope, UInt32(0)))
         }
-        let frames = lat(kAudioDevicePropertyScopeInput) + lat(kAudioDevicePropertyScopeOutput) + 2 * Double(bufferFrames)
-        return frames / sampleRate * 1000
+        let bridge = input.map { lat($0.id, kAudioDevicePropertyScopeInput) } ?? 0
+        let dev = output.map { lat($0.id, kAudioDevicePropertyScopeOutput) } ?? 0
+        // stream dell'uscita (il Bluetooth lo dichiara spesso qui)
+        var strm = 0.0
+        if let o = output, let first = CA.ids(o.id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).first {
+            strm = Double(CA.get(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, UInt32(0)))
+        }
+        let mine = bridge + 2 * Double(bufferFrames) + (truePeak ? 192 : 0) + (convolution ? Double(eqc_conv_latency()) : 0)
+        return Latency(ours: mine / sampleRate * 1000, device: (dev + strm) / sampleRate * 1000)
     }
+    var latencyMs: Double { latencyParts().total }
 
     /// Avvia verso l'uscita indicata. Ritorna un messaggio d'errore in italiano, o nil.
     func start(outputUID: String?) -> String? {
@@ -95,6 +105,8 @@ final class AudioEngine {
         guard let out = outs.first(where: { $0.uid == outputUID }) ?? outs.first(where: { $0.isBuiltIn }) ?? outs.first else {
             return "Nessuna uscita audio trovata."
         }
+        // Bluetooth: il ritardo grosso e' suo; i nostri buffer restano piccoli (512 -> 256)
+        if out.isBluetooth && bufferFrames > 256 { bufferFrames = 256; Log.write("uscita Bluetooth: buffer ridotto a 256 per tenere basso il nostro ritardo") }
         // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
         if bh.nominalRate != rate {

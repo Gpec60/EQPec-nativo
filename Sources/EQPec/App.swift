@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.6.1"
+let appVersion = "0.7.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -38,12 +38,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let pillA = PillButton("A"), pillB = PillButton("B"), pillBypass = PillButton("Bypass"), pillOn = PillButton("Acceso", style: 1)
     let outputPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let latencyLabel = label("", 13, Theme.ink)
+    let latencyDetail = label("", 9, Theme.inkDim)
     let presetPopup = NSPopUpButton(frame: .zero, pullsDown: true)
     let search = NSSearchField()
     let statusDot = label("●", 11, Theme.amber)
     let statusLabel = label("Avvio…", 12, Theme.ink)
     let limiterLabel = label("limitatore: fermo", 11, Theme.dim)
-    let limiterBox = PanelView()
+    let limiterBox = GainReductionView()
     let clipLabel = label("nessun clip", 11, Theme.dim)
     let peakLabel = label("", 11, Theme.dim)
     let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -55,7 +56,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Casse"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Impianto"], trackingMode: .selectOne, target: nil, action: nil)
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -74,14 +75,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var autoB = 0.0, autoT = 0.0, autoLB: Double?, autoLT: Double?
     var tiltB = 0.0, tiltT = 0.0, tiltWant = (0.0, 0.0), genre = "", genreTicks = 0
     var sentAuto = (0.0, 0.0)
+    /// Brano in riproduzione in Musica: "titolo, artista, genere" separati da tabulazioni (vuoto se Musica e' chiusa o ferma).
     lazy var musicScript = NSAppleScript(source: """
         if application "Music" is running then
             tell application "Music"
-                if player state is playing then return genre of current track
+                if player state is playing then
+                    set t to current track
+                    return (name of t) & tab & (artist of t) & tab & (genre of t)
+                end if
             end tell
         end if
         return ""
         """)
+    var nowPlaying = "", musicErr = false
+    let trackLabel = label("", 12, Theme.text)
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     static let limChoices = ["Limitatore spento", "Limitatore morbido", "True-peak (trasparente)", "Valvolare", "Nastro"]
     let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
@@ -369,8 +376,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Profilo cuffia, piu' "Suona come": la tua cuffia corretta, piu' il contrario della correzione dell'altra.
     func applyParam() {
-        var filters = cur.profile.filters
-        var pre = cur.profile.preamp
+        let pa = max(0, min(1, cur.dsp.profAmount))   // quanto vale il profilo cuffia (si abbassa se si sovrappone all'elettronica)
+        var filters = cur.profile.filters.map { var f = $0; f.gain *= pa; return f }
+        var pre = cur.profile.preamp * pa
         let t = cur.dsp.slTarget
         if cur.dsp.slOn && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
             if let other = slProfiles[t] {
@@ -453,17 +461,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             autoLB = nil; autoLT = nil
             autoB += max(-0.5 * dt, min(0.5 * dt, -autoB)); autoT += max(-0.5 * dt, min(0.5 * dt, -autoT))
         }
-        // Segui la musica: il genere del brano in Musica (campo Genere), ogni 3 s
-        if cur.dsp.followOn {
-            genreTicks += 1
-            if genreTicks % 6 == 1 {
-                var err: NSDictionary?
-                let g = musicScript?.executeAndReturnError(&err).stringValue ?? ""
-                if err != nil && genre != "?" { Log.write("Segui la musica: Musica non risponde \(err ?? [:])"); genre = "?" }
-                if err == nil && g != genre { genre = g; Log.write("genere: \(g)") }
+        // Musica: titolo e genere del brano, ogni 3 s (il genere serve a "Segui la musica")
+        genreTicks += 1
+        if genreTicks % 6 == 1 {
+            var err: NSDictionary?
+            let r = musicScript?.executeAndReturnError(&err).stringValue ?? ""
+            var g = ""
+            if err != nil {
+                if !musicErr { Log.write("Musica non risponde (permesso Automazione?) \(err ?? [:])") }
+                musicErr = true; nowPlaying = ""
+            } else {
+                musicErr = false
+                let parts = r.components(separatedBy: "\t")
+                let now = parts.count >= 2 ? parts[0] + (parts[1].isEmpty ? "" : "  —  " + parts[1]) : ""
+                if now != nowPlaying { Log.write("brano: \(now.isEmpty ? "(niente in riproduzione)" : now)") }
+                nowPlaying = now
+                g = parts.count >= 3 ? parts[2] : ""
+            }
+            trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
+            if cur.dsp.followOn {
+                let gg = musicErr ? "?" : g
+                if gg != genre { genre = gg; Log.write("genere: \(gg)") }
                 tiltWant = DSPData.tilt(genre) ?? (0, 0)
             }
-        } else { tiltWant = (0, 0); genre = "" }
+        }
+        if !cur.dsp.followOn { tiltWant = (0, 0); genre = "" }
         tiltB += max(-0.1 * dt, min(0.1 * dt, tiltWant.0 - tiltB))
         tiltT += max(-0.1 * dt, min(0.1 * dt, tiltWant.1 - tiltT))
         // al motore solo quando cambia (con rampa: niente salti)
@@ -531,6 +553,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if end { dspGesture = false }
             let self_ = self
             let wasSL = (self_.cur.dsp.slOn, self_.cur.dsp.slTarget)
+            let prevProf = self_.cur.dsp.profAmount
+            let prevElec = (self_.cur.dsp.elecOn, self_.cur.dsp.elecPre, self_.cur.dsp.elecFin)
             // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
             if st.spk != self_.cur.dsp.spk, st.spkOn, st.spk >= 0, st.spk < DSPData.speakers.count {
                 var n = st; let sp = DSPData.speakers[st.spk]
@@ -547,8 +571,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
             if self_.cur.dsp.convOn && self_.cur.dsp.convFile.isEmpty { self_.cur.dsp.convOn = false; self_.chooseIR() }
             if wasSL != (self_.cur.dsp.slOn, self_.cur.dsp.slTarget) { self_.applyParam() }
+            if prevProf != self_.cur.dsp.profAmount { self_.applyParam() }
             self_.applyDSP(); self_.refreshCurve()
             if end { self_.saveState() }
+            if end && (prevElec.0 != self_.cur.dsp.elecOn || prevElec.1 != self_.cur.dsp.elecPre || prevElec.2 != self_.cur.dsp.elecFin) {
+                DispatchQueue.main.async { self_.checkOverlap() }
+            }
         }
     }
 
@@ -768,11 +796,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     /// Livello adatto: abbassa quanto la curva sale sopra 0 dB.
+    /// Adatta: abbassa il Livello di quanto la curva alza la MUSICA, non il suo picco piu' alto.
+    /// Una montagna stretta (es. +8 dB a 70 Hz) non deve portare tutto a -8 dB: conta quanta energia
+    /// ha la musica in quella zona (media pesata su uno spettro tipico). I picchi li ferma il limitatore.
     @objc func autoLevel() {
         eqc_set_level(audio.dsp, 0)
-        let peak = eqc_peak_gain(audio.dsp)
-        cur.level = -max(0, (peak * 10).rounded(.up) / 10)
+        var resp = [Double](repeating: 0, count: graph.freqs.count)
+        eqc_response(audio.dsp, graph.freqs, &resp, Int32(resp.count))
+        var num = 0.0, den = 0.0, peak = -100.0, peakF = 1000.0
+        for (i, f) in graph.freqs.enumerated() {
+            let w = f < 40 ? pow(f / 40, 2) : f > 4000 ? pow(4000 / f, 2) : 1   // musica: poca energia sotto 40 Hz e sopra 4 kHz
+            num += w * pow(10, resp[i] / 10); den += w
+            if resp[i] > peak { peak = resp[i]; peakF = f }
+        }
+        let avg = 10 * log10(max(1e-6, num / den))
+        let boost = max(0, avg)
+        cur.level = -min(6, (boost * 10).rounded(.up) / 10)
         applySetup(); saveState()
+        flash(String(format: "Adatta: Livello %@ dB (la curva alza la musica di %.1f dB; picco della curva %+.1f dB a %.0f Hz, il resto lo ferma il limitatore)",
+                     String(format: "%.1f", cur.level).replacingOccurrences(of: "-", with: "−"), avg, peak, peakF))
     }
 
     // MARK: preset
@@ -976,6 +1018,73 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         m.popUp(positioning: nil, at: NSPoint(x: 0, y: s.isFlipped ? s.bounds.height + 4 : -4), in: s)
     }
 
+    // MARK: elettronica e cuffie insieme
+
+    var overlapAsked = Set<String>()
+    /// Risposta (dB) di un insieme di filtri sulle frequenze del grafico, su un motore di prova.
+    func scratchResponse(_ build: (OpaquePointer) -> Void) -> [Double] {
+        var out = [Double](repeating: 0, count: graph.freqs.count)
+        guard let tmp = eqc_create(48000) else { return out }
+        build(tmp)
+        eqc_response(tmp, graph.freqs, &out, Int32(out.count))
+        eqc_destroy(tmp)
+        return out
+    }
+    /// Se il profilo della cuffia e l'elettronica agiscono sulle stesse frequenze, EQPec lo dice con i dB
+    /// e chiede come bilanciarli. Una volta sola per ogni combinazione.
+    func checkOverlap() {
+        let dsp = cur.dsp
+        guard dsp.elecOn, dsp.elecPre >= 0 || dsp.elecFin >= 0, !cur.profile.filters.isEmpty,
+              dsp.profAmount > 0.01, dsp.elecAmount > 0.01 else { return }
+        let key = "\(cur.profile.name)|\(dsp.elecPre)|\(dsp.elecFin)"
+        guard !overlapAsked.contains(key) else { return }
+        let fl = cur.profile.filters.map { $0.c }
+        let p = scratchResponse { eqc_set_param($0, fl, Int32(fl.count), 0) }
+        var es = DSPSetup(); es.elecOn = true; es.elecAmount = dsp.elecAmount; es.elecPre = dsp.elecPre; es.elecFin = dsp.elecFin
+        var ed = DSPData.engine(es, macVolume: 1)
+        let e = scratchResponse { eqc_set_dsp($0, &ed) }
+        let f = graph.freqs
+        var best = -1.0, bi = 0
+        for i in 0..<f.count where abs(p[i]) >= 1.5 && abs(e[i]) >= 1.5 {
+            let m = min(abs(p[i]), abs(e[i])); if m > best { best = m; bi = i }
+        }
+        guard best > 0 else { return }
+        overlapAsked.insert(key)
+        func db(_ v: Double) -> String { String(format: "%+.1f dB", v).replacingOccurrences(of: "-", with: "−") }
+        func hz(_ v: Double) -> String { v >= 1000 ? String(format: "%.1f kHz", v / 1000) : String(format: "%.0f Hz", v) }
+        func peak(_ pa: Double, _ ea: Double) -> String {
+            var mi = 0
+            for i in 0..<f.count where abs(pa * p[i] + ea * e[i]) > abs(pa * p[mi] + ea * e[mi]) { mi = i }
+            return "\(db(pa * p[mi] + ea * e[mi])) a \(hz(f[mi]))"
+        }
+        let a = NSAlert()
+        a.messageText = "Elettronica e cuffie si sovrappongono"
+        a.informativeText = """
+            A \(hz(f[bi])) il profilo della tua cuffia fa \(db(p[bi])) e l'elettronica fa \(db(e[bi])): insieme \(db(p[bi] + e[bi])).
+            Picco totale della curva adesso: \(peak(1, 1)).
+
+            Bilancia: tutti e due a metà → \(peak(0.5, 0.5))
+            Cuffie in primo piano: elettronica al 25% → \(peak(1, 0.25))
+            Elettronica in primo piano: profilo cuffia al 25% → \(peak(0.25, 1))
+            """
+        a.addButton(withTitle: "Bilancia")
+        a.addButton(withTitle: "Cuffie in primo piano")
+        a.addButton(withTitle: "Elettronica in primo piano")
+        a.addButton(withTitle: "Lascia com'è")
+        let r = a.runModal()
+        var pa = dsp.profAmount, ea = dsp.elecAmount
+        switch r {
+        case .alertFirstButtonReturn: pa = 0.5; ea = dsp.elecAmount * 0.5
+        case .alertSecondButtonReturn: ea = dsp.elecAmount * 0.25
+        case .alertThirdButtonReturn: pa = 0.25
+        default: return
+        }
+        pushUndo()
+        cur.dsp.profAmount = pa; cur.dsp.elecAmount = ea
+        applySetup(); saveState()
+        flash("Bilanciato: profilo cuffia \(Int((pa * 100).rounded()))%, elettronica \(Int((ea * 100).rounded()))%")
+    }
+
     // MARK: i miei profili cuffie
 
     /// Profilo cuffia attuale + le tue bande (come filtri, con le stesse Q): stesso identico suono.
@@ -1027,6 +1136,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         cur.profile = p
         applySetup(); saveState()
         flash("Profilo cuffia: \(n) (mio)")
+        DispatchQueue.main.async { self.checkOverlap() }
     }
     @objc func updateMyHeadphone(_ it: NSMenuItem) {
         guard let n = it.representedObject as? String else { return }
@@ -1092,6 +1202,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.cur.name = ""
             self.applySetup(); self.saveState()
             self.flash("Profilo cuffia: \(e.n)")
+            DispatchQueue.main.async { self.checkOverlap() }
         }
     }
 
@@ -1106,7 +1217,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var watchdogRestarts = 0
     var lastLog = Date.distantPast
     var spec: [Double] = []
-    var limDb = 0.0
+    var limRed = 0.0
     var limShownUntil = Date.distantPast
     var outPeakHold: Float = 0
     var diffDb: Double?
@@ -1141,15 +1252,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         graph.spectrum = spec
         let l = eqc_take_limiter_db(audio.dsp)
         if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
-        if l < -0.05 { limDb = min(l, Date() < limShownUntil ? limDb : 0); limShownUntil = Date().addingTimeInterval(1.5) }
-        if Date() < limShownUntil {
-            limiterLabel.stringValue = "limitatore " + String(format: "%.1f dB", limDb).replacingOccurrences(of: "-", with: "−")
-            limiterLabel.textColor = Theme.accent
-            limiterBox.fill = Theme.limiterOn
+        // indicatore vivo: sale subito, scende piano (circa 10 dB al secondo)
+        limRed = max(-l, limRed - 0.5)
+        if limRed < 0.05 { limRed = 0 }
+        limiterBox.reduction = limRed
+        if cur.limType == 0 {
+            limiterLabel.stringValue = "limitatore: spento"; limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
+        } else if limRed > 0.05 {
+            limiterLabel.stringValue = "limitatore " + String(format: "−%.1f dB", limRed)
+            limiterLabel.textColor = Theme.text; limiterBox.fill = Theme.limiterOn
         } else {
-            limiterLabel.stringValue = "limitatore: fermo"
-            limiterLabel.textColor = Theme.dim
-            limiterBox.fill = Theme.panel
+            limiterLabel.stringValue = "limitatore: pronto, non serve"
+            limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
         }
         limiterBox.needsDisplay = true
         peakLabel.stringValue = "picco uscita " + Self.db(outPeakHold)
@@ -1202,7 +1316,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let v = Double(b.outputVolume ?? 1) * Double(volSlider.isEnabled ? volSlider.doubleValue : 1)
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
         }
-        latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", audio.latencyMs) : "—"
+        let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", lp.total) : "—"
+        latencyDetail.stringValue = audio.running ? String(format: "EQPec %.0f · uscita %.0f", lp.ours, lp.device) : ""
+        latencyDetail.toolTip = "Ritardo totale = quello di EQPec (ponte, buffer, anticipo del limitatore) + quello dell'uscita, "
+            + "cioè quanto il Mac dichiara per le tue cuffie/casse. Con il Bluetooth quasi tutto è dell'uscita e non si può ridurre da qui."
         let hard = UInt(eqc_hard_clips(audio.dsp))
         clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) campioni"
         clipLabel.textColor = hard != lastHard ? Theme.red : Theme.dim
@@ -1475,6 +1593,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(outputPopup, 446, 52, 240, 26, in: head)
         put(label("RITARDO", 9, Theme.inkDim), 704, 38, 100, 12, in: head)
         put(latencyLabel, 704, 56, 80, 18, in: head)
+        put(latencyDetail, 704, 76, 90, 12, in: head)
         put(label("PONTE", 9, Theme.inkDim), 792, 38, 120, 12, in: head)
         driverButton.isBordered = false
         driverButton.target = self; driverButton.action = #selector(driverClicked)
@@ -1487,7 +1606,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        put(tabSeg, 32, 102, 180, 22)
+        put(tabSeg, 32, 102, 220, 22)
+        trackLabel.lineBreakMode = .byTruncatingTail
+        put(trackLabel, 272, 105, 520, 18)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 32, 374, 96, 24)

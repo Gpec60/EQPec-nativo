@@ -176,6 +176,7 @@ struct eqc_engine {
     std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
     double chd[kChN][2]; int chPos, chCur[2], chOld[2], chXf[2];   // ritardo per canale (con dissolvenza al cambio)
     double swapMix;
+    double widthNow, balNow[2], xfMix, compMix, limFade;   // lisciati: accendere/spegnere non fa click
 };
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
@@ -329,6 +330,7 @@ static void reset_state(eqc_engine *e) {
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0;
+    e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
     e->compEnv = -120; std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
     e->limGain = 1; e->limHold = 0; std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
@@ -375,7 +377,7 @@ eqc_engine *eqc_create(double fs) {
     for (double &v : e->need) v = 1;
     std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
     e->compEnv = -120; e->compMin.store(1.f); std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
-    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT;
+    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
     e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.dlyN[0] = e->cur.dlyN[1] = 0; e->cur.swap = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
     publish(e);
     return e;
@@ -486,12 +488,6 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         for (int i = 0; i < kMaxStages; i++) e->from[i] = e->cur.c[i];
         e->cur = e->slots[e->r];
         e->ramp = 512;  // ~10 ms: niente click quando si muove un cursore
-        if (e->cur.limType != e->lastType) {
-            e->lastType = e->cur.limType; e->limGain = 1;
-            std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry));
-            for (double &v : e->need) v = 1;
-            e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
-        }
     }
     const Params &p = e->cur;
     // nuova risposta per la convoluzione: si cambia quando la convoluzione e' a zero
@@ -541,6 +537,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double gainCoef = 1.0 - std::exp(-1.0 / (0.010 * e->fs));
     const double relCoef = 1.0 - std::exp(-1.0 / (0.300 * e->fs));   // rilascio lento: niente salti di timbro
     const int holdN = (int)(0.030 * e->fs);
+    const double smCoef = 1.0 - std::exp(-1.0 / (0.008 * e->fs));   // ~8 ms
+    const double limFStep = 1.0 / (0.006 * e->fs);                   // ~6 ms
     const double atkCoef = 1.0 - std::exp(-1.0 / (kLA / 4.0));
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
@@ -624,12 +622,15 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double add = h * p.bpAmt * fx[M_BPLUS];
             xs[0] += add; xs[1] += add;
         }
-        if (p.width != 1.0) {   // ampiezza stereo (centro/lati)
-            double m = 0.5 * (xs[0] + xs[1]), sd = 0.5 * (xs[0] - xs[1]) * p.width;
+        e->widthNow += (p.width - e->widthNow) * smCoef;
+        if (std::fabs(e->widthNow - 1.0) < 1e-5 && p.width == 1.0) e->widthNow = 1.0;
+        if (e->widthNow != 1.0) {   // ampiezza stereo (centro/lati)
+            double m = 0.5 * (xs[0] + xs[1]), sd = 0.5 * (xs[0] - xs[1]) * e->widthNow;
             xs[0] = m + sd; xs[1] = m - sd;
         }
         // crossfeed: un po' di ogni canale, filtrato e in ritardo, passa nell'altro (come con le casse)
-        if (p.xf) {
+        e->xfMix = p.xf ? std::fmin(1.0, e->xfMix + p.fadeStep) : std::fmax(0.0, e->xfMix - p.fadeStep);
+        if (e->xfMix > 0) {
             double o[2];
             for (int ch = 0; ch < 2; ch++) {
                 e->xlo[ch] = p.xa0lo * xs[ch] + p.xb1lo * e->xlo[ch];
@@ -637,7 +638,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 e->xasis[ch] = xs[ch];
             }
             o[0] = (e->xhi[0] + e->xlo[1]) * p.xgain; o[1] = (e->xhi[1] + e->xlo[0]) * p.xgain;
-            xs[0] = o[0]; xs[1] = o[1];
+            xs[0] += (o[0] - xs[0]) * e->xfMix; xs[1] += (o[1] - xs[1]) * e->xfMix;
         }
         {   // la memoria dell'Ambiente gira sempre (riaccenderlo non fa click)
             int w = e->ambPos;
@@ -702,19 +703,21 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         }
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 3;
         // compressore (stereo collegato)
-        if (p.comp) {
+        e->compMix = p.comp ? std::fmin(1.0, e->compMix + p.fadeStep) : std::fmax(0.0, e->compMix - p.fadeStep);
+        if (e->compMix > 0) {
             double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1]));
             double lv = pk > 1e-6 ? 20 * std::log10(pk) : -120;
             e->compEnv += (lv - e->compEnv) * (lv > e->compEnv ? p.cAtk : p.cRel);
             double over = e->compEnv - p.cThr, gr = 0;
             if (2 * over > p.cKnee) gr = over * (1 / p.cRatio - 1);
             else if (2 * over > -p.cKnee) { double t = over + p.cKnee / 2; gr = (1 / p.cRatio - 1) * t * t / (2 * p.cKnee); }
-            double g = std::pow(10, (gr + p.cMakeup) / 20);
+            double g = std::pow(10, (gr + p.cMakeup) * e->compMix / 20);
             xs[0] *= g; xs[1] *= g;
-            double grl = std::pow(10, gr / 20);
+            double grl = std::pow(10, gr * e->compMix / 20);
             if (grl < compMin) compMin = grl;
         }
-        xs[0] *= p.balL; xs[1] *= p.balR;   // bilanciamento
+        e->balNow[0] += (p.balL - e->balNow[0]) * smCoef; e->balNow[1] += (p.balR - e->balNow[1]) * smCoef;
+        xs[0] *= e->balNow[0]; xs[1] *= e->balNow[1];   // bilanciamento
         {   // casse vere: ritardo per canale (dissolvenza di ~10 ms quando cambia) e scambio sinistro/destro
             int w = e->chPos;
             e->chd[w][0] = xs[0]; e->chd[w][1] = xs[1];
@@ -748,7 +751,17 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         }
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 4;
         // limitatore (stesso guadagno sui due canali: l'immagine stereo non si sposta)
-        const int lt = p.limType;
+        if (p.limType != e->lastType) {   // cambio di tipo: l'uscita scende in ~6 ms, si cambia, poi risale (niente click)
+            e->limFade -= limFStep;
+            if (e->limFade <= 0) {
+                e->lastType = p.limType; e->limGain = 1;
+                e->limFade = p.limType == EQC_LIM_TRUEPEAK ? -(double)kLA * limFStep : 0.0;   // true-peak: aspetta che l'anticipo si riempia
+                std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry));
+                for (double &v : e->need) v = 1;
+                e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
+            }
+        } else if (e->limFade < 1) e->limFade = std::fmin(1.0, e->limFade + limFStep);
+        const int lt = e->lastType;
         const double ceil = p.ceil;
         double ys[2] = {xs[0], xs[1]}, dr[2] = {dry[0], dry[1]};
         if (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) {
@@ -809,7 +822,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         for (int ch = 0; ch < 2; ch++) {
             double x = ys[ch];
             if (x > 1.0) { x = 1.0; hard++; } else if (x < -1.0) { x = -1.0; hard++; }
-            double o = wet * x + (1 - wet) * dr[ch];
+            double o = (wet * x + (1 - wet) * dr[ch]) * std::fmax(0.0, e->limFade);
             if (!std::isfinite(o)) { if (!bad) bad = 5; o = 0; }
             out[ch][t] = bad ? 0.f : (float)o;
         }

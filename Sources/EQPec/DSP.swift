@@ -31,6 +31,7 @@ struct DSPSetup: Codable, Equatable {
     var autoOn = false
     var followOn = false, followAmount = 1.0
     var delayL = 0.0, delayR = 0.0, swapLR = false
+    var profAmount = 1.0                    // quanto vale il profilo cuffia (0..1): serve quando si sovrappone all'elettronica
 
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
@@ -49,7 +50,7 @@ struct DSPSetup: Codable, Equatable {
         g(.spkOn, &spkOn); g(.spk, &spk); g(.spkAmount, &spkAmount); g(.slOn, &slOn); g(.slTarget, &slTarget)
         g(.convOn, &convOn); g(.convMix, &convMix); g(.convFile, &convFile)
         g(.agcOn, &agcOn); g(.agcAmount, &agcAmount); g(.autoOn, &autoOn); g(.followOn, &followOn); g(.followAmount, &followAmount)
-        g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR)
+        g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR); g(.profAmount, &profAmount)
     }
 
     var anyOn: Bool {
@@ -476,15 +477,16 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         popup(finPopup, names, R + 112, 76, 258)
         row("elecAmount", "Intensità", R, 104, 0, 2)
         elecInfo.frame = NSRect(x: R, y: 126, width: 372, height: 16); elecInfo.lineBreakMode = .byTruncatingTail; addSubview(elecInfo)
+        row("profAmount", "Profilo cuffia", R, 146, 0, 1)
         // destra: casse vere
-        sec("Casse vere · in stanza", R, 150)
-        row("delayL", "Ritardo sinistra", R, 170, 0, 20)
-        row("delayR", "Ritardo destra", R, 196, 0, 20)
+        sec("Casse vere · in stanza", R, 184)
+        row("delayL", "Ritardo sinistra", R, 204, 0, 20)
+        row("delayR", "Ritardo destra", R, 230, 0, 20)
         let h = label("Sei più vicino a una cassa? Ritarda quella: circa 3 ms ogni metro di differenza.", 10.5, Theme.dim)
-        h.frame = NSRect(x: R, y: 222, width: 370, height: 16); addSubview(h)
+        h.frame = NSRect(x: R, y: 256, width: 370, height: 16); addSubview(h)
         swapCheck.target = self; swapCheck.action = #selector(checked(_:)); swapCheck.font = Theme.font(12, .regular)
-        swapCheck.frame = NSRect(x: R, y: 244, width: 260, height: 20); addSubview(swapCheck)
-        row("balance", "Bilanciamento", R, 270, -1, 1)
+        swapCheck.frame = NSRect(x: R, y: 278, width: 260, height: 20); addSubview(swapCheck)
+        row("balance", "Bilanciamento", R, 304, -1, 1)
         refresh()
     }
 
@@ -513,11 +515,11 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         selectCurrent()
         note.stringValue = setup.spk >= 0 && setup.spk < DSPData.speakers.count ? name(of: setup.spk) : "Nessuna cassa scelta"
         let vals: [String: Double] = ["spkAmount": setup.spkAmount, "amb": setup.ambOn ? setup.amb : 0, "width": setup.widthOn ? setup.width : 1,
-                                      "elecAmount": setup.elecAmount, "delayL": setup.delayL, "delayR": setup.delayR, "balance": setup.balOn ? setup.balance : 0]
+                                      "elecAmount": setup.elecAmount, "profAmount": setup.profAmount, "delayL": setup.delayL, "delayR": setup.delayR, "balance": setup.balOn ? setup.balance : 0]
         for (k, v) in vals { sliders[k]?.doubleValue = v }
         func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
         values["spkAmount"]?.stringValue = pct(vals["spkAmount"]!); values["amb"]?.stringValue = pct(vals["amb"]!)
-        values["width"]?.stringValue = pct(vals["width"]!); values["elecAmount"]?.stringValue = pct(setup.elecAmount)
+        values["width"]?.stringValue = pct(vals["width"]!); values["elecAmount"]?.stringValue = pct(setup.elecAmount); values["profAmount"]?.stringValue = pct(setup.profAmount)
         values["delayL"]?.stringValue = String(format: "%.1f ms", setup.delayL); values["delayR"]?.stringValue = String(format: "%.1f ms", setup.delayR)
         let b = vals["balance"]!
         values["balance"]?.stringValue = abs(b) < 0.03 ? "centro" : (b < 0 ? "S " : "D ") + pct(abs(b))
@@ -560,6 +562,7 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         case "amb": setup.amb = v; setup.ambOn = v > 0.005
         case "width": setup.width = (v * 20).rounded() / 20; setup.widthOn = abs(setup.width - 1) > 0.001
         case "elecAmount": setup.elecAmount = v; setup.elecOn = true
+        case "profAmount": setup.profAmount = v
         case "delayL": setup.delayL = (v * 10).rounded() / 10
         case "delayR": setup.delayR = (v * 10).rounded() / 10
         case "balance": setup.balance = (v * 20).rounded() / 20; setup.balOn = abs(setup.balance) > 0.001

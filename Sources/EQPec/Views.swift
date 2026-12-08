@@ -45,7 +45,7 @@ class FlippedView: NSView {
 }
 
 /// Sfondo arrotondato (la "pillola" del collegamento, i pannelli).
-final class PanelView: FlippedView {
+class PanelView: FlippedView {
     var radius: CGFloat = 12
     var fill: NSColor? = Theme.panel
     var stroke: NSColor?
@@ -56,10 +56,29 @@ final class PanelView: FlippedView {
     }
 }
 
+/// Indicatore del limitatore: la barra e' la riduzione di livello in questo momento (0..12 dB), scende piano.
+final class GainReductionView: PanelView {
+    var reduction = 0.0 { didSet { if abs(reduction - oldValue) > 0.01 { needsDisplay = true } } }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard reduction > 0.05 else { return }
+        let w = bounds.width * CGFloat(min(1, reduction / 12))
+        Theme.accent2.withAlphaComponent(0.55).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: max(radius, w), height: bounds.height - 1), xRadius: radius, yRadius: radius).fill()
+    }
+}
+
 /// Grafico della curva di EQ (20 Hz - 20 kHz, +-12 dB).
 final class GraphView: FlippedView {
     var freqs: [Double] = (0..<220).map { 20 * pow(1000, Double($0) / 219) }
-    var response: [Double] = [] { didSet { needsDisplay = true } }
+    var response: [Double] = [] {
+        didSet {
+            let m = response.map { abs($0) }.max() ?? 0   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
+            if m > 11 && range < 24 { range = 24 } else if m < 9 && range > 12 { range = 12 }
+            needsDisplay = true
+        }
+    }
+    var range = 12.0 { didSet { needsDisplay = true } }
     var dimmed = false { didSet { needsDisplay = true } }
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
@@ -67,12 +86,12 @@ final class GraphView: FlippedView {
     static let orange = Theme.c(232, 132, 42)
 
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
-    private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / 24 }
+    private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / CGFloat(2 * range) }
 
     override func draw(_ dirtyRect: NSRect) {
         Theme.panel.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        for g in [-12.0, -6, 0, 6, 12] {
+        for g in [-range, -range / 2, 0, range / 2, range] {
             (g == 0 ? Theme.c(70, 72, 78) : Theme.line).setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: 14, y: y(g))); p.line(to: NSPoint(x: bounds.width - 14, y: y(g))); p.lineWidth = 1; p.stroke()
             Theme.draw(g == 0 ? "0" : String(format: "%+.0f", g), at: NSPoint(x: 8, y: y(g) - 7), size: 9, align: .left)
@@ -104,7 +123,7 @@ final class GraphView: FlippedView {
         guard response.count == freqs.count else { return }
         let path = NSBezierPath()
         for (i, f) in freqs.enumerated() {
-            let pt = NSPoint(x: x(f), y: y(max(-13, min(13, response[i]))))
+            let pt = NSPoint(x: x(f), y: y(max(-range - 1, min(range + 1, response[i]))))
             i == 0 ? path.move(to: pt) : path.line(to: pt)
         }
         path.lineWidth = 2
@@ -117,6 +136,16 @@ final class GraphView: FlippedView {
         (dimmed ? Theme.dim : (Theme.dark ? Theme.accent : Theme.alu)).setStroke()
         path.stroke()
         NSGraphicsContext.restoreGraphicsState()
+        if let hi = response.enumerated().max(by: { $0.element < $1.element }), let lo = response.enumerated().min(by: { $0.element < $1.element }) {
+            func fq(_ f: Double) -> String { f >= 1000 ? String(format: "%.1f kHz", f / 1000) : String(format: "%.0f Hz", f) }
+            let top = String(format: "%+.1f", hi.element)
+            let bottom = String(format: "%+.1f", lo.element)
+            var t = "somma di tutto: picco " + top + " dB a " + fq(freqs[hi.offset])
+            t += " · minimo " + bottom + " dB"
+            if range > 12 { t += " · scala ±" + String(Int(range)) + " dB" }
+            t = t.replacingOccurrences(of: "-", with: "−")
+            Theme.draw(t, at: NSPoint(x: 24, y: 16), size: 9, align: .left)
+        }
     }
 }
 
@@ -278,30 +307,60 @@ final class DialView: FlippedView {
     var onChange: ((Double) -> Void)?
     private var startY: CGFloat = 0, startV = 0.0
 
+    /// Manopola da impianto hi-fi: alluminio spazzolato, tacche ogni dB con i numeri ogni 6, indice luminoso.
     override func draw(_ dirtyRect: NSRect) {
         let c = NSPoint(x: bounds.midX, y: bounds.midY)
-        let r: CGFloat = min(bounds.width, bounds.height) / 2 - 18
+        let r: CGFloat = min(bounds.width, bounds.height) / 2 - 27
         let frac = (value - minV) / (maxV - minV)
-        let lit = Int((frac * 39).rounded())
-        for k in 0..<40 {
-            // da 135 a 405 gradi in senso orario (vista capovolta)
-            let a = (135 + Double(k) * 270 / 39) * .pi / 180
+        func pt(_ ang: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(ang)), y: c.y + rad * CGFloat(sin(ang))) }
+        // tacche: una per dB, piu' lunghe e numerate ogni 6 dB; quelle fino al valore sono illuminate
+        let steps = Int(maxV - minV)
+        for k in 0...steps {
+            let major = k % 6 == 0
+            let a = (135 + Double(k) * 270 / Double(steps)) * .pi / 180
             let p = NSBezierPath()
-            p.move(to: NSPoint(x: c.x + (r + 8) * CGFloat(cos(a)), y: c.y + (r + 8) * CGFloat(sin(a))))
-            p.line(to: NSPoint(x: c.x + (r + 14) * CGFloat(cos(a)), y: c.y + (r + 14) * CGFloat(sin(a))))
-            p.lineWidth = 2
-            (k <= lit ? Theme.accent : Theme.line).setStroke()
+            p.move(to: pt(a, r + 6)); p.line(to: pt(a, r + (major ? 14 : 10)))
+            p.lineWidth = major ? 2 : 1
+            (Double(k) / Double(steps) <= frac + 0.001 ? Theme.accent : Theme.line).setStroke()
             p.stroke()
+            if major { Theme.draw(String(format: "%.0f", minV + Double(k)).replacingOccurrences(of: "-", with: "−"), at: pt(a, r + 23), size: 8, color: Theme.dim) }
         }
-        let knob = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        NSGradient(starting: Theme.knobA, ending: Theme.knobB)?.draw(in: knob, relativeCenterPosition: NSPoint(x: -0.2, y: -0.3))
+        // anello e corpo: alluminio (chiaro) o titanio scuro (scuro), con luce che gira
+        let rim = NSBezierPath(ovalIn: NSRect(x: c.x - r - 3, y: c.y - r - 3, width: 2 * r + 6, height: 2 * r + 6))
+        (Theme.dark ? Theme.c(20, 21, 24) : Theme.c(60, 58, 54)).setFill(); rim.fill()
+        let face = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        let hi = Theme.dark ? Theme.c(150, 154, 162) : Theme.c(246, 244, 240), lo = Theme.dark ? Theme.c(62, 64, 70) : Theme.c(196, 192, 184)
+        NSGradient(starting: hi, ending: lo)?.draw(in: face, relativeCenterPosition: NSPoint(x: -0.25, y: -0.35))
+        NSGraphicsContext.saveGraphicsState()
+        face.addClip()
+        // spazzolatura: tanti cerchi sottilissimi con trasparenza diversa (sempre gli stessi: niente sfarfallio)
+        var seed: UInt32 = 12345
+        for k in 1..<64 {
+            seed = seed &* 1664525 &+ 1013904223
+            let rad = r * CGFloat(k) / 64, al = 0.05 + 0.13 * CGFloat(seed >> 24) / 255
+            (seed & 1 == 0 ? NSColor.white : NSColor.black).withAlphaComponent(al * (Theme.dark ? 0.6 : 0.8)).setStroke()
+            let ring = NSBezierPath(ovalIn: NSRect(x: c.x - rad, y: c.y - rad, width: 2 * rad, height: 2 * rad)); ring.lineWidth = 0.6; ring.stroke()
+        }
+        // riflessi a due spicchi, come l'alluminio tornito
+        for base in [-40.0, 140.0] {
+            let w = NSBezierPath(); w.move(to: c)
+            w.appendArc(withCenter: c, radius: r + 2, startAngle: CGFloat(base), endAngle: CGFloat(base + 38), clockwise: false); w.close()
+            NSColor.white.withAlphaComponent(Theme.dark ? 0.10 : 0.30).setFill(); w.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        (Theme.dark ? Theme.c(30, 31, 34) : Theme.c(150, 146, 138)).setStroke(); face.lineWidth = 1; face.stroke()
+        // indice luminoso
         let a = (135 + frac * 270) * .pi / 180
-        let d = NSPoint(x: c.x + (r - 16) * CGFloat(cos(a)), y: c.y + (r - 16) * CGFloat(sin(a)))
-        Theme.accent.setFill()
-        NSBezierPath(ovalIn: NSRect(x: d.x - 3, y: d.y - 3, width: 6, height: 6)).fill()
+        NSGraphicsContext.saveGraphicsState()
+        let glow = NSShadow(); glow.shadowColor = Theme.accent; glow.shadowBlurRadius = 7; glow.shadowOffset = .zero; glow.set()
+        let idx = NSBezierPath(); idx.move(to: pt(a, r * 0.62)); idx.line(to: pt(a, r - 5)); idx.lineWidth = 3; idx.lineCapStyle = .round
+        Theme.accent.setStroke(); idx.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        // valore al centro
         let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
-        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 4), size: 26, color: Theme.knobText, weight: .thin)
-        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 22), size: 11, color: Theme.dim)
+        let ink = Theme.dark ? Theme.c(235, 237, 240) : Theme.c(40, 38, 34)
+        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)
+        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 15), size: 9, color: Theme.dark ? Theme.c(170, 174, 182) : Theme.c(110, 106, 98))
     }
     private func set(_ v: Double) {
         let nv = max(minV, min(maxV, (v * 10).rounded() / 10))

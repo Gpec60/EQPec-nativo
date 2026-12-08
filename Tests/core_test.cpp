@@ -325,6 +325,88 @@ int main() {
         CHECK(maxerr < 0.01 && all.size() <= EQC_MAX_PARAM, "profilo dalle bande diverso: %.3f dB", maxerr);
         eqc_destroy(a); eqc_destroy(b);
     }
+    {   // nessun click quando si accende/spegne un'impostazione (musica finta: seno con L e R sfasati)
+        struct Case { const char *name; void (*apply)(eqc_engine *, eqc_dsp &, int); };
+        static const Case cases[] = {
+            {"ampiezza", [](eqc_engine *, eqc_dsp &d, int on) { d.width_on = on; d.width = 0.2; }},
+            {"crossfeed", [](eqc_engine *, eqc_dsp &d, int on) { d.xfeed_on = on; d.xfeed_level = 2; }},
+            {"compressore", [](eqc_engine *, eqc_dsp &d, int on) { d.comp_on = on; d.comp_preset = 2; }},
+            {"bilanciamento", [](eqc_engine *, eqc_dsp &d, int on) { d.bal_on = on; d.balance = 0.8; }},
+            {"limitatore: spento", [](eqc_engine *e, eqc_dsp &, int on) { eqc_set_limiter(e, on ? 0 : 1, -6); }},
+            {"limitatore: true-peak", [](eqc_engine *e, eqc_dsp &, int on) { eqc_set_limiter(e, on ? 2 : 1, -6); }},
+            {"limitatore: valvolare", [](eqc_engine *e, eqc_dsp &, int on) { eqc_set_limiter(e, on ? 3 : 1, -6); }},
+            {"limitatore: nastro", [](eqc_engine *e, eqc_dsp &, int on) { eqc_set_limiter(e, on ? 4 : 1, -6); }},
+            {"elettronica", [](eqc_engine *, eqc_dsp &d, int on) { d.elec_on = on; d.elec_amount = 2; d.elec_h2 = 3; d.elec_h3 = 1; d.elec_bass = 4; d.elec_air = -6; }},
+            {"casse", [](eqc_engine *, eqc_dsp &d, int on) { d.spk_on = on; d.spk_n = 1; d.spk[0] = eqc_filter{EQC_PEAK, 3000, 6, 1, 1}; }},
+            {"ritardo e scambio", [](eqc_engine *, eqc_dsp &d, int on) { d.delay_l_ms = on ? 6 : 0; d.swap_lr = on; }},
+            {"punch", [](eqc_engine *, eqc_dsp &d, int on) { d.punch_on = on; d.punch = 1; }},
+            {"ambiente", [](eqc_engine *, eqc_dsp &d, int on) { d.amb_on = on; d.amb = 1; }},
+        };
+        for (const Case &c : cases) {
+            eqc_engine *f = eqc_create(48000);
+            eqc_set_limiter(f, 1, -6);
+            eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3;
+            const int N = 48000; std::vector<float> L(N), R(N);
+            for (int i = 0; i < N; i++) { L[i] = 0.3f * (float)sin(2 * M_PI * 440 * i / 48000.0); R[i] = 0.3f * (float)sin(2 * M_PI * 440 * i / 48000.0 + 1.1); }
+            double worst = 0;
+            for (int phase = 0; phase < 2; phase++) {   // acceso a meta', spento ai tre quarti
+                std::vector<float> a = L, b = R;
+                for (int i = 0; i < N; i += 256) {
+                    int n = N - i < 256 ? N - i : 256;
+                    if (i == 16384) { c.apply(f, d, phase == 0 ? 1 : 0); eqc_set_dsp(f, &d); }
+                    eqc_process(f, &a[i], &b[i], &a[i], &b[i], n);
+                }
+                for (int i = 2000; i < N; i++) {
+                    worst = fmax(worst, fabs(a[i] - a[i - 1])); worst = fmax(worst, fabs(b[i] - b[i - 1]));
+                }
+            }
+            double natural = 0.3 * 2 * M_PI * 440 / 48000.0;   // salto massimo di un seno puro: ~0.017
+            printf("click %-24s salto massimo %.3f (seno puro %.3f)\n", c.name, worst, natural);
+            CHECK(worst < 0.07, "click accendendo %s: salto %.3f", c.name, worst);
+            eqc_destroy(f);
+        }
+    }
+    {   // la curva mostrata = quello che si sente: bande + profilo cuffia + presenza + elettronica x4 + casse + livello, misurato con toni
+        eqc_engine *f = eqc_create(48000);
+        double g[EQC_BANDS]; for (int i = 0; i < EQC_BANDS; i++) g[i] = 5 * sin(i * 0.45);
+        eqc_set_graphic(f, g);
+        eqc_filter pf[2] = {{EQC_LOWSHELF, 105, 4, 0.7, 1}, {EQC_PEAK, 3000, -3, 1.2, 1}};
+        eqc_set_param(f, pf, 2, -5);
+        eqc_set_presence(f, 3);
+        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3;
+        d.elec_on = 1; d.elec_amount = 2; d.elec_bass = 4; d.elec_bloom = 2.4; d.elec_pres = 1; d.elec_air = -6; d.elec_zout = 3;
+        d.spk_on = 1; d.spk_n = 2; d.spk[0] = eqc_filter{EQC_LOWSHELF, 120, 3, 0.7, 1}; d.spk[1] = eqc_filter{EQC_PEAK, 5000, -2, 1.5, 1};
+        eqc_set_dsp(f, &d);
+        eqc_set_level(f, -3);
+        double maxdiff = 0;
+        for (double fq : {50.0, 90.0, 200.0, 1000.0, 3000.0, 8000.0, 14000.0}) {
+            double fr[1] = {fq}, o[1]; eqc_response(f, fr, o, 1);
+            double meas = tone(f, fq, 0.05f);
+            maxdiff = fmax(maxdiff, fabs(meas - (o[0] - 3)));
+        }
+        printf("curva vs suono misurato: differenza massima %.2f dB (curva senza il Livello -3 dB)\n", maxdiff);
+        CHECK(maxdiff < 0.5, "la curva non corrisponde al suono: %.2f dB", maxdiff);
+        eqc_destroy(f);
+    }
+    {   // il limitatore lavora e lo dice: segnale forte -> riduzione, piano -> niente; l'uscita non supera la soglia
+        eqc_engine *f = eqc_create(48000);
+        eqc_set_limiter(f, 1, -6);
+        const int N = 48000; std::vector<float> L(N), R(N);
+        for (int i = 0; i < N; i++) L[i] = R[i] = 0.9f * (float)sin(2 * M_PI * 300 * i / 48000.0);
+        for (int i = 0; i < N; i += 256) eqc_process(f, &L[i], &R[i], &L[i], &R[i], 256 < N - i ? 256 : N - i);
+        double lim = eqc_take_limiter_db(f), mx = 0; for (int i = 4000; i < N; i++) mx = fmax(mx, fabs(L[i]));
+        printf("limitatore: riduzione %.1f dB, picco in uscita %.3f (soglia %.3f)\n", lim, mx, pow(10, -6 / 20.0));
+        CHECK(lim < -2 && mx <= pow(10, -6 / 20.0) * 1.02, "limitatore non limita: %.1f dB picco %.3f", lim, mx);
+        for (int i = 0; i < N; i++) L[i] = R[i] = 0.1f * (float)sin(2 * M_PI * 300 * i / 48000.0);
+        for (int rep = 0; rep < 2; rep++) {   // il primo giro lascia risalire il guadagno, il secondo e' a regime
+            for (int i = 0; i < N; i++) L[i] = R[i] = 0.1f * (float)sin(2 * M_PI * 300 * i / 48000.0);
+            eqc_take_limiter_db(f);
+            for (int i = 0; i < N; i += 256) eqc_process(f, &L[i], &R[i], &L[i], &R[i], 256 < N - i ? 256 : N - i);
+        }
+        double lim2 = eqc_take_limiter_db(f);
+        CHECK(lim2 > -0.5, "limitatore agisce su segnale piano: %.1f dB", lim2);
+        eqc_destroy(f);
+    }
     eqc_destroy(e);
     printf(fails ? "%d prove fallite\n" : "tutte le prove passate\n", fails);
     return fails ? 1 : 0;
