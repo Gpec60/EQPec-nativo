@@ -174,8 +174,9 @@ final class AudioEngine {
         func rateOf(_ id: AudioObjectID) -> Double { Double(CA.get(id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(0))) }
         listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
             let r = rateOf(bh.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il ponte ha cambiato frequenza: \(r) Hz") } }
-        listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in
-            let r = rateOf(agg); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il collegamento ha cambiato frequenza: \(r) Hz") } }
+        let aggID = agg
+        listen(aggID, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(aggID); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il collegamento ha cambiato frequenza: \(r) Hz") } }
         listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
             let r = rateOf(out.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("l'uscita ha cambiato frequenza: \(r) Hz") } }
         if manageSystemOutput && AudioDevice.defaultOutput() != bh.id {
