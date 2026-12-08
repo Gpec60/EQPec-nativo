@@ -4,16 +4,21 @@ enum Theme {
     static func c(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
     }
-    static let bg = c(18, 19, 21)
-    static let panel = c(28, 29, 32)
-    static let line = c(52, 54, 58)
-    static let text = c(222, 224, 228)
-    static let dim = c(128, 132, 140)
-    static let accent = c(74, 158, 255)
-    static let alu = c(178, 182, 188)
-    static let green = c(40, 200, 64)
-    static let amber = c(254, 188, 46)
-    static let red = c(255, 95, 87)
+    // stile zen / Copenaghen: carta chiara sopra e sotto, centro scuro caldo, un solo colore sabbia
+    static let bg = c(30, 29, 27)
+    static let panel = c(39, 38, 35)
+    static let line = c(62, 60, 56)
+    static let text = c(232, 229, 222)
+    static let dim = c(142, 137, 128)
+    static let accent = c(201, 169, 122)     // sabbia
+    static let accent2 = c(160, 132, 92)
+    static let alu = c(245, 243, 238)        // pomelli bianchi
+    static let paper = c(237, 234, 228)
+    static let ink = c(38, 36, 33)
+    static let inkDim = c(125, 120, 111)
+    static let green = c(80, 160, 90)
+    static let amber = c(214, 150, 60)
+    static let red = c(205, 80, 64)
 
     static func font(_ size: CGFloat, _ w: NSFont.Weight = .light) -> NSFont { NSFont.systemFont(ofSize: size, weight: w) }
 
@@ -48,6 +53,8 @@ final class GraphView: FlippedView {
     var freqs: [Double] = (0..<220).map { 20 * pow(1000, Double($0) / 219) }
     var response: [Double] = [] { didSet { needsDisplay = true } }
     var dimmed = false { didSet { needsDisplay = true } }
+    /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
+    var spectrum: [Double] = [] { didSet { needsDisplay = true } }
 
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
     private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / 24 }
@@ -65,6 +72,18 @@ final class GraphView: FlippedView {
             let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: 10)); p.line(to: NSPoint(x: x(f), y: bounds.height - 10)); p.stroke()
             Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 16), size: 9)
         }
+        if spectrum.count > 1 {
+            let n = spectrum.count
+            let bw = (bounds.width - 40) / CGFloat(n) - 2
+            Theme.c(62, 60, 55).setFill()
+            for (i, db) in spectrum.enumerated() {
+                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
+                let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
+                if h < 1 { continue }
+                NSBezierPath(roundedRect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h), xRadius: 1.5, yRadius: 1.5).fill()
+            }
+            Theme.draw("spettro in tempo reale", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
+        }
         guard response.count == freqs.count else { return }
         let path = NSBezierPath()
         for (i, f) in freqs.enumerated() {
@@ -75,10 +94,10 @@ final class GraphView: FlippedView {
         path.lineJoinStyle = .round
         NSGraphicsContext.saveGraphicsState()
         let sh = NSShadow()
-        sh.shadowColor = Theme.accent.withAlphaComponent(dimmed ? 0.0 : 0.7)
-        sh.shadowBlurRadius = 8
+        sh.shadowColor = Theme.alu.withAlphaComponent(dimmed ? 0.0 : 0.25)
+        sh.shadowBlurRadius = 6
         sh.set()
-        (dimmed ? Theme.dim : Theme.accent).setStroke()
+        (dimmed ? Theme.dim : Theme.alu).setStroke()
         path.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
@@ -224,15 +243,14 @@ final class DialView: FlippedView {
             p.stroke()
         }
         let knob = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        NSGradient(starting: Theme.c(76, 77, 80), ending: Theme.c(40, 41, 44))?.draw(in: knob, relativeCenterPosition: NSPoint(x: -0.2, y: 0.3))
-        Theme.c(90, 93, 98).setStroke(); knob.lineWidth = 1; knob.stroke()
+        NSGradient(starting: Theme.c(240, 237, 231), ending: Theme.c(214, 209, 200))?.draw(in: knob, relativeCenterPosition: NSPoint(x: -0.2, y: -0.3))
         let a = (135 + frac * 270) * .pi / 180
         let d = NSPoint(x: c.x + (r - 16) * CGFloat(cos(a)), y: c.y + (r - 16) * CGFloat(sin(a)))
         Theme.accent.setFill()
         NSBezierPath(ovalIn: NSRect(x: d.x - 3, y: d.y - 3, width: 6, height: 6)).fill()
         let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
-        Theme.draw(s, at: NSPoint(x: c.x, y: c.y - 4), size: 26, color: Theme.text, weight: .thin)
-        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 22), size: 11)
+        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 4), size: 26, color: Theme.ink, weight: .thin)
+        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 22), size: 11, color: Theme.inkDim)
     }
     private func set(_ v: Double) {
         let nv = max(minV, min(maxV, (v * 10).rounded() / 10))
@@ -252,23 +270,51 @@ final class DialView: FlippedView {
     }
 }
 
-/// Pulsante Acceso/Spento (Spento = suono originale, senza EQ).
-final class PowerButton: FlippedView {
-    var on = true { didSet { needsDisplay = true } }
-    var onToggle: ((Bool) -> Void)?
+/// Pulsante a pillola sulla fascia chiara (Acceso, Bypass, A, B).
+final class PillButton: FlippedView {
+    var title: String { didSet { needsDisplay = true } }
+    var on = false { didSet { needsDisplay = true } }
+    var style = 0          // 0 = contorno (attivo: inchiostro), 1 = sabbia piena (Acceso)
+    var onClick: (() -> Void)?
+    init(_ t: String, style: Int = 0) { title = t; self.style = style; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        let col = on ? Theme.accent : Theme.dim
-        let r = NSRect(x: bounds.midX - 22, y: 2, width: 44, height: 44)
-        let ring = NSBezierPath(ovalIn: r); ring.lineWidth = 2; col.setStroke(); ring.stroke()
-        let c = NSPoint(x: r.midX, y: r.midY)
-        let arc = NSBezierPath()
-        arc.appendArc(withCenter: c, radius: 10, startAngle: 300, endAngle: 240, clockwise: false)
-        arc.lineWidth = 2; arc.lineCapStyle = .round; arc.stroke()
-        let bar = NSBezierPath(); bar.move(to: NSPoint(x: c.x, y: c.y - 13)); bar.line(to: NSPoint(x: c.x, y: c.y - 2))
-        bar.lineWidth = 2; bar.lineCapStyle = .round; bar.stroke()
-        Theme.draw(on ? "Acceso" : "Spento", at: NSPoint(x: bounds.midX, y: 58), size: 10)
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let p = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+        var fg = Theme.ink
+        if style == 1 {
+            (on ? Theme.accent : Theme.c(214, 209, 200)).setFill(); p.fill()
+        } else if on {
+            Theme.ink.setFill(); p.fill(); fg = Theme.paper
+        } else {
+            Theme.c(190, 184, 174).setStroke(); p.lineWidth = 1; p.stroke()
+        }
+        Theme.draw(title, at: NSPoint(x: bounds.midX, y: bounds.midY), size: 13, color: fg, weight: style == 1 ? .medium : .regular)
     }
-    override func mouseDown(with e: NSEvent) { on.toggle(); onToggle?(on) }
+    override func mouseDown(with e: NSEvent) { onClick?() }
+}
+
+/// Misuratori a barre L/R (picco, con memoria di picco che scende piano).
+final class MeterView: FlippedView {
+    var levels: [Float] = [0, 0, 0, 0] { didSet { for i in 0..<4 { hold[i] = max(levels[i], hold[i] * 0.85) }; needsDisplay = true } }
+    private var hold: [Float] = [0, 0, 0, 0]
+    private func frac(_ v: Float) -> CGFloat {
+        guard v > 0.00001 else { return 0 }
+        return CGFloat(max(0, min(1, (20 * log10(Double(v)) + 60) / 60)))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let h = bounds.height - 18
+        for i in 0..<4 {
+            let x = CGFloat(i < 2 ? i * 12 : 40 + (i - 2) * 12)
+            Theme.c(50, 48, 45).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: 8, height: h), xRadius: 3, yRadius: 3).fill()
+            let f = frac(hold[i])
+            (hold[i] >= 0.99 ? Theme.red : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: h * (1 - f), width: 8, height: h * f), xRadius: 3, yRadius: 3).fill()
+        }
+        Theme.draw("IN", at: NSPoint(x: 10, y: bounds.height - 6), size: 9)
+        Theme.draw("OUT", at: NSPoint(x: 50, y: bounds.height - 6), size: 9)
+    }
 }
 
 /// Etichetta semplice.

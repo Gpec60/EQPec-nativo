@@ -41,6 +41,13 @@ double eqc_peak_gain(eqc_engine *e);
 void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL, float *outR, int frames);
 // Numero di campioni limitati dalla protezione (contatore, letto dall'interfaccia).
 unsigned long eqc_clip_count(eqc_engine *e);
+// riduzione massima del limitatore (dB, <= 0) dall'ultima lettura
+double eqc_take_limiter_db(eqc_engine *e);
+// campioni che hanno toccato 0 dBFS (clip vero) dall'avvio
+unsigned long eqc_hard_clips(eqc_engine *e);
+// guadagni reali dei 31 filtri grafici (per esportare in Equalizer APO) e loro Q
+void eqc_graphic_filters(eqc_engine *e, double out_gains[EQC_BANDS]);
+double eqc_graphic_q(void);
 
 #ifdef __cplusplus
 }

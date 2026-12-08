@@ -91,6 +91,8 @@ struct eqc_engine {
     double mix;                // 1 = EQ, 0 = bypass
     double limGain;            // guadagno del limitatore (1 = non interviene)
     std::atomic<unsigned long> clips;
+    std::atomic<unsigned long> hard;
+    std::atomic<float> minLim;
 };
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
@@ -148,7 +150,7 @@ eqc_engine *eqc_create(double fs) {
     for (int i = 0; i < kMaxStages; i++) e->cur.c[i] = e->from[i] = identity();
     e->cur.n = kMaxStages; e->cur.gain = 1; e->cur.bypass = 0;
     for (auto &s : e->slots) s = e->cur;
-    e->gainNow = 1; e->mix = 1; e->limGain = 1; e->ramp = 0; e->clips.store(0);
+    e->gainNow = 1; e->mix = 1; e->limGain = 1; e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
     publish(e);
     return e;
 }
@@ -172,6 +174,10 @@ void eqc_set_level(eqc_engine *e, double db) { e->level = std::fmax(-60, std::fm
 void eqc_set_bypass(eqc_engine *e, int b) { e->bypass = b ? 1 : 0; publish(e); }
 double eqc_band_freq(int b) { return (b >= 0 && b < EQC_BANDS) ? kFreqs[b] : 0; }
 unsigned long eqc_clip_count(eqc_engine *e) { return e->clips.load(std::memory_order_relaxed); }
+unsigned long eqc_hard_clips(eqc_engine *e) { return e->hard.load(std::memory_order_relaxed); }
+double eqc_take_limiter_db(eqc_engine *e) { float g = e->minLim.exchange(1.f, std::memory_order_relaxed); return 20 * std::log10(std::fmax(1e-6, (double)g)); }
+void eqc_graphic_filters(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->gfilt[i]; }
+double eqc_graphic_q(void) { return kGraphicQ; }
 
 void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
     for (int k = 0; k < n; k++) {
@@ -215,7 +221,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double relCoef = 1.0 - std::exp(-1.0 / (0.150 * e->fs));
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
-    unsigned long clipped = 0;
+    unsigned long clipped = 0, hard = 0;
+    double minLim = 1.0;
 
     for (int t = 0; t < frames; t++) {
         // rampa dei coefficienti (interpolazione lineare)
@@ -254,14 +261,17 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             if (need < e->limGain) e->limGain = need;
             else e->limGain += (1.0 - e->limGain) * relCoef;
             if (e->limGain < 0.999) clipped++;
+            if (e->limGain < minLim) minLim = e->limGain;
         }
         for (int ch = 0; ch < 2; ch++) {
             double x = xs[ch] * e->limGain;
-            if (x > 1.0) x = 1.0; else if (x < -1.0) x = -1.0;
+            if (x > 1.0) { x = 1.0; hard++; } else if (x < -1.0) { x = -1.0; hard++; }
             out[ch][t] = (float)(wet * x + (1 - wet) * dry[ch]);
         }
     }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);
+    if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);
+    if (minLim < e->minLim.load(std::memory_order_relaxed)) e->minLim.store((float)minLim, std::memory_order_relaxed);
 #if defined(__x86_64__) || defined(__i386__)
     _mm_setcsr(csr);
 #endif

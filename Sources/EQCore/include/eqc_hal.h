@@ -19,6 +19,10 @@ float eqc_hal_take_out_peak(eqc_hal *h);
 // tono di prova 1 kHz (-20 dBFS) direttamente sull'uscita: 1 acceso, 0 spento
 void eqc_hal_set_test_tone(eqc_hal *h, int on);
 void eqc_hal_set_rate(eqc_hal *h, double rate);
+// picchi per canale (0..1) dall'ultima lettura: in[2], out[2]
+void eqc_hal_take_peaks(eqc_hal *h, float in_lr[2], float out_lr[2]);
+// ultimi n campioni d'uscita (mono, dopo l'EQ) per lo spettro; n <= 8192
+void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato
 int eqc_hal_has_output(eqc_hal *h);
 OSStatus eqc_hal_ioproc(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,

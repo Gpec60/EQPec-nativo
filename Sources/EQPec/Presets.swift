@@ -30,7 +30,19 @@ private struct PresetFile: Codable {
     var bypass: Bool?
     var bands: [Filter]?
     var eqpec_nativo: Native?
-    struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double] }
+    struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double]
+                             var level: Double?; var q_index: Int?; var layout: Int? }
+}
+
+/// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
+struct Setup: Codable, Equatable {
+    var gains = [Double](repeating: 0, count: 31)
+    var profile = Profile.none
+    var level = 0.0
+    var qIndex = 2
+    var layout = 0
+    var name = ""
+    static let flat = Setup()
 }
 
 enum Presets {
@@ -60,40 +72,69 @@ enum Presets {
     static var builtIn: [URL] { list(resources.appendingPathComponent("Presets")) }
     static var user: [URL] { list(userDir) }
 
-    /// Carica un preset JSON o un file di testo AutoEQ / Equalizer APO.
-    /// Ritorna il profilo e, se il file contiene le 31 bande, anche quelle.
-    static func load(_ url: URL) -> (Profile, [Double]?)? {
+    /// Carica un preset JSON (EQPec nativo o Python) o un file di testo AutoEQ / Equalizer APO.
+    /// Un preset sostituisce tutto: quello che il file non dice torna al valore neutro.
+    static func load(_ url: URL, current: Setup) -> Setup? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         let base = url.deletingPathExtension().lastPathComponent
+        var st = Setup.flat
+        st.qIndex = current.qIndex; st.layout = current.layout
         if url.pathExtension.lowercased() == "json" {
             guard let p = try? JSONDecoder().decode(PresetFile.self, from: data) else { return nil }
-            let name = p.name ?? base
+            st.name = p.name ?? base
             if let n = p.eqpec_nativo {
-                return (Profile(name: name, preamp: n.profile_preamp, filters: n.profile), n.graphic.count == 31 ? n.graphic : nil)
+                st.profile = Profile(name: n.profile.isEmpty ? "" : st.name, preamp: n.profile_preamp, filters: n.profile)
+                if n.graphic.count == 31 { st.gains = n.graphic }
+                st.level = n.level ?? 0
+                if let q = n.q_index { st.qIndex = q }
+                if let l = n.layout { st.layout = l }
+                return st
             }
             let bands = p.bands ?? []
             // 31 bande grafiche (preset salvati dalla versione Python)?
             if bands.count == 31, zip(bands, isoFreqs).allSatisfy({ $0.type == "peaking" && abs($0.freq / $1 - 1) < 0.05 }) {
-                return (Profile(name: name, preamp: p.preamp_db ?? 0, filters: []), bands.map { $0.enabled ? $0.gain : 0 })
+                st.gains = bands.map { $0.enabled ? $0.gain : 0 }
+                st.level = p.preamp_db ?? 0
+                return st
             }
-            return (Profile(name: name, preamp: p.preamp_db ?? 0, filters: Array(bands.prefix(Int(EQC_MAX_PARAM)))), nil)
+            st.profile = Profile(name: st.name, preamp: p.preamp_db ?? 0, filters: Array(bands.prefix(Int(EQC_MAX_PARAM))))
+            return st
         }
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return nil }
         let p = parseAutoEQ(text, name: base)
-        return p.filters.isEmpty ? nil : (p, nil)
+        guard !p.filters.isEmpty else { return nil }
+        st.profile = p; st.name = base
+        return st
     }
 
-    /// Salva in formato leggibile anche da EQPec Python (bands = profilo + bande grafiche diverse da 0).
-    static func save(_ url: URL, name: String, profile: Profile, graphic: [Double], level: Double) throws {
-        var bands = profile.filters
-        for (f, g) in zip(isoFreqs, graphic) where abs(g) > 0.01 {
-            bands.append(Filter(type: "peaking", freq: f, gain: g, q: graphicQ))
+    /// Salva un preset completo (bande, profilo, Livello, Q, numero di bande).
+    /// Il campo "bands" resta leggibile anche da EQPec Python.
+    static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], q: Double) throws {
+        var bands = st.profile.filters
+        for (f, g) in zip(isoFreqs, graphicFilters) where abs(g) > 0.01 {
+            bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: q))
         }
-        let p = PresetFile(name: name, preamp_db: profile.preamp, bypass: false, bands: bands,
-                           eqpec_nativo: .init(profile: profile.filters, profile_preamp: profile.preamp, graphic: graphic))
+        let p = PresetFile(name: st.name, preamp_db: st.profile.preamp + st.level, bypass: false, bands: bands,
+                           eqpec_nativo: .init(profile: st.profile.filters, profile_preamp: st.profile.preamp, graphic: st.gains,
+                                               level: st.level, q_index: st.qIndex, layout: st.layout))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)
+    }
+
+    /// Esporta in formato Equalizer APO / AutoEQ (testo), usabile in altri equalizzatori.
+    static func exportAPO(_ url: URL, _ st: Setup, graphicFilters: [Double], q: Double) throws {
+        var lines = ["Preamp: \(String(format: "%.1f", st.profile.preamp + st.level)) dB"]
+        var n = 1
+        func add(_ t: String, _ f: Double, _ g: Double, _ qq: Double) {
+            lines.append("Filter \(n): ON \(t) Fc \(String(format: "%.0f", f)) Hz Gain \(String(format: "%.1f", g)) dB Q \(String(format: "%.2f", qq))")
+            n += 1
+        }
+        for f in st.profile.filters where f.enabled {
+            add(f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK", f.freq, f.gain, f.q)
+        }
+        for (f, g) in zip(isoFreqs, graphicFilters) where abs(g) > 0.01 { add("PK", f, g, q) }
+        try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Formato AutoEQ "ParametricEQ.txt" / Equalizer APO:

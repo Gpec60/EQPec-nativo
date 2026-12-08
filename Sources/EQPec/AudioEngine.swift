@@ -31,6 +31,19 @@ final class AudioEngine {
     func takePeak() -> Float { hal.map { eqc_hal_take_peak($0) } ?? 0 }
     func takeOutPeak() -> Float { hal.map { eqc_hal_take_out_peak($0) } ?? 0 }
     var outputMapped: Bool { hal.map { eqc_hal_has_output($0) != 0 } ?? false }
+    /// picchi L/R di ingresso e uscita: [inL, inR, outL, outR]
+    func takePeaks() -> [Float] {
+        guard let h = hal else { return [0, 0, 0, 0] }
+        var i: [Float] = [0, 0], o: [Float] = [0, 0]
+        eqc_hal_take_peaks(h, &i, &o)
+        return i + o
+    }
+    /// ultimi n campioni d'uscita (mono) per lo spettro
+    func recent(_ n: Int) -> [Float] {
+        var b = [Float](repeating: 0, count: n)
+        if let h = hal { eqc_hal_copy_recent(h, &b, Int32(n)) }
+        return b
+    }
     func setTestTone(_ on: Bool) { if let h = hal { eqc_hal_set_test_tone(h, on ? 1 : 0) } }
 
     /// Ritardo totale stimato (ms): ingresso + uscita + 2 buffer.
