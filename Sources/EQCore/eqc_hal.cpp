@@ -141,7 +141,7 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
                 if (h->L[t] == 0.f && h->R[t] == 0.f) h->zeroRun++;
                 else {
                     float a = std::fabs(h->L[t]) + std::fabs(h->R[t]);
-                    if (h->zeroRun >= 8 && h->zeroRun < 48000 && h->lastNZ > 1e-3f && a > 1e-3f) h->holes.fetch_add(1, std::memory_order_relaxed);
+                    if (h->zeroRun >= 8 && h->zeroRun < 480 && h->lastNZ > 1e-5f && a > 1e-5f) h->holes.fetch_add(1, std::memory_order_relaxed);   // buco di 0,2-10 ms dentro la musica (anche piano)
                     h->zeroRun = 0; h->lastNZ = a;
                 }
             }

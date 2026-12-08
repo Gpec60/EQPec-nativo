@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.7.0"
+let appVersion = "0.7.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -473,7 +473,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else {
                 musicErr = false
                 let parts = r.components(separatedBy: "\t")
-                let now = parts.count >= 2 ? parts[0] + (parts[1].isEmpty ? "" : "  —  " + parts[1]) : ""
+                var now = parts.count >= 2 ? parts[0] + (parts[1].isEmpty ? "" : "  —  " + parts[1]) : ""
+                if now.hasPrefix("Connessione in corso") { now = nowPlaying }   // Musica lo scrive mentre si collega: tengo il brano di prima
                 if now != nowPlaying { Log.write("brano: \(now.isEmpty ? "(niente in riproduzione)" : now)") }
                 nowPlaying = now
                 g = parts.count >= 3 ? parts[2] : ""
@@ -1289,7 +1290,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             lastJumps = (ji, jo)
             let hz = audio.jumps(2)
             if hz < lastHoles { lastHoles = 0 }
-            if hz > lastHoles { Log.write("buchi nell'ingresso: +\(hz - lastHoles) (audio mancante dal ponte \(audio.bridgeName))") }
+            if hz > lastHoles {
+                Log.write("buchi nell'ingresso: +\(hz - lastHoles) (audio mancante dal ponte \(audio.bridgeName)) | uscita \(audio.output?.name ?? "?") | buffer \(audio.bufferFrames) | brano \(nowPlaying)")
+                if hz - lastHoles >= 2 && !captureSaved {   // una serie di buchi = i clic: salvo i 5 secondi grezzi per ascoltarli
+                    captureSaved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        guard let self = self else { return }
+                        let u = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/EQPec-colpo.wav")
+                        Log.write("registrazione dei buchi: \(self.audio.saveCapture(seconds: 5, to: u) ? u.path : "non riuscita")")
+                    }
+                }
+            }
             lastHoles = hz
             let gz = audio.jumps(3)
             if gz < lastGuards { lastGuards = 0 }

@@ -105,8 +105,6 @@ final class AudioEngine {
         guard let out = outs.first(where: { $0.uid == outputUID }) ?? outs.first(where: { $0.isBuiltIn }) ?? outs.first else {
             return "Nessuna uscita audio trovata."
         }
-        // Bluetooth: il ritardo grosso e' suo; i nostri buffer restano piccoli (512 -> 256)
-        if out.isBluetooth && bufferFrames > 256 { bufferFrames = 256; Log.write("uscita Bluetooth: buffer ridotto a 256 per tenere basso il nostro ritardo") }
         // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
         if bh.nominalRate != rate {
