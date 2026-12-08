@@ -4,18 +4,26 @@ enum Theme {
     static func c(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
     }
-    // stile zen / Copenaghen: carta chiara sopra e sotto, centro scuro caldo, un solo colore sabbia
-    static let bg = c(30, 29, 27)
-    static let panel = c(39, 38, 35)
-    static let line = c(62, 60, 56)
-    static let text = c(232, 229, 222)
-    static let dim = c(142, 137, 128)
-    static let accent = c(201, 169, 122)     // sabbia
-    static let accent2 = c(160, 132, 92)
-    static let alu = c(245, 243, 238)        // pomelli bianchi
-    static let paper = c(237, 234, 228)
-    static let ink = c(38, 36, 33)
-    static let inkDim = c(125, 120, 111)
+    /// Due stili: chiaro (zen / Copenaghen: carta sopra e sotto, centro scuro caldo, sabbia)
+    /// e scuro (tutto scuro, blu). Si sceglie nel menu Vista; vale alla riapertura.
+    static let dark = UserDefaults.standard.bool(forKey: "styleDark")
+    static let bg = dark ? c(18, 19, 21) : c(30, 29, 27)
+    static let panel = dark ? c(28, 29, 32) : c(39, 38, 35)
+    static let line = dark ? c(52, 54, 58) : c(62, 60, 56)
+    static let text = dark ? c(222, 224, 228) : c(232, 229, 222)
+    static let dim = dark ? c(128, 132, 140) : c(142, 137, 128)
+    static let accent = dark ? c(74, 158, 255) : c(201, 169, 122)
+    static let accent2 = dark ? c(48, 110, 190) : c(160, 132, 92)
+    static let alu = dark ? c(178, 182, 188) : c(245, 243, 238)
+    static let paper = dark ? c(24, 25, 28) : c(237, 234, 228)       // fasce sopra e sotto
+    static let ink = dark ? c(222, 224, 228) : c(38, 36, 33)          // testo sulle fasce
+    static let inkDim = dark ? c(128, 132, 140) : c(125, 120, 111)
+    static let pillLine = dark ? c(70, 72, 78) : c(190, 184, 174)
+    static let pillOff = dark ? c(52, 54, 58) : c(214, 209, 200)
+    static let knobA = dark ? c(76, 77, 80) : c(240, 237, 231)
+    static let knobB = dark ? c(40, 41, 44) : c(214, 209, 200)
+    static let knobText = dark ? c(222, 224, 228) : c(38, 36, 33)
+    static let limiterOn = dark ? c(30, 50, 80) : c(58, 48, 36)
     static let green = c(80, 160, 90)
     static let amber = c(214, 150, 60)
     static let red = c(205, 80, 64)
@@ -75,7 +83,7 @@ final class GraphView: FlippedView {
         if spectrum.count > 1 {
             let n = spectrum.count
             let bw = (bounds.width - 40) / CGFloat(n) - 2
-            Theme.c(62, 60, 55).setFill()
+            (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
             for (i, db) in spectrum.enumerated() {
                 let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
                 let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
@@ -94,10 +102,10 @@ final class GraphView: FlippedView {
         path.lineJoinStyle = .round
         NSGraphicsContext.saveGraphicsState()
         let sh = NSShadow()
-        sh.shadowColor = Theme.alu.withAlphaComponent(dimmed ? 0.0 : 0.25)
+        sh.shadowColor = (Theme.dark ? Theme.accent : Theme.alu).withAlphaComponent(dimmed ? 0.0 : (Theme.dark ? 0.7 : 0.25))
         sh.shadowBlurRadius = 6
         sh.set()
-        (dimmed ? Theme.dim : Theme.alu).setStroke()
+        (dimmed ? Theme.dim : (Theme.dark ? Theme.accent : Theme.alu)).setStroke()
         path.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
@@ -243,14 +251,14 @@ final class DialView: FlippedView {
             p.stroke()
         }
         let knob = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        NSGradient(starting: Theme.c(240, 237, 231), ending: Theme.c(214, 209, 200))?.draw(in: knob, relativeCenterPosition: NSPoint(x: -0.2, y: -0.3))
+        NSGradient(starting: Theme.knobA, ending: Theme.knobB)?.draw(in: knob, relativeCenterPosition: NSPoint(x: -0.2, y: -0.3))
         let a = (135 + frac * 270) * .pi / 180
         let d = NSPoint(x: c.x + (r - 16) * CGFloat(cos(a)), y: c.y + (r - 16) * CGFloat(sin(a)))
         Theme.accent.setFill()
         NSBezierPath(ovalIn: NSRect(x: d.x - 3, y: d.y - 3, width: 6, height: 6)).fill()
         let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
-        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 4), size: 26, color: Theme.ink, weight: .thin)
-        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 22), size: 11, color: Theme.inkDim)
+        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 4), size: 26, color: Theme.knobText, weight: .thin)
+        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 22), size: 11, color: Theme.dim)
     }
     private func set(_ v: Double) {
         let nv = max(minV, min(maxV, (v * 10).rounded() / 10))
@@ -283,11 +291,12 @@ final class PillButton: FlippedView {
         let p = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
         var fg = Theme.ink
         if style == 1 {
-            (on ? Theme.accent : Theme.c(214, 209, 200)).setFill(); p.fill()
+            fg = Theme.dark && on ? Theme.bg : Theme.ink
+            (on ? Theme.accent : Theme.pillOff).setFill(); p.fill()
         } else if on {
-            Theme.ink.setFill(); p.fill(); fg = Theme.paper
+            Theme.ink.setFill(); p.fill(); fg = Theme.dark ? Theme.bg : Theme.paper
         } else {
-            Theme.c(190, 184, 174).setStroke(); p.lineWidth = 1; p.stroke()
+            Theme.pillLine.setStroke(); p.lineWidth = 1; p.stroke()
         }
         Theme.draw(title, at: NSPoint(x: bounds.midX, y: bounds.midY), size: 13, color: fg, weight: style == 1 ? .medium : .regular)
     }

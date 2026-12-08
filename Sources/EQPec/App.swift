@@ -488,7 +488,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if Date() < limShownUntil {
             limiterLabel.stringValue = "limitatore " + String(format: "%.1f dB", limDb).replacingOccurrences(of: "-", with: "−")
             limiterLabel.textColor = Theme.accent
-            limiterBox.fill = Theme.c(58, 48, 36)
+            limiterBox.fill = Theme.limiterOn
         } else {
             limiterLabel.stringValue = "limitatore: fermo"
             limiterLabel.textColor = Theme.dim
@@ -667,7 +667,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
         au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
         audioItem.submenu = au
+        let viewItem = NSMenuItem(); main.addItem(viewItem)
+        let vm = NSMenu(title: "Vista")
+        let light = NSMenuItem(title: "Stile chiaro (zen)", action: #selector(styleLight), keyEquivalent: "")
+        light.target = self; light.state = Theme.dark ? .off : .on; vm.addItem(light)
+        let dk = NSMenuItem(title: "Stile scuro", action: #selector(styleDark), keyEquivalent: "")
+        dk.target = self; dk.state = Theme.dark ? .on : .off; vm.addItem(dk)
+        viewItem.submenu = vm
         NSApp.mainMenu = main
+    }
+
+    @objc func styleLight() { setStyle(dark: false) }
+    @objc func styleDark() { setStyle(dark: true) }
+    /// Lo stile vale da quando EQPec si riapre: lo riapro subito (il suono si ferma un attimo).
+    func setStyle(dark: Bool) {
+        guard dark != Theme.dark else { return }
+        d.set(dark, forKey: "styleDark")
+        saveState()
+        let path = Bundle.main.bundlePath
+        shutdown()
+        let p = Process()
+        p.launchPath = "/bin/sh"
+        p.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
     }
 
     @objc func about() {
@@ -705,7 +728,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // fascia chiara in alto
         let head = PanelView(); head.fill = Theme.paper; head.radius = 0
-        head.appearance = NSAppearance(named: .aqua)
+        head.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
         put(head, 0, 0, W, 96)
         put(label("EQPec", 30, Theme.ink, weight: .thin), 30, 38, 110, 40, in: head)
         put(label(appVersion, 11, Theme.inkDim), 130, 54, 60, 16, in: head)
@@ -790,7 +813,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // fascia chiara in basso
         let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0
-        foot.appearance = NSAppearance(named: .aqua)
+        foot.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
         put(foot, 0, H - 52, W, 52)
         put(statusDot, 30, 18, 14, 16, in: foot)
         put(statusLabel, 46, 18, 600, 16, in: foot)
