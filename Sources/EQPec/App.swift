@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.5.1"
+let appVersion = "0.5.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -67,6 +67,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var slProfiles: [Int: Profile] = [:]
     var lastLimLog = Date.distantPast
     var lastHoles: UInt = 0
+    var lastGuards: UInt = 0
+    var captureSaved = false
     var lastJumps: (UInt, UInt) = (0, 0)
     // moduli automatici
     var autoB = 0.0, autoT = 0.0, autoLB: Double?, autoLT: Double?
@@ -1007,6 +1009,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if hz < lastHoles { lastHoles = 0 }
             if hz > lastHoles { Log.write("buchi nell'ingresso: +\(hz - lastHoles) (audio mancante dal ponte \(audio.bridgeName))") }
             lastHoles = hz
+            let gz = audio.jumps(3)
+            if gz < lastGuards { lastGuards = 0 }
+            if gz > lastGuards {
+                Log.write("guardia: ingresso rovinato dal ponte \(audio.bridgeName), ammutolito (volta n. \(gz)) | Musica aperta \(NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" })")
+                if !captureSaved {
+                    captureSaved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        guard let self = self else { return }
+                        let u = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/EQPec-colpo.wav")
+                        Log.write("registrazione del colpo: \(self.audio.saveCapture(seconds: 5, to: u) ? u.path : "non riuscita")")
+                    }
+                }
+            }
+            lastGuards = gz
             let ms = Double(audio.takeMaxMs()), budget = Double(audio.bufferFrames) / max(1, audio.sampleRate) * 1000
             if ms > budget * 0.5 { Log.write(String(format: "giro lento: %.1f ms su %.1f ms | ", ms, budget) + dspSummary.stringValue) }
             if !window.isVisible || !window.occlusionState.contains(.visible) {

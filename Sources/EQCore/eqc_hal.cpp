@@ -1,3 +1,4 @@
+#include <algorithm>
 #ifdef __APPLE__
 #include "eqc_hal.h"
 #include <atomic>
@@ -6,7 +7,7 @@
 #include <chrono>
 #include <new>
 
-namespace { const int kChunk = 1024; const int kRing = 8192; }
+namespace { const int kChunk = 1024; const int kRing = 8192; const int kCap = 1 << 18; }
 
 struct eqc_hal {
     eqc_engine *engine;
@@ -21,7 +22,11 @@ struct eqc_hal {
     std::atomic<float> pin[2], pout[2];
     float ring[kRing], ringIn[kRing];
     std::atomic<unsigned long> jumpIn, jumpOut, holes;
-    int zeroRun; float lastNZ;   // buchi: tratti di zeri esatti dentro musica
+    int zeroRun; float lastNZ;
+    std::atomic<unsigned long> guards;   // blocchi d'ingresso rovinati e ammutoliti
+    int guardHold; float guardGain;
+    float cap[2 * kCap]; std::atomic<unsigned> cpos;   // ultimi ~6 s d'ingresso grezzo (per il file del colpo)
+   // buchi: tratti di zeri esatti dentro musica
     std::atomic<float> maxMs;   // tempo massimo di un giro (ms) dall'ultima lettura   // salti bruschi (colpi) in ingresso e in uscita
     float lastIn[2], lastOut[2];
     std::atomic<unsigned> wpos;
@@ -34,7 +39,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->guards.store(0); h->guardHold = 0; h->guardGain = 1; h->cpos.store(0); std::memset(h->cap, 0, sizeof(h->cap)); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
@@ -57,8 +62,15 @@ void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n) {
     unsigned w = h->wpos.load(std::memory_order_acquire);
     for (int k = 0; k < n; k++) dst[k] = h->ringIn[(w - (unsigned)n + (unsigned)k) & (kRing - 1)];
 }
+int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n) {
+    if (!h || n <= 0) return 0;
+    if (n > kCap) n = kCap;
+    unsigned w = h->cpos.load(std::memory_order_acquire);
+    for (int k = 0; k < n; k++) { unsigned i = (w - (unsigned)n + (unsigned)k) & (kCap - 1); dst[2 * k] = h->cap[2 * i]; dst[2 * k + 1] = h->cap[2 * i + 1]; }
+    return n;
+}
 float eqc_hal_take_max_ms(eqc_hal *h) { return h ? h->maxMs.exchange(0.f) : 0.f; }
-unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
+unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 3 ? h->guards : out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
 
@@ -134,6 +146,24 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
                 }
             }
             if (j) h->jumpIn.fetch_add(j, std::memory_order_relaxed);
+            // copia grezza per il file del colpo
+            unsigned cw = h->cpos.load(std::memory_order_relaxed);
+            for (int t = 0; t < n; t++) { unsigned i = (cw + (unsigned)t) & (kCap - 1); h->cap[2 * i] = h->L[t]; h->cap[2 * i + 1] = h->R[t]; }
+            h->cpos.store(cw + (unsigned)n, std::memory_order_release);
+            // guardia: la musica vera non salta di piu' di 0,5 fra un campione e l'altro (quasi mai);
+            // un blocco con 3 o piu' salti e' rovinato (rumore dal ponte): silenzio, poi 120 ms d'attesa e rientro dolce
+            if (j >= 3) {
+                if (h->guardHold <= 0) h->guards.fetch_add(1, std::memory_order_relaxed);
+                h->guardHold = (int)(0.12 * (h->rate > 0 ? h->rate : 48000.0)) + n;
+                std::memset(h->L, 0, sizeof(float) * n); std::memset(h->R, 0, sizeof(float) * n);
+                h->guardGain = 0;
+            } else if (h->guardHold > 0) {
+                h->guardHold -= n;
+                std::memset(h->L, 0, sizeof(float) * n); std::memset(h->R, 0, sizeof(float) * n);
+            } else if (h->guardGain < 1) {
+                const float step = 1.f / (0.03f * (float)(h->rate > 0 ? h->rate : 48000.0));
+                for (int t = 0; t < n; t++) { h->guardGain = std::min(1.f, h->guardGain + step); h->L[t] *= h->guardGain; h->R[t] *= h->guardGain; }
+            }
         }
         eqc_process(h->engine, h->L, h->R, h->L, h->R, n);
         if (tone) {

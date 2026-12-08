@@ -26,7 +26,10 @@ void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
 // ultimi n campioni d'ingresso (mono, prima dell'EQ)
 void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n);
 // salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita, 2 = buchi (tratti di zeri esatti dentro la musica in ingresso)
+// 3 = blocchi d'ingresso rovinati (3+ salti) ammutoliti dalla guardia
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
+// ultimi n fotogrammi d'ingresso grezzo, stereo interlacciato (max ~6 s); ritorna quanti
+int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n);
 // tempo massimo di elaborazione di un giro (ms) dall'ultima lettura
 float eqc_hal_take_max_ms(eqc_hal *h);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato

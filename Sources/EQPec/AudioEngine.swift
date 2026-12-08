@@ -54,6 +54,23 @@ final class AudioEngine {
         if let h = hal { eqc_hal_copy_recent_in(h, &b, Int32(n)) }
         return b
     }
+    /// Salva gli ultimi secondi d'ingresso grezzo (prima dell'EQ) in un WAV, per capire cosa arriva dal ponte.
+    func saveCapture(seconds: Double, to url: URL) -> Bool {
+        guard let h = hal else { return false }
+        let n = Int(seconds * max(8000, sampleRate))
+        var b = [Float](repeating: 0, count: 2 * n)
+        let got = Int(eqc_hal_copy_capture(h, &b, Int32(n)))
+        guard got > 0 else { return false }
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+        let bytes = UInt32(got * 2 * 4), rate = UInt32(max(8000, sampleRate))
+        d.append("RIFF".data(using: .ascii)!); u32(36 + bytes); d.append("WAVE".data(using: .ascii)!)
+        d.append("fmt ".data(using: .ascii)!); u32(16); u16(3); u16(2); u32(rate); u32(rate * 8); u16(8); u16(32)
+        d.append("data".data(using: .ascii)!); u32(bytes)
+        b.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: $0.baseAddress, count: got * 2)) }
+        return (try? d.write(to: url)) != nil
+    }
     func setTestTone(_ on: Bool) { if let h = hal { eqc_hal_set_test_tone(h, on ? 1 : 0) } }
 
     /// Ritardo totale stimato (ms): ingresso + uscita + 2 buffer.
