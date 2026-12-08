@@ -28,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleEventsUsageDescription</key><string>Segui la musica legge solo il genere del brano in ascolto in Musica.</string>
   <key>NSMicrophoneUsageDescription</key><string>EQPec ascolta l'audio che arriva da BlackHole per equalizzarlo. Non registra niente.</string>
 </dict></plist>
 PLIST

@@ -66,10 +66,14 @@ typedef struct {
     double elec_bass, elec_bloom, elec_pres, elec_air;  // dB a 70 Hz, 1,2 kHz, 3 kHz, 12 kHz
     int spk_on;      int spk_n;  eqc_filter spk[6];     // Casse in cuffia: filtri del carattere
     int conv_on;     double conv_mix;      // Convoluzione: 0..1 (1 = solo convoluto)
+    int agc_on;      double agc_amount;    // Livello intelligente: 0..1 (lento: sale 0,3 dB/s, scende 1 dB/s, max +-6 dB)
+    double auto_bass, auto_treble;         // Auto-tono e Segui la musica: dB (calcolati dall'interfaccia, -6..+6)
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
 double eqc_take_comp_db(eqc_engine *e);
+// guadagno attuale del Livello intelligente (dB)
+double eqc_agc_db(eqc_engine *e);
 // Convoluzione: risposta all'impulso gia' alla frequenza del dispositivo (1 o 2 canali, max 4 s).
 // Thread interfaccia. Ritorna 0 se ok. len 0 = toglie la risposta.
 int eqc_set_ir(eqc_engine *e, const float *left, const float *right, int len);

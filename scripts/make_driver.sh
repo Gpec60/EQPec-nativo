@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
+DRV=$(cat Driver/VERSION)
 UUID=6b77af68-ab89-437a-8484-ee36a1177647
 D=dist/EQPec.driver
 rm -rf "$D" && mkdir -p "$D/Contents/MacOS" "$D/Contents/Resources"
@@ -24,7 +25,7 @@ cat > "$D/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>EQPec</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
   <key>CFBundleShortVersionString</key><string>$VER</string>
-  <key>CFBundleVersion</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$DRV</string>
   <key>CFBundleSignature</key><string>????</string>
   <key>CFPlugInFactories</key><dict><key>$UUID</key><string>BlackHole_Create</string></dict>
   <key>CFPlugInTypes</key><dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>$UUID</string></array></dict>

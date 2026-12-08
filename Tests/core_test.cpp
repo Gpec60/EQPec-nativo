@@ -213,6 +213,25 @@ int main() {
         CHECK(worst < 0.5, "Q per banda: curva lontana dai cursori %.2f", worst);
         eqc_destroy(f);
     }
+    // livello intelligente: sale piano (0,3 dB/s), al massimo +6, senza salti; auto-tono sposta bassi e alti
+    {
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.agc_on = 1; d.agc_amount = 1;
+        eqc_set_dsp(f, &d);
+        std::vector<float> L(512), R(512); unsigned x = 5; double prev = 0, maxStep = 0, at10 = 0;
+        for (int b = 0; b < 48000 * 30 / 512; b++) {
+            for (int i = 0; i < 512; i++) { x = x * 1664525u + 1013904223u; L[i] = R[i] = ((x >> 9) / 8388608.0f - 1) * 0.03f; }
+            eqc_process(f, L.data(), R.data(), L.data(), R.data(), 512);
+            double g = eqc_agc_db(f); maxStep = fmax(maxStep, fabs(g - prev)); prev = g;
+            if (b == 48000 * 10 / 512) at10 = g;
+        }
+        printf("livello intelligente: dopo 10 s %+.1f dB, dopo 30 s %+.1f dB, passo massimo %.3f dB per blocco\n", at10, prev, maxStep);
+        CHECK(at10 > 2 && at10 < 3.5 && prev > 5.9 && prev <= 6.0 && maxStep < 0.01, "livello intelligente");
+        d.agc_on = 0; d.auto_bass = 2; d.auto_treble = -1.5; eqc_set_dsp(f, &d);
+        double fr[3] = {40, 1000, 15000}, o[3]; eqc_response(f, fr, o, 3);
+        printf("auto-tono: 40 Hz %+.1f, 1 kHz %+.1f, 15 kHz %+.1f\n", o[0], o[1], o[2]);
+        CHECK(o[0] > 1.5 && fabs(o[1]) < 0.3 && o[2] < -1, "auto-tono");
+        eqc_destroy(f);
+    }
     // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
     {
         eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;

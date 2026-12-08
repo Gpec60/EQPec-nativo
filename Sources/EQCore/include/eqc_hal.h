@@ -23,6 +23,8 @@ void eqc_hal_set_rate(eqc_hal *h, double rate);
 void eqc_hal_take_peaks(eqc_hal *h, float in_lr[2], float out_lr[2]);
 // ultimi n campioni d'uscita (mono, dopo l'EQ) per lo spettro; n <= 8192
 void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
+// ultimi n campioni d'ingresso (mono, prima dell'EQ)
+void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato
 int eqc_hal_has_output(eqc_hal *h);
 OSStatus eqc_hal_ioproc(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,

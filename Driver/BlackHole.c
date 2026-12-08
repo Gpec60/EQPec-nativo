@@ -338,6 +338,7 @@ static const UInt32                 kDevice_SampleRatesSize             = sizeof
 #define                             kBytes_Per_Frame                    (kNumber_Of_Channels * kBytes_Per_Channel)
 #define                             kRing_Buffer_Frame_Size             ((65536 + kLatency_Frame_Size))
 static Float32*                     gRingBuffer = NULL;
+static Float64                      gLastReadEnd = 0;   // EQPec: end of the last read (sample time)
 
 
 //==================================================================================================
@@ -4575,6 +4576,11 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
             // Copy the buffers.
             memcpy(ioMainBuffer, gRingBuffer + ringBufferFrameLocationStart * kNumber_Of_Channels, firstPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
             memcpy((Float32*)ioMainBuffer + firstPartFrameSize * kNumber_Of_Channels, gRingBuffer, secondPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
+            // EQPec: what has been read is erased, so a block that arrives late (or never) gives
+            // a short silence instead of audio from 1.5 s before (the "shot" and crackle at the start of a song).
+            vDSP_vclr(gRingBuffer + ringBufferFrameLocationStart * kNumber_Of_Channels, 1, firstPartFrameSize * kNumber_Of_Channels);
+            if (secondPartFrameSize) vDSP_vclr(gRingBuffer, 1, secondPartFrameSize * kNumber_Of_Channels);
+            gLastReadEnd = inIOCycleInfo->mInputTime.mSampleTime + inIOBufferFrameSize;
             
             // Finally we'll apply the output volume to the buffer.
 	    if(kEnableVolumeControl)
@@ -4593,14 +4599,28 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
         if (inIOCycleInfo->mCurrentTime.mSampleTime > inIOCycleInfo->mOutputTime.mSampleTime + inIOBufferFrameSize + kLatency_Frame_Size)
         {
             DebugMsg("BlackHole overload error. kAudioServerPlugInIOOperationWriteMix was unable to complete operation before the deadline. Try increasing the buffer frame size.");
-            return kAudioHardwareUnspecifiedError;
+            // EQPec: no error; the frames still useful are written below, the rest are dropped
         }
         // TODO: Mix into the buffers but we will need to clear the buffers at some point.
         // Issue with outputting from mirrored device and main device at the same time. Not currently mixing. 
         
-        // Copy the buffers.
-        memcpy(gRingBuffer + ringBufferFrameLocationStart * kNumber_Of_Channels, ioMainBuffer, firstPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
-        memcpy(gRingBuffer, (Float32*)ioMainBuffer + firstPartFrameSize * kNumber_Of_Channels, secondPartFrameSize * kNumber_Of_Channels * sizeof(Float32));
+        // EQPec: frames whose time has already been read are dropped: written now they would only come
+        // back 1.5 s later, as garbage, when the ring wraps around.
+        Float64 outStart = inIOCycleInfo->mOutputTime.mSampleTime;
+        UInt32 skip = 0;
+        if (gLastReadEnd > outStart)
+        {
+            Float64 late = gLastReadEnd - outStart;
+            skip = late >= inIOBufferFrameSize ? inIOBufferFrameSize : (UInt32)late;
+        }
+        for (UInt32 f = skip; f < inIOBufferFrameSize; )
+        {
+            UInt32 pos = (UInt32)(((UInt64)outStart + f) % kRing_Buffer_Frame_Size);
+            UInt32 n = kRing_Buffer_Frame_Size - pos;
+            if (n > inIOBufferFrameSize - f) n = inIOBufferFrameSize - f;
+            memcpy(gRingBuffer + pos * kNumber_Of_Channels, (Float32*)ioMainBuffer + f * kNumber_Of_Channels, n * kNumber_Of_Channels * sizeof(Float32));
+            f += n;
+        }
         
         // Save the last output time.
         lastOutputSampleTime = inIOCycleInfo->mOutputTime.mSampleTime + inIOBufferFrameSize;

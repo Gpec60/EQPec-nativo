@@ -44,6 +44,11 @@ final class AudioEngine {
         if let h = hal { eqc_hal_copy_recent(h, &b, Int32(n)) }
         return b
     }
+    func recentIn(_ n: Int) -> [Float] {
+        var b = [Float](repeating: 0, count: n)
+        if let h = hal { eqc_hal_copy_recent_in(h, &b, Int32(n)) }
+        return b
+    }
     func setTestTone(_ on: Bool) { if let h = hal { eqc_hal_set_test_tone(h, on ? 1 : 0) } }
 
     /// Ritardo totale stimato (ms): ingresso + uscita + 2 buffer.
@@ -133,7 +138,8 @@ final class AudioEngine {
         output = out
         overloads = 0
         running = true
-        listen(agg, kAudioDeviceProcessorOverload) { [weak self] in self?.overloads += 1 }
+        listen(agg, kAudioDeviceProcessorOverload) { [weak self] in self?.overloads += 1; if let n = self?.overloads, n <= 50 { Log.write("fermo (sovraccarico) n. \(n)") } }
+        listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in Log.write("il ponte ha cambiato frequenza: \(AudioDevice.byUID(bh.uid)?.nominalRate ?? 0) Hz"); self?.onRestartNeeded?() }
         listen(agg, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
         listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in self?.onRestartNeeded?() }
         if manageSystemOutput && AudioDevice.defaultOutput() != bh.id {

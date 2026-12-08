@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.4.0"
+let appVersion = "0.4.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -62,6 +62,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var loadedIR = ""
     var slProfiles: [Int: Profile] = [:]
     var lastLimLog = Date.distantPast
+    // moduli automatici
+    var autoB = 0.0, autoT = 0.0, autoLB: Double?, autoLT: Double?
+    var tiltB = 0.0, tiltT = 0.0, tiltWant = (0.0, 0.0), genre = "", genreTicks = 0
+    var sentAuto = (0.0, 0.0)
+    lazy var musicScript = NSAppleScript(source: """
+        if application "Music" is running then
+            tell application "Music"
+                if player state is playing then return genre of current track
+            end tell
+        end if
+        return ""
+        """)
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     static let limChoices = ["Limitatore spento", "Limitatore morbido", "True-peak (trasparente)", "Valvolare", "Nastro"]
     let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
@@ -349,7 +361,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applyDSP() {
         cur.presence = cur.dsp.presOn ? cur.dsp.presDb : 0
         eqc_set_presence(audio.dsp, cur.presence)
-        var dd = DSPData.engine(cur.dsp, macVolume: macVolume)
+        let ab = autoB + tiltB * (cur.dsp.followOn ? cur.dsp.followAmount : 1), at = autoT + tiltT * (cur.dsp.followOn ? cur.dsp.followAmount : 1)
+        sentAuto = (ab, at)
+        var dd = DSPData.engine(cur.dsp, macVolume: macVolume, autoBass: ab, autoTreble: at)
         eqc_set_dsp(audio.dsp, &dd)
         if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
         loadIRIfNeeded()
@@ -362,10 +376,66 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                        (s.widthOn, "Ampiezza"), (s.bmonoOn, "Bassi mono"), (s.ambOn, "Ambiente"), (s.balOn, "Bilanciamento"),
                        (s.compOn, "Compressore"), (s.punchOn, "Punch"), (s.dessOn, "De-esser"), (s.warmOn, "Calore"),
                        (s.excOn, "Brillantezza"), (s.bplusOn, "Bassi+"), (s.elecOn, "Elettronica"), (s.spkOn, "Casse"),
-                       (s.slOn, "Suona come"), (s.convOn, "Convoluzione")] where b { on.append(n) }
+                       (s.slOn, "Suona come"), (s.convOn, "Convoluzione"), (s.agcOn, "Livello intelligente"),
+                       (s.autoOn, "Auto-tono"), (s.followOn, "Segui la musica")] where b { on.append(n) }
         dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP: " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
         dspSummary.textColor = on.isEmpty ? Theme.dim : Theme.accent
+    }
+
+    /// Moduli che cambiano da soli, sempre piano: Livello intelligente (nel motore), Auto-tono, Segui la musica.
+    func tickAutomatic() {
+        let dt = 0.5
+        // Auto-tono: equilibrio bassi/medi/alti della musica che arriva (prima dell'EQ), media di ~20 s
+        if cur.dsp.autoOn && audio.running && !bypass {
+            let rate = audio.sampleRate
+            let b = fft.bands(audio.recentIn(Spectrum.n), rate: rate, count: 160)
+            func band(_ lo: Double, _ hi: Double) -> Double {
+                var s = 0.0, n = 0.0
+                for (i, v) in b.enumerated() { let f = 20 * pow(1000, (Double(i) + 0.5) / 160); if f >= lo && f < hi { s += v; n += 1 } }
+                return n > 0 ? s / n : -120
+            }
+            let lo = band(40, 150), mid = band(300, 3000), hi = band(4000, 12000)
+            if mid > -70 {
+                let k = 0.025   // ogni mezzo secondo: ~20 s per arrivare
+                autoLB = autoLB.map { $0 + (lo - mid - $0) * k } ?? (lo - mid)
+                autoLT = autoLT.map { $0 + (hi - mid - $0) * k } ?? (hi - mid)
+                let wantB = max(-3, min(3, -((autoLB ?? 14) - 14) * 0.5)), wantT = max(-3, min(3, -((autoLT ?? -13) + 13) * 0.5))
+                autoB += max(-0.1 * dt, min(0.1 * dt, wantB - autoB))   // al massimo 0,1 dB al secondo
+                autoT += max(-0.1 * dt, min(0.1 * dt, wantT - autoT))
+            }
+        } else {
+            autoLB = nil; autoLT = nil
+            autoB += max(-0.5 * dt, min(0.5 * dt, -autoB)); autoT += max(-0.5 * dt, min(0.5 * dt, -autoT))
+        }
+        // Segui la musica: il genere del brano in Musica (campo Genere), ogni 3 s
+        if cur.dsp.followOn {
+            genreTicks += 1
+            if genreTicks % 6 == 1 {
+                var err: NSDictionary?
+                let g = musicScript?.executeAndReturnError(&err).stringValue ?? ""
+                if err != nil && genre != "?" { Log.write("Segui la musica: Musica non risponde \(err ?? [:])"); genre = "?" }
+                if err == nil && g != genre { genre = g; Log.write("genere: \(g)") }
+                tiltWant = DSPData.tilt(genre) ?? (0, 0)
+            }
+        } else { tiltWant = (0, 0); genre = "" }
+        tiltB += max(-0.1 * dt, min(0.1 * dt, tiltWant.0 - tiltB))
+        tiltT += max(-0.1 * dt, min(0.1 * dt, tiltWant.1 - tiltT))
+        // al motore solo quando cambia (con rampa: niente salti)
+        let k = cur.dsp.followOn ? cur.dsp.followAmount : 1
+        let ab = autoB + tiltB * k, at = autoT + tiltT * k
+        if abs(ab - sentAuto.0) > 0.02 || abs(at - sentAuto.1) > 0.02 || (ab == 0 && sentAuto.0 != 0) || (at == 0 && sentAuto.1 != 0) {
+            if abs(autoB) < 0.01 { autoB = 0 }; if abs(autoT) < 0.01 { autoT = 0 }
+            if abs(tiltB) < 0.01 { tiltB = 0 }; if abs(tiltT) < 0.01 { tiltT = 0 }
+            applyDSP(); refreshCurve()
+        }
+        // cosa stanno facendo
+        func f(_ v: Double) -> String { String(format: "%+.1f", v).replacingOccurrences(of: "-", with: "−") }
+        var live: [String: String] = [:]
+        if cur.dsp.agcOn { live["Livello intelligente"] = f(eqc_agc_db(audio.dsp)) + " dB" }
+        if cur.dsp.autoOn { live["Auto-tono"] = "B\(f(autoB)) A\(f(autoT))" }
+        if cur.dsp.followOn { live["Segui la musica"] = genre.isEmpty ? "nessun brano" : genre == "?" ? "Musica?" : genre }
+        if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
     }
 
     /// Convoluzione: carica il file alla frequenza attuale (anche dopo un cambio di frequenza).
@@ -477,14 +547,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: driver EQPec
 
+    /// Versione del driver (CFBundleVersion): installato e dentro l'app.
+    static func driverVersion(_ path: String) -> Int {
+        guard let d = NSDictionary(contentsOfFile: path + "/Contents/Info.plist"), let v = d["CFBundleVersion"] as? String else { return 0 }
+        return Int(v) ?? 1   // 0.3.0 scriveva la versione dell'app: conta come 1
+    }
+    var driverNeedsUpdate: Bool {
+        guard AudioDevice.driverInstalled, let src = Bundle.main.resourceURL?.appendingPathComponent("EQPec.driver").path else { return false }
+        return Self.driverVersion(src) > Self.driverVersion("/Library/Audio/Plug-Ins/HAL/EQPec.driver")
+    }
+
     func refreshDriver() {
         let on = AudioDevice.driverInstalled
-        let title = on ? "EQPec · Disinstalla" : (AudioDevice.blackHole()?.name ?? "BlackHole") + " · Installa EQPec"
+        let title = driverNeedsUpdate ? "EQPec · Aggiorna driver" : on ? "EQPec · Disinstalla" : (AudioDevice.blackHole()?.name ?? "BlackHole") + " · Installa EQPec"
         driverButton.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: Theme.ink, .font: Theme.font(12, .regular)])
     }
 
     @objc func driverClicked() {
-        if AudioDevice.driverInstalled { uninstallDriver() } else { installDriver() }
+        if driverNeedsUpdate { installDriver() } else if AudioDevice.driverInstalled { uninstallDriver() } else { installDriver() }
     }
 
     /// Esegue un comando come amministratore (il Mac chiede la password).
@@ -500,9 +580,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let src = Bundle.main.resourceURL?.appendingPathComponent("EQPec.driver").path,
               FileManager.default.fileExists(atPath: src) else { flash("Driver non trovato dentro l'app."); return }
         let a = NSAlert()
-        a.messageText = "Installare il driver audio EQPec?"
-        a.informativeText = "Prende il posto di BlackHole (che resta installato come ripiego). Il Mac chiede la password e l'audio si ferma 2-3 secondi. Si toglie quando vuoi con Disinstalla."
-        a.addButton(withTitle: "Installa"); a.addButton(withTitle: "Annulla")
+        let upd = driverNeedsUpdate
+        a.messageText = upd ? "Aggiornare il driver audio EQPec?" : "Installare il driver audio EQPec?"
+        a.informativeText = upd ? "La nuova versione toglie il colpo e i gracchi che a volte si sentivano all'inizio di un brano. Il Mac chiede la password e l'audio si ferma 2-3 secondi."
+            : "Prende il posto di BlackHole (che resta installato come ripiego). Il Mac chiede la password e l'audio si ferma 2-3 secondi. Si toglie quando vuoi con Disinstalla."
+        a.addButton(withTitle: upd ? "Aggiorna" : "Installa"); a.addButton(withTitle: "Annulla")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let dst = "/Library/Audio/Plug-Ins/HAL/EQPec.driver"
         let cmd = "rm -rf '\(dst)' && mkdir -p /Library/Audio/Plug-Ins/HAL && cp -R '\(src)' '\(dst)' && xattr -cr '\(dst)' && chown -R root:wheel '\(dst)' && (launchctl kickstart -kp system/com.apple.audio.coreaudiod || killall coreaudiod)"
@@ -767,6 +849,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func tick() {
         eqc_housekeeping(audio.dsp)
+        tickAutomatic()
         if let b = AudioDevice.blackHole(), audio.running {
             let v = Double(b.outputVolume ?? 1) * Double(volSlider.isEnabled ? volSlider.doubleValue : 1)
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }

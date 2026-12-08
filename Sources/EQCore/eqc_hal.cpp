@@ -18,7 +18,7 @@ struct eqc_hal {
     std::atomic<int> hasOut;
     double phase;
     std::atomic<float> pin[2], pout[2];
-    float ring[kRing];
+    float ring[kRing], ringIn[kRing];
     std::atomic<unsigned> wpos;
     double rate;
 };
@@ -29,7 +29,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); h->wpos.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->wpos.store(0);
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
@@ -45,6 +45,12 @@ void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n) {
     if (n > kRing) n = kRing;
     unsigned w = h->wpos.load(std::memory_order_acquire);
     for (int k = 0; k < n; k++) dst[k] = h->ring[(w - (unsigned)n + (unsigned)k) & (kRing - 1)];
+}
+void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n) {
+    if (!h || n <= 0) return;
+    if (n > kRing) n = kRing;
+    unsigned w = h->wpos.load(std::memory_order_acquire);
+    for (int k = 0; k < n; k++) dst[k] = h->ringIn[(w - (unsigned)n + (unsigned)k) & (kRing - 1)];
 }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
@@ -101,6 +107,10 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
                 dst[t] = v;
                 float a = std::fabs(v); if (a > pk) pk = a; if (a > pkc[c]) pkc[c] = a;
             }
+        }
+        {   // ingresso (prima dell'EQ): per Auto-tono e Segui la musica
+            unsigned w0 = h->wpos.load(std::memory_order_relaxed);
+            for (int t = 0; t < n; t++) h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
         }
         eqc_process(h->engine, h->L, h->R, h->L, h->R, n);
         if (tone) {

@@ -27,6 +27,9 @@ struct DSPSetup: Codable, Equatable {
     var spkOn = false, spk = -1, spkAmount = 1.0
     var slOn = false, slTarget = -1
     var convOn = false, convMix = 1.0, convFile = ""
+    var agcOn = false, agcAmount = 0.5
+    var autoOn = false
+    var followOn = false, followAmount = 1.0
 
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
@@ -44,16 +47,18 @@ struct DSPSetup: Codable, Equatable {
         g(.elecOn, &elecOn); g(.elecAmount, &elecAmount); g(.elecPre, &elecPre); g(.elecFin, &elecFin)
         g(.spkOn, &spkOn); g(.spk, &spk); g(.spkAmount, &spkAmount); g(.slOn, &slOn); g(.slTarget, &slTarget)
         g(.convOn, &convOn); g(.convMix, &convMix); g(.convFile, &convFile)
+        g(.agcOn, &agcOn); g(.agcAmount, &agcAmount); g(.autoOn, &autoOn); g(.followOn, &followOn); g(.followAmount, &followAmount)
     }
 
     var anyOn: Bool {
         presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
-            || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn
+            || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn || agcOn || autoOn || followOn
     }
     mutating func allOff() {
         presOn = false; bassOn = false; trebleOn = false; loudOn = false; voiceOn = false; hpOn = false; lpOn = false; humOn = false
         xfeedOn = false; widthOn = false; bmonoOn = false; ambOn = false; balOn = false; compOn = false; punchOn = false; dessOn = false
         warmOn = false; excOn = false; bplusOn = false; elecOn = false; spkOn = false; slOn = false; convOn = false
+        agcOn = false; autoOn = false; followOn = false
     }
 }
 
@@ -73,13 +78,26 @@ enum DSPData {
         "Fostex TH-X00", "Grado SR325e", "Bang & Olufsen Beoplay H95", "Apple AirPods Max", "Philips Fidelio X2HR",
         "Sennheiser IE 900", "Sennheiser IE 600", "Etymotic ER4SR", "Campfire Audio Andromeda",
         "Shure SE846", "Moondrop Variations", "ThieAudio Monarch MKII", "Moondrop Blessing 2"]
+    /// Segui la musica: piccola correzione (bassi, alti in dB) per genere del brano (dal campo Genere di Musica)
+    static let genreTilt: [(String, Double, Double)] = [
+        ("classic", 0, 0.5), ("classica", 0, 0.5), ("opera", 0, 0.5), ("lirica", 0, 0.5), ("jazz", 0.5, 0.5), ("blues", 1, 0),
+        ("metal", 0.5, -0.5), ("punk", 0.5, -0.5), ("rock", 1, 0.5), ("alternative", 1, 0.5), ("pop", 1, 0.5),
+        ("electro", 2, 0.5), ("elettronica", 2, 0.5), ("dance", 2, 0.5), ("house", 2, 0.5), ("techno", 2, 0.5),
+        ("hip", 2, 0), ("rap", 2, 0), ("r&b", 1.5, 0.5), ("soul", 1, 0.5), ("funk", 1.5, 0.5), ("reggae", 2, 0),
+        ("folk", 0, 1), ("country", 0.5, 0.5), ("cantautor", 0, 1), ("singer", 0, 1), ("acustic", 0, 1), ("acoustic", 0, 1),
+        ("ambient", 0.5, 0.5), ("soundtrack", 0.5, 0.5), ("colonn", 0.5, 0.5), ("world", 0.5, 0.5), ("latin", 1, 0.5)]
+    static func tilt(_ genre: String) -> (Double, Double)? {
+        let g = genre.lowercased()
+        return genreTilt.first { g.contains($0.0) }.map { ($0.1, $0.2) }
+    }
+
     private static func load<T: Decodable>(_ f: String) -> [T] {
         guard let d = try? Data(contentsOf: Presets.resources.appendingPathComponent(f)) else { return [] }
         return (try? JSONDecoder().decode([T].self, from: d)) ?? []
     }
 
     /// Dai valori dell'interfaccia alla struttura del motore.
-    static func engine(_ s: DSPSetup, macVolume: Double) -> eqc_dsp {
+    static func engine(_ s: DSPSetup, macVolume: Double, autoBass: Double = 0, autoTreble: Double = 0) -> eqc_dsp {
         var d = eqc_dsp()
         d.bass_on = s.bassOn ? 1 : 0; d.bass_db = s.bassDb
         d.loud_on = s.loudOn ? 1 : 0; d.loud_strength = s.loudStrength; d.mac_volume = macVolume
@@ -118,6 +136,8 @@ enum DSPData {
             arr.removeAll()
         }
         d.conv_on = s.convOn ? 1 : 0; d.conv_mix = s.convMix
+        d.agc_on = s.agcOn ? 1 : 0; d.agc_amount = s.agcAmount
+        d.auto_bass = autoBass; d.auto_treble = autoTreble
         return d
     }
 
@@ -242,6 +262,14 @@ final class DSPPanel: FlippedView {
                 Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
                     get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
             ]),
+            ("Automatici", [
+                Row(title: "Livello intelligente", help: "volume costante fra brani (piano)", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.agcOn, $0.agcAmount) }, set: { s, on, v in if let on = on { s.agcOn = on } else { s.agcAmount = v } }),
+                Row(title: "Auto-tono", help: "bassi e alti in equilibrio, piano (±3 dB)", kind: .none,
+                    get: { ($0.autoOn, 0) }, set: { s, on, _ in if let on = on { s.autoOn = on } }),
+                Row(title: "Segui la musica", help: "tocco di bassi/alti secondo il genere", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.followOn, $0.followAmount) }, set: { s, on, v in if let on = on { s.followOn = on } else { s.followAmount = v } }),
+            ]),
             ("Convoluzione", [
                 Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
                     get: { ($0.convOn, 0) }, set: { s, on, _ in if let on = on { s.convOn = on } }),
@@ -251,7 +279,8 @@ final class DSPPanel: FlippedView {
         ]
     }
 
-    static let rowH: CGFloat = 26
+    static let rowH: CGFloat = 23
+    var live: [String: String] = [:]    // valori che i moduli automatici cambiano da soli
     func build() {
         subviews.forEach { $0.removeFromSuperview() }
         rows = []; toggles = []; sliders = []; popups = []; values = []
@@ -260,14 +289,15 @@ final class DSPPanel: FlippedView {
         var y: [CGFloat] = [0, 0]
         let groups = spec()
         // gruppi a sinistra: Tono, Dinamica, Convoluzione; a destra: Spazio, Colore, Casse
-        let place = [0, 1, 0, 1, 1, 0]
+        // Tono, Spazio, Dinamica, Colore, Casse, Automatici, Convoluzione
+        let place = [0, 1, 0, 1, 1, 0, 1]
         for (gi, (title, rs)) in groups.enumerated() {
             col = place[gi]
             let x0 = CGFloat(col) * (colW + 24)
             let t = label("", 10, Theme.dim)
             t.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
             t.frame = NSRect(x: x0, y: y[col] + 6, width: colW, height: 14); addSubview(t)
-            y[col] += 24
+            y[col] += 22
             for r in rs {
                 let idx = rows.count
                 rows.append(r)
@@ -276,13 +306,13 @@ final class DSPPanel: FlippedView {
                 if !r.title.isEmpty {
                     let b = NSButton(checkboxWithTitle: r.title, target: self, action: #selector(toggled(_:)))
                     b.font = Theme.font(12, .regular); b.tag = idx
-                    b.frame = NSRect(x: x0, y: yy, width: 128, height: 22); addSubview(b); tg = b
+                    b.frame = NSRect(x: x0, y: yy, width: 136, height: 22); addSubview(b); tg = b
                 } else {
                     let h = label(r.help, 11, Theme.dim, align: .right)
                     h.frame = NSRect(x: x0, y: yy + 3, width: 120, height: 16); addSubview(h)
                 }
                 toggles.append(tg)
-                let cx = x0 + 132, cw = colW - 132 - 66
+                let cx = x0 + 138, cw = colW - 138 - 66
                 var sl: NSSlider? = nil, pp: NSPopUpButton? = nil
                 let val = label("", 11, Theme.dim, align: .right)
                 switch r.kind {
@@ -296,7 +326,7 @@ final class DSPPanel: FlippedView {
                     p.target = self; p.action = #selector(picked(_:)); p.tag = idx
                     addSubview(p); pp = p
                 case .none:
-                    let h = label(r.help, 11, Theme.dim); h.frame = NSRect(x: cx, y: yy + 3, width: cw + 60, height: 16); addSubview(h)
+                    let h = label(r.help, 11, Theme.dim); h.frame = NSRect(x: cx, y: yy + 3, width: cw, height: 16); addSubview(h)
                 case .irButton:
                     let b = NSButton(title: "Carica file…", target: self, action: #selector(loadIR))
                     b.bezelStyle = .rounded; b.controlSize = .small; b.font = Theme.font(11, .regular)
@@ -327,6 +357,8 @@ final class DSPPanel: FlippedView {
             sliders[i]?.doubleValue = v
             popups[i]?.selectItem(at: max(0, Int(v)))
             if case .slider(_, _, let fmt) = r.kind { values[i].stringValue = fmt(v) }
+            if let t = live[r.title], on { values[i].stringValue = t; values[i].textColor = Theme.accent } else { values[i].textColor = Theme.dim }
+            if live[r.title] == nil, case .none = r.kind { values[i].stringValue = "" }
         }
         irLabel?.stringValue = irName.isEmpty ? "nessun file" : irName
     }
