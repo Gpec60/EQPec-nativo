@@ -220,6 +220,20 @@ final class AudioEngine {
         if agg != 0 { AudioHardwareDestroyAggregateDevice(agg); agg = 0 }
     }
 
+    /// Ascolta il volume dell'uscita vera (tasti delle AirPods, Centro di controllo...): EQPec lo segue e non lo forza.
+    func watchOutputVolume(_ action: @escaping () -> Void) {
+        guard let out = output else { return }
+        for el: UInt32 in [0, 1, 2] {
+            let a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+            var aa = a
+            guard AudioObjectHasProperty(out.id, &aa) else { continue }
+            let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
+            if AudioObjectAddPropertyListenerBlock(out.id, &aa, DispatchQueue.main, block) == noErr {
+                listeners.append((out.id, a, block))
+            }
+        }
+    }
+
     private func listen(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
         let a = CA.addr(sel)
         let block: AudioObjectPropertyListenerBlock = { _, _ in action() }

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.7.1"
+let appVersion = "0.8.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -95,7 +95,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let thrLabel = label("", 11, Theme.dim, align: .right)
     let driverButton = NSButton(title: "", target: nil, action: nil)
     let volLabel = label("", 11, Theme.dim, align: .right)
-    var originalVolumes: [String: Float] = [:]
     var searchResults: [HeadphoneCatalog.Entry] = []
     let hpLabel = label("", 10)
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
@@ -125,7 +124,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         restoreAutoState()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
-        if powered { askMicrophoneThenStart() } else { refreshPower() }
+        if powered { askMicrophoneThenStart() } else { restoreSystemOutput(); refreshPower() }
         if !startedAtLogin {
             window.center()
             window.makeKeyAndOrderFront(nil)
@@ -164,26 +163,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tick()
     }
 
-    /// Il volume si regola sull'uscita vera (Auricolari, DAC...): con BlackHole scelto il Mac non lo mostra.
+    /// Il volume dell'uscita vera (AirPods, Auricolari, DAC...) non viene mai cambiato da EQPec:
+    /// lo si legge, lo si mostra e lo si segue quando cambia (tasti delle cuffie, Centro di controllo).
     func applyOutputVolume() {
         guard let out = audio.output else { return }
-        if originalVolumes[out.uid] == nil, let v = out.hwVolume {
-            originalVolumes[out.uid] = v
-            var saved = d.dictionary(forKey: "originalVolumes") as? [String: Float] ?? [:]
-            if saved[out.uid] == nil { saved[out.uid] = v; d.set(saved, forKey: "originalVolumes") }
+        showOutputVolume()
+        audio.watchOutputVolume { [weak self] in self?.showOutputVolume() }
+        let br = AudioDevice.blackHole()?.outputVolume ?? -1
+        let hv = out.hwVolume.map { "\(Int(($0 * 100).rounded()))%" } ?? "fisso"
+        Log.write("volumi: uscita \(out.name) \(hv) · ponte \(Int((br * 100).rounded()))% (EQPec non li cambia)")
+    }
+
+    func showOutputVolume() {
+        guard let out = audio.output else { return }
+        if let v = out.hwVolume {
+            volSlider.isEnabled = true
+            volSlider.doubleValue = Double(v)
+            volLabel.stringValue = "\(Int((v * 100).rounded()))%"
+        } else {
+            volSlider.isEnabled = false
+            volSlider.doubleValue = 1
+            volLabel.stringValue = "fisso"
         }
-        let want = Float(d.object(forKey: "vol_" + out.uid) as? Double ?? 1.0)
-        let ok = out.setHwVolume(want)
-        volSlider.isEnabled = ok
-        volSlider.doubleValue = Double(ok ? want : 1)
-        volLabel.stringValue = ok ? "\(Int((want * 100).rounded()))%" : "fisso"
     }
 
     @objc func volumeMoved(_ s: NSSlider) {
         guard let out = audio.output else { return }
         let v = Float(s.doubleValue)
         out.setHwVolume(v)
-        d.set(Double(v), forKey: "vol_" + out.uid)
         volLabel.stringValue = "\(Int((v * 100).rounded()))%"
     }
 
@@ -199,9 +206,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Spento: EQPec si ferma e il Mac torna a suonare direttamente sull'uscita scelta.
     func stopAndRestore() {
-        let saved = d.dictionary(forKey: "originalVolumes") as? [String: Float] ?? [:]
         audio.stop(restoreTo: outputUID)
-        if let uid = outputUID, let v = saved[uid], let dev = AudioDevice.byUID(uid) { dev.setHwVolume(v) }
+        restoreSystemOutput()
+    }
+
+    /// Se il Mac e' rimasto sul ponte (uscita sparita, arresto anomalo, EQPec spento) lo rimetto sull'uscita vera.
+    func restoreSystemOutput() {
+        guard let b = AudioDevice.blackHole(), AudioDevice.defaultOutput() == b.id else { return }
+        let real = outputUID.flatMap { AudioDevice.byUID($0) }.flatMap { $0.isRealOutput ? $0 : nil }
+            ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
+            ?? AudioDevice.all().first { $0.isRealOutput }
+        if let r = real {
+            let ok = AudioDevice.setDefaultOutput(r.id)
+            Log.write("uscita del Mac rimessa su \(r.name): \(ok ? "ok" : "non riuscito")")
+        }
     }
 
     /// I tre automatici (Auto-tono, Segui la musica, Livello intelligente) ricordano dov'erano arrivati:
@@ -226,7 +244,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         quitting = true
         saveState()
         saveAutoState()
-        if audio.running { stopAndRestore() }
+        if audio.running { stopAndRestore() } else { restoreSystemOutput() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
@@ -1328,10 +1346,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
         }
         let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
-        latencyLabel.stringValue = audio.running ? String(format: "%.0f ms", lp.total) : "—"
-        latencyDetail.stringValue = audio.running ? String(format: "EQPec %.0f · uscita %.0f", lp.ours, lp.device) : ""
-        latencyDetail.toolTip = "Ritardo totale = quello di EQPec (ponte, buffer, anticipo del limitatore) + quello dell'uscita, "
-            + "cioè quanto il Mac dichiara per le tue cuffie/casse. Con il Bluetooth quasi tutto è dell'uscita e non si può ridurre da qui."
+        // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
+        let bt = audio.output?.isBluetooth ?? false
+        latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
+        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) : String(format: "EQPec %.0f · uscita %.0f", lp.ours, lp.device)) : ""
+        latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, anticipo del limitatore) e' misurato. Quello dell'uscita e' il valore che il Mac dichiara: "
+            + "con il Bluetooth e' una stima prudente del Mac, non un ritardo misurato, e di solito nella pratica e' molto piu' basso. Qui si mostra solo la parte di EQPec."
         let hard = UInt(eqc_hard_clips(audio.dsp))
         clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) campioni"
         clipLabel.textColor = hard != lastHard ? Theme.red : Theme.dim
