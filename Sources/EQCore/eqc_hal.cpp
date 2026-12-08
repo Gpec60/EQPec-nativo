@@ -19,6 +19,8 @@ struct eqc_hal {
     double phase;
     std::atomic<float> pin[2], pout[2];
     float ring[kRing], ringIn[kRing];
+    std::atomic<unsigned long> jumpIn, jumpOut;   // salti bruschi (colpi) in ingresso e in uscita
+    float lastIn[2], lastOut[2];
     std::atomic<unsigned> wpos;
     double rate;
 };
@@ -29,7 +31,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->wpos.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
@@ -52,6 +54,7 @@ void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n) {
     unsigned w = h->wpos.load(std::memory_order_acquire);
     for (int k = 0; k < n; k++) dst[k] = h->ringIn[(w - (unsigned)n + (unsigned)k) & (kRing - 1)];
 }
+unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
 
@@ -108,9 +111,15 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
                 float a = std::fabs(v); if (a > pk) pk = a; if (a > pkc[c]) pkc[c] = a;
             }
         }
-        {   // ingresso (prima dell'EQ): per Auto-tono e Segui la musica
+        {   // ingresso (prima dell'EQ): per Auto-tono e Segui la musica; e conta i salti bruschi
             unsigned w0 = h->wpos.load(std::memory_order_relaxed);
-            for (int t = 0; t < n; t++) h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
+            unsigned long j = 0;
+            for (int t = 0; t < n; t++) {
+                h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
+                if (std::fabs(h->L[t] - h->lastIn[0]) > 0.5f || std::fabs(h->R[t] - h->lastIn[1]) > 0.5f) j++;
+                h->lastIn[0] = h->L[t]; h->lastIn[1] = h->R[t];
+            }
+            if (j) h->jumpIn.fetch_add(j, std::memory_order_relaxed);
         }
         eqc_process(h->engine, h->L, h->R, h->L, h->R, n);
         if (tone) {
@@ -126,6 +135,8 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             if (a > opk) opk = a; if (b > opk) opk = b;
             if (a > pko[0]) pko[0] = a; if (b > pko[1]) pko[1] = b;
             h->ring[(w + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
+            if (std::fabs(h->L[t] - h->lastOut[0]) > 0.5f || std::fabs(h->R[t] - h->lastOut[1]) > 0.5f) h->jumpOut.fetch_add(1, std::memory_order_relaxed);
+            h->lastOut[0] = h->L[t]; h->lastOut[1] = h->R[t];
         }
         h->wpos.store(w + (unsigned)n, std::memory_order_release);
         for (int c = 0; c < 2; c++) {

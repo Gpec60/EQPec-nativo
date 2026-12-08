@@ -44,6 +44,7 @@ final class AudioEngine {
         if let h = hal { eqc_hal_copy_recent(h, &b, Int32(n)) }
         return b
     }
+    func jumps(_ out: Bool) -> UInt { hal.map { UInt(eqc_hal_jumps($0, out ? 1 : 0)) } ?? 0 }
     func recentIn(_ n: Int) -> [Float] {
         var b = [Float](repeating: 0, count: n)
         if let h = hal { eqc_hal_copy_recent_in(h, &b, Int32(n)) }

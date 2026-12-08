@@ -169,7 +169,7 @@ struct eqc_engine {
     std::atomic<eqconv::IR *> convPending, convRetired;
     double convFade, cdly[eqconv::B][2]; int cpos;
     // livello intelligente
-    double agcG, agcMs, agcEnv, blkSs, blkPk; int blkN; std::atomic<float> agcDb;
+    double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
 };
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
@@ -334,7 +334,7 @@ eqc_engine *eqc_create(double fs) {
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0; e->ambPos = 0;
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
-    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcDb.store(0.f);
+    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
     std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
@@ -473,8 +473,15 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         double pk = 20 * std::log10(e->blkPk + 1e-9);
         e->agcEnv = std::fmax(pk, e->agcEnv - 0.3 * dt);
         double g0 = 20 * std::log10(e->agcG);
+        // pausa fra due brani (silenzio da 0,3 s): il guadagno in piu' si toglie subito (in silenzio non si sente)
+        e->agcQuiet = blk < -55 ? e->agcQuiet + dt : 0;
+        if (e->agcQuiet > 0.3 && g0 > 0) { g0 = 0; agc0 = 1.0; }
         double g1 = g0;
-        if (p.agc && rms > -55 && blk > -55) {
+        // un attacco forte che con il guadagno passerebbe la soglia: si scende in fretta (12 dB/s), non a 1 dB/s
+        double over = pk + g0 - p.agcCeilDb;
+        if (p.agc && over > 0 && g0 > -6) {
+            g1 = std::fmax(-6.0, g0 - std::fmin(over, 12.0 * dt));
+        } else if (p.agc && rms > -55 && blk > -55) {
             double want = p.agcAmt * (-16.0 - rms);
             want = std::fmin(want, p.agcCeilDb + 2.0 - e->agcEnv);
             want = std::fmax(-6.0, std::fmin(6.0, want));

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.4.1"
+let appVersion = "0.4.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -62,6 +62,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var loadedIR = ""
     var slProfiles: [Int: Profile] = [:]
     var lastLimLog = Date.distantPast
+    var lastJumps: (UInt, UInt) = (0, 0)
     // moduli automatici
     var autoB = 0.0, autoT = 0.0, autoLB: Double?, autoLT: Double?
     var tiltB = 0.0, tiltT = 0.0, tiltWant = (0.0, 0.0), genre = "", genreTicks = 0
@@ -850,6 +851,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func tick() {
         eqc_housekeeping(audio.dsp)
         tickAutomatic()
+        // diagnosi dei colpi: arrivano gia' dall'ingresso (Musica / driver) o nascono in EQPec?
+        if audio.running {
+            let ji = audio.jumps(false), jo = audio.jumps(true)
+            if ji < lastJumps.0 || jo < lastJumps.1 { lastJumps = (0, 0) }
+            if ji > lastJumps.0 || jo > lastJumps.1 {
+                Log.write("salti bruschi: ingresso +\(ji - lastJumps.0), uscita +\(jo - lastJumps.1) | \(dspSummary.stringValue) | Livello int. \(String(format: "%.1f", eqc_agc_db(audio.dsp))) dB | limitatore \(Self.limChoices[max(0, min(4, cur.limType))]) soglia \(cur.limThr) | Livello \(cur.level) | bypass \(bypass)")
+            }
+            lastJumps = (ji, jo)
+            if !window.isVisible || !window.occlusionState.contains(.visible) {
+                let l = eqc_take_limiter_db(audio.dsp)
+                if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
+            }
+        }
         if let b = AudioDevice.blackHole(), audio.running {
             let v = Double(b.outputVolume ?? 1) * Double(volSlider.isEnabled ? volSlider.doubleValue : 1)
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }

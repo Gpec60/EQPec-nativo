@@ -232,6 +232,22 @@ int main() {
         CHECK(o[0] > 1.5 && fabs(o[1]) < 0.3 && o[2] < -1, "auto-tono");
         eqc_destroy(f);
     }
+    // livello intelligente fra due brani: dopo un finale piano e una pausa, il brano forte non parte con il guadagno in piu'
+    {
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.agc_on = 1; d.agc_amount = 1;
+        eqc_set_dsp(f, &d); eqc_set_limiter(f, EQC_LIM_TRUEPEAK, 0);
+        std::vector<float> L(512), R(512); unsigned x = 9; double before = 0, maxLim = 0;
+        auto blk = [&](float amp) { for (int i = 0; i < 512; i++) { x = x * 1664525u + 1013904223u; L[i] = R[i] = ((x >> 9) / 8388608.0f - 1) * amp; }
+                                    eqc_process(f, L.data(), R.data(), L.data(), R.data(), 512); };
+        for (int b = 0; b < 48000 * 25 / 512; b++) blk(0.03f);          // finale piano: il guadagno sale
+        before = eqc_agc_db(f);
+        for (int b = 0; b < 48000 * 1 / 512; b++) blk(0.0f);            // pausa di 1 s
+        eqc_take_limiter_db(f);
+        for (int b = 0; b < 48000 * 2 / 512; b++) { blk(0.9f); maxLim = fmin(maxLim, eqc_take_limiter_db(f)); }   // brano forte
+        printf("fra due brani: guadagno prima della pausa %+.1f dB, all'attacco forte il limitatore lavora %.1f dB\n", before, maxLim);
+        CHECK(before > 5 && maxLim > -1.5, "livello intelligente: attacco forte troppo spinto");
+        eqc_destroy(f);
+    }
     // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
     {
         eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
