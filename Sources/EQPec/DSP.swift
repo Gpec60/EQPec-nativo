@@ -23,7 +23,7 @@ struct DSPSetup: Codable, Equatable {
     var warmOn = false, warmDb = 4.0
     var excOn = false, exc = 0.4
     var bplusOn = false, bplus = 0.5
-    var elecOn = false, elecAmount = 0.5, elecPre = -1, elecFin = -1
+    var elecOn = false, elecAmount = 1.0, elecPre = -1, elecFin = -1
     var spkOn = false, spk = -1, spkAmount = 1.0
     var slOn = false, slTarget = -1
     var convOn = false, convMix = 1.0, convFile = ""
@@ -65,7 +65,7 @@ struct DSPSetup: Codable, Equatable {
 }
 
 /// Elettronica (pre e finali): caratteri ISPIRATI a tipi e marche, non misure.
-struct Amp: Decodable { let group: String; let name: String; let note: String; let h2, h3, bass, bloom, pres, air: Double }
+struct Amp: Decodable { let group: String; let name: String; let note: String; let h2, h3, bass, bloom, pres, air: Double; let zout: Double? }
 /// Casse in cuffia: curve di carattere ISPIRATE a marche note, piu' stanza e larghezza.
 struct Speaker: Decodable { let brand: String; let model: String; let note: String; let bands: [[Double]]; let room: Int; let width: Int; let crossfeed: Bool }
 
@@ -98,6 +98,29 @@ enum DSPData {
         return (try? JSONDecoder().decode([T].self, from: d)) ?? []
     }
 
+    /// Carattere dell'elettronica a Intensità 100%: pre (meta') + finale. I dati sono "reali" e sottili:
+    /// qui diventano marcati (curve x4, armoniche x3), cosi' si sentono davvero.
+    struct ElecCharacter { var h2 = 0.0, h3 = 0.0, bass = 0.0, bloom = 0.0, pres = 0.0, air = 0.0, zout = 0.0 }
+    static func elecCharacter(_ s: DSPSetup) -> ElecCharacter {
+        var c = ElecCharacter()
+        for (i, k) in [(s.elecPre, 0.5), (s.elecFin, 1.0)] where i >= 0 && i < amps.count {
+            let a = amps[i]
+            c.h2 += a.h2 * k * 3; c.h3 += a.h3 * k * 3
+            c.bass += a.bass * k * 4; c.bloom += a.bloom * k * 4; c.pres += a.pres * k * 4; c.air += a.air * k * 4
+            c.zout += (a.zout ?? 0) * k
+        }
+        return c
+    }
+    /// "Cosa fa adesso", con l'intensita' scelta.
+    static func elecSummary(_ s: DSPSetup) -> String {
+        guard s.elecOn, s.elecPre >= 0 || s.elecFin >= 0 else { return "Elettronica spenta" }
+        let c = elecCharacter(s), k = s.elecAmount
+        func db(_ v: Double) -> String { String(format: "%+.1f", v * k).replacingOccurrences(of: "-", with: "−") }
+        var parts = ["bassi \(db(c.bass))", "medi \(db(c.bloom + c.pres))", "alti \(db(c.air)) dB"]
+        if c.zout > 0.05 { parts.insert("gonfiore 90 Hz \(db(min(8 / max(k, 0.01), c.zout)))", at: 1) }
+        return "Adesso: " + parts.joined(separator: " · ") + String(format: " · armoniche 2ª %.1f%% 3ª %.1f%%", c.h2 * k, c.h3 * k)
+    }
+
     /// Dai valori dell'interfaccia alla struttura del motore.
     static func engine(_ s: DSPSetup, macVolume: Double, autoBass: Double = 0, autoTreble: Double = 0) -> eqc_dsp {
         var d = eqc_dsp()
@@ -120,13 +143,9 @@ enum DSPData {
         d.punch_on = s.punchOn ? 1 : 0; d.punch = s.punch
         d.bal_on = s.balOn ? 1 : 0; d.balance = s.balance
         // elettronica: il pre colora la meta' di un finale
-        var h2 = 0.0, h3 = 0.0, bass = 0.0, bloom = 0.0, pres = 0.0, air = 0.0
-        for (i, k) in [(s.elecPre, 0.5), (s.elecFin, 1.0)] where i >= 0 && i < amps.count {
-            let a = amps[i]
-            h2 += a.h2 * k; h3 += a.h3 * k; bass += a.bass * k; bloom += a.bloom * k; pres += a.pres * k; air += a.air * k
-        }
+        let ec = elecCharacter(s)
         d.elec_on = s.elecOn && (s.elecPre >= 0 || s.elecFin >= 0) ? 1 : 0; d.elec_amount = s.elecAmount
-        d.elec_h2 = h2; d.elec_h3 = h3; d.elec_bass = bass; d.elec_bloom = bloom; d.elec_pres = pres; d.elec_air = air
+        d.elec_h2 = ec.h2; d.elec_h3 = ec.h3; d.elec_bass = ec.bass; d.elec_bloom = ec.bloom; d.elec_pres = ec.pres; d.elec_air = ec.air; d.elec_zout = ec.zout
         // casse in cuffia
         if s.spkOn && s.spk >= 0 && s.spk < speakers.count {
             let b = speakers[s.spk].bands.prefix(6).map { v -> eqc_filter in
@@ -254,7 +273,7 @@ final class DSPPanel: FlippedView {
                     get: { ($0.elecOn, Double($0.elecPre + 1)) }, set: { s, on, v in if let on = on { s.elecOn = on } else { s.elecPre = Int(v) - 1 } }),
                 Row(title: "", help: "finale", kind: .popup(ampNames),
                     get: { (false, Double($0.elecFin + 1)) }, set: { s, _, v in s.elecFin = Int(v) - 1 }),
-                Row(title: "", help: "intensità", kind: .slider(0, 1, Self.pct),
+                Row(title: "", help: "intensità", kind: .slider(0, 2, Self.pct),
                     get: { (false, $0.elecAmount) }, set: { s, _, v in s.elecAmount = v }),
             ]),
             ("Casse e cuffie", [
@@ -403,6 +422,7 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
     private let prePopup = NSPopUpButton(frame: .zero, pullsDown: false), finPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let elecCheck = NSButton(checkboxWithTitle: "Elettronica accesa", target: nil, action: nil)
     private let spkCheck = NSButton(checkboxWithTitle: "Casse in cuffia accese", target: nil, action: nil)
+    private let elecInfo = label("", 10.5, Theme.accent)
     private let swapCheck = NSButton(checkboxWithTitle: "Scambia sinistra e destra", target: nil, action: nil)
 
     private func sec(_ t: String, _ x: CGFloat, _ y: CGFloat) {
@@ -450,11 +470,12 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         elecCheck.target = self; elecCheck.action = #selector(checked(_:)); elecCheck.font = Theme.font(12, .regular)
         elecCheck.frame = NSRect(x: R, y: 20, width: 200, height: 20); addSubview(elecCheck)
         let names = ["Nessuno"] + DSPData.amps.map { "\($0.name) · \($0.note)" }
-        let pl = label("Pre", 12, Theme.text); pl.frame = NSRect(x: R, y: 50, width: 110, height: 18); addSubview(pl)
+        let pl = label("Sorgente / pre", 12, Theme.text); pl.frame = NSRect(x: R, y: 50, width: 110, height: 18); addSubview(pl)
         popup(prePopup, names, R + 112, 48, 258)
         let fl = label("Finale", 12, Theme.text); fl.frame = NSRect(x: R, y: 78, width: 110, height: 18); addSubview(fl)
         popup(finPopup, names, R + 112, 76, 258)
-        row("elecAmount", "Intensità", R, 104, 0, 1)
+        row("elecAmount", "Intensità", R, 104, 0, 2)
+        elecInfo.frame = NSRect(x: R, y: 126, width: 372, height: 16); elecInfo.lineBreakMode = .byTruncatingTail; addSubview(elecInfo)
         // destra: casse vere
         sec("Casse vere · in stanza", R, 150)
         row("delayL", "Ritardo sinistra", R, 170, 0, 20)
@@ -502,6 +523,7 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         values["balance"]?.stringValue = abs(b) < 0.03 ? "centro" : (b < 0 ? "S " : "D ") + pct(abs(b))
         xfPopup.selectItem(at: setup.xfeedOn ? setup.xfeedLevel + 1 : 0)
         prePopup.selectItem(at: setup.elecPre + 1); finPopup.selectItem(at: setup.elecFin + 1)
+        elecInfo.stringValue = DSPData.elecSummary(setup); elecInfo.toolTip = elecInfo.stringValue
     }
 
     private func changed(_ end: Bool) { updating = true; onChange?(setup, end); updating = false; refresh() }

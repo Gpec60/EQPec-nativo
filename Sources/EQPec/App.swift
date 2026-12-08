@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.5.3"
+let appVersion = "0.6.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1101,6 +1101,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var limDb = 0.0
     var limShownUntil = Date.distantPast
     var outPeakHold: Float = 0
+    var diffDb: Double?
+    let diffLabel = label("", 10, Theme.dim)
 
     static func db(_ p: Float) -> String {
         p < 0.00001 ? "silenzio" : String(format: "%.1f dB", 20 * log10(Double(p))).replacingOccurrences(of: "-", with: "−")
@@ -1114,6 +1116,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         let pk = audio.takePeaks()
         meters.levels = pk
+        let iP = Double(max(pk[0], pk[1])), oP = Double(max(pk[2], pk[3]))
+        if iP > 0.001 && oP > 0.00001 {
+            let dd = 20 * log10(oP / iP)
+            diffDb = diffDb.map { $0 + (dd - $0) * 0.05 } ?? dd
+        }
+        if let dd = diffDb {
+            let t = "OUT − IN\n" + (String(format: "%+.1f dB", dd)).replacingOccurrences(of: "-", with: "−")
+            if diffLabel.stringValue != t { diffLabel.stringValue = t }
+        }
         outPeakHold = max(pk[2], pk[3], outPeakHold * 0.97)
         let bands = fft.bands(audio.recent(Spectrum.n), rate: audio.sampleRate, count: 64)
         if spec.count != bands.count { spec = bands } else {
@@ -1534,6 +1545,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // misure e limitatore
         section("Ingresso · Uscita", 830, 344, 240)
         put(meters, 840, 362, 64, 120)
+        diffLabel.maximumNumberOfLines = 2
+        diffLabel.toolTip = "Quanto l'uscita è più alta (+) o più bassa (−) dell'ingresso, in media: EQ, casse, elettronica, livello e limitatore insieme"
+        put(diffLabel, 830, 484, 80, 28)
         popup(limPopup, Self.limChoices)
         limPopup.target = self; limPopup.action = #selector(limiterPicked(_:))
         put(limPopup, 908, 360, 164, 24)

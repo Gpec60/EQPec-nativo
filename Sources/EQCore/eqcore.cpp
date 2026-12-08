@@ -22,7 +22,7 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 // Q delle bande: piu' larga del classico 1/3 d'ottava (4.3) per non avere ondulazioni fra le bande;
 // i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
 const double kGraphicQ = 2.0;
-const int kExtra = 22;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x4, Auto-tono x2
+const int kExtra = 23;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + kExtra;
 const int kAmbN = 16384;
 const int kChN = 4096;    // ritardo per canale: fino a 20 ms a 192 kHz   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
@@ -253,8 +253,9 @@ static void publish(eqc_engine *e) {
         const eqc_filter &f = d.spk[k];
         p.c[n++] = (d.spk_on && k < d.spk_n && f.enabled) ? design_any(f.type, fs, f.freq, f.gain, f.q) : identity();
     }
-    double ek = d.elec_on ? std::fmax(0, std::fmin(1, d.elec_amount)) : 0;
+    double ek = d.elec_on ? std::fmax(0, std::fmin(2, d.elec_amount)) : 0;
     p.c[n++] = design(EQC_LOWSHELF, fs, 70, d.elec_bass * ek, 0.7);
+    p.c[n++] = design(EQC_PEAK, fs, 90, std::fmin(8, d.elec_zout * ek), 1.4);
     p.c[n++] = design(EQC_PEAK, fs, 1200, d.elec_bloom * ek, 0.8);
     p.c[n++] = design(EQC_PEAK, fs, 3000, d.elec_pres * ek, 1.0);
     p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7);
@@ -454,7 +455,8 @@ void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
         if (d.spk_on) for (int i = 0; i < d.spk_n && i < 6; i++) if (d.spk[i].enabled) s += mag_db(design_any(d.spk[i].type, fs, d.spk[i].freq, d.spk[i].gain, d.spk[i].q), fs, f);
         if (d.elec_on) {
-            double ek = std::fmax(0, std::fmin(1, d.elec_amount));
+            double ek = std::fmax(0, std::fmin(2, d.elec_amount));
+            s += mag_db(design(EQC_PEAK, fs, 90, std::fmin(8, d.elec_zout * ek), 1.4), fs, f);
             s += mag_db(design(EQC_LOWSHELF, fs, 70, d.elec_bass * ek, 0.7), fs, f) + mag_db(design(EQC_PEAK, fs, 1200, d.elec_bloom * ek, 0.8), fs, f)
                + mag_db(design(EQC_PEAK, fs, 3000, d.elec_pres * ek, 1.0), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7), fs, f);
         }

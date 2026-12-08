@@ -63,6 +63,8 @@ final class GraphView: FlippedView {
     var dimmed = false { didSet { needsDisplay = true } }
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
+    static let peakDb = -18.0
+    static let orange = Theme.c(232, 132, 42)
 
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
     private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / 24 }
@@ -89,6 +91,13 @@ final class GraphView: FlippedView {
                 let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
                 if h < 1 { continue }
                 NSBezierPath(roundedRect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h), xRadius: 1.5, yRadius: 1.5).fill()
+            }
+            func hgt(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40) }
+            let hp = hgt(Self.peakDb)
+            for (i, db) in spectrum.enumerated() where db > Self.peakDb {   // picchi: la parte alta diventa arancione
+                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n)), h = hgt(db)
+                Self.orange.setFill()
+                NSBezierPath(rect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h - hp)).fill()
             }
             Theme.draw("spettro in tempo reale", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
         }

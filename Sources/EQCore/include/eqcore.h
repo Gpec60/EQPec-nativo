@@ -61,9 +61,10 @@ typedef struct {
     int exc_on;      double exc;           // Brillantezza 0..1
     int punch_on;    double punch;         // Punch 0..1
     int bal_on;      double balance;       // Bilanciamento -1 (sinistra) .. +1 (destra)
-    int elec_on;     double elec_amount;   // Elettronica 0..1 con i valori sommati di pre + finale:
+    int elec_on;     double elec_amount;   // Elettronica 0..2 (1 = carattere pieno, 2 = esagerato) con i valori sommati di pre + finale:
     double elec_h2, elec_h3;               //   % di 2a e 3a armonica a -12 dBFS
     double elec_bass, elec_bloom, elec_pres, elec_air;  // dB a 70 Hz, 1,2 kHz, 3 kHz, 12 kHz
+    double elec_zout;                      // dB a 90 Hz: gonfiore del basso (uscita valvolare ad alta impedenza)
     int spk_on;      int spk_n;  eqc_filter spk[6];     // Casse in cuffia: filtri del carattere
     int conv_on;     double conv_mix;      // Convoluzione: 0..1 (1 = solo convoluto)
     int agc_on;      double agc_amount;    // Livello intelligente: 0..1 (lento: sale 0,3 dB/s, scende 1 dB/s, max +-6 dB)
