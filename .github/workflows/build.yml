@@ -7,6 +7,9 @@ on:
       runner:
         description: "Mac da usare (macos-15-intel o macos-15)"
         default: "macos-15-intel"
+      prove:
+        description: "Fare le prove audio (true/false)"
+        default: "true"
 permissions:
   contents: write
 jobs:
@@ -21,6 +24,7 @@ jobs:
       - name: App e dmg (universale, macOS 11+)
         run: scripts/make_app.sh
       - name: Prova audio con BlackHole
+        if: ${{ inputs.prove != 'false' }}
         continue-on-error: true
         timeout-minutes: 10
         run: |
@@ -29,6 +33,7 @@ jobs:
           sleep 5
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
       - name: Prova del driver EQPec (installa, ascolta, disinstalla)
+        if: ${{ inputs.prove != 'false' }}
         continue-on-error: true
         timeout-minutes: 10
         run: |
