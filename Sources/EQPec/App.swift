@@ -154,6 +154,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard powered else { return }
         Log.write("EQPec \(appVersion), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), uscite: \(AudioDevice.all().map { "\($0.name)[\($0.inputs)/\($0.outputs)]" })")
         audio.bufferFrames = Self.latencyChoices[min(2, max(0, d.integer(forKey: "latency")))].1
+        // volume vero scelto dall'utente, letto prima di toccare qualsiasi uscita
+        let preDev = outputUID.flatMap { AudioDevice.byUID($0) } ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
+        preVolume = preDev?.hwVolume
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
             Log.write("errore: \(err)")
@@ -181,7 +184,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if saved[out.uid] != nil { saved[out.uid] = nil; d.set(saved, forKey: "originalVolumes") }
         let drv = audio.input?.isEQPecDriver == true ? Self.driverVersion("/Library/Audio/Plug-Ins/HAL/EQPec.driver") : 0
         vol.onChange = { [weak self] in self?.showOutputVolume() }
-        vol.attach(driverVersion: drv)
+        vol.attach(driverVersion: drv, preVolume: (preVolume != nil && audio.output?.uid == outputUID) ? preVolume : nil)
         declareLatency(force: true)
     }
 
@@ -199,6 +202,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Dice al Mac quanto ritardo ha davvero l'uscita (EQPec + cuffie): i video restano in sincrono come senza EQPec.
     var declaredMs = -1.0
+    var preVolume: Float?
     func declareLatency(force: Bool = false) {
         guard audio.running else { return }
         let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
@@ -223,6 +227,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Spento: EQPec si ferma e il Mac torna a suonare direttamente sull'uscita scelta.
     func stopAndRestore() {
         declaredMs = -1
+        vol.detach()
         audio.stop(restoreTo: outputUID)
         restoreSystemOutput()
     }
@@ -1908,4 +1913,36 @@ func runAudioSelfTest(outputName: String) -> Int32 {
 
 extension AudioEngine {
     func startForTest(outputUID: String?) -> String? { testMode = true; defer { testMode = false }; return start(outputUID: outputUID) }
+}
+
+
+/// Prova completa del volume (GitHub Actions): EQPec --selftest-volume "BlackHole 16ch"
+/// Il volume vero scelto dall'utente non deve cambiare ne' all'avvio ne' allo spegnimento, anche col cambio dell'uscita del Mac.
+func runVolumeSelfTest(outputName: String) -> Int32 {
+    var failed: Int32 = 0
+    func check(_ ok: Bool, _ msg: String) { print(ok ? "ok:" : "ERRORE:", msg); if !ok { failed = 3 } }
+    guard let out = AudioDevice.all().first(where: { $0.name.contains(outputName) }) else { print("uscita non trovata"); return 1 }
+    guard out.volumeSettable else { print("l'uscita di prova non ha volume regolabile"); return 1 }
+    let a = AudioEngine()
+    for start in [0.5, 0.25] as [Float] {
+        out.setVolumeScalar(start)
+        AudioDevice.setDefaultOutput(out.id)            // come nell'uso vero: il Mac suona sull'uscita vera
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let pre = out.hwVolume
+        print(String(format: "--- volume scelto %.0f%%, letto %.0f%%", start * 100, (pre ?? -1) * 100))
+        if let err = a.startForTest(outputUID: out.uid) { print("ERRORE avvio:", err); return 1 }
+        let v = VolumeLink(audio: a)
+        v.attach(driverVersion: a.input?.isEQPecDriver == true ? AppController.driverVersion("/Library/Audio/Plug-Ins/HAL/EQPec.driver") : 0, preVolume: pre)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        check(abs((out.hwVolume ?? -1) - (pre ?? 0)) < 0.02, String(format: "dopo l'avvio l'uscita e' a %.0f%% (era %.0f%%)", (out.hwVolume ?? -1) * 100, (pre ?? -1) * 100))
+        check(abs((a.input?.outputVolume ?? -1) - (pre ?? 0)) < 0.03, String(format: "il Mac mostra %.0f%%", (a.input?.outputVolume ?? -1) * 100))
+        check(AudioDevice.defaultOutput() == a.input?.id, "il Mac suona sul ponte")
+        v.detach()
+        a.stop(restoreTo: out.uid)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        check(abs((out.hwVolume ?? -1) - (pre ?? 0)) < 0.02, String(format: "dopo lo spegnimento l'uscita e' a %.0f%%", (out.hwVolume ?? -1) * 100))
+        check(AudioDevice.defaultOutput() == out.id, "il Mac e' tornato sull'uscita vera")
+    }
+    out.setVolumeScalar(0.5)
+    return failed
 }

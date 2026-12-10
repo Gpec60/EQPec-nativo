@@ -390,8 +390,13 @@ final class VolumeLink {
     static func lin(_ s: Float) -> Float { s <= 0 ? 0 : powf(10, (min(1, s) * 64 - 64) / 20) }
 
     /// Da chiamare a ogni avvio dell'audio. driverVersion = versione del driver EQPec installato.
-    func attach(driverVersion: Int) {
+    /// preVolume = volume vero dell'uscita letto PRIMA di avviare l'audio: e' quello che l'utente ha scelto e non va mai cambiato.
+    func attach(driverVersion: Int, preVolume: Float? = nil) {
         guard let b = audio.input, let o = audio.output else { return }
+        if let p0 = preVolume, let now = o.hwVolume, abs(now - p0) > 0.01, o.volumeSettable {
+            o.setVolumeScalar(p0)   // qualcosa (il Mac o un driver) lo ha mosso durante l'avvio: torna com'era
+            Log.write("volume: l'uscita e' passata da \(pct(p0)) a \(pct(now)) durante l'avvio, rimessa a \(pct(p0))")
+        }
         bridgeApplies = !(b.isEQPecDriver && driverVersion >= 4)
         hwMode = false
         if o.volumeSettable, let r = o.hwVolume {
@@ -407,6 +412,13 @@ final class VolumeLink {
     }
 
     private func pct(_ v: Float?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "fisso" }
+
+    /// Prima di fermare EQPec: le cuffie vere restano esattamente al volume che il Mac mostrava (mai piu' alto).
+    func detach() {
+        guard let b = audio.input, let o = audio.output, o.volumeSettable, let r = o.hwVolume, let bv = b.outputVolume else { return }
+        if hwMode && bv < r - 0.004 { o.setVolumeScalar(bv); Log.write("volume: allo spegnimento le cuffie restano a \(pct(bv))") }
+        else { Log.write("volume: allo spegnimento le cuffie restano a \(pct(r)) (Mac \(pct(bv)))") }
+    }
 
     /// Tasti del Mac (o cursore di EQPec): il nuovo valore va sulle cuffie vere.
     func bridgeChanged() {

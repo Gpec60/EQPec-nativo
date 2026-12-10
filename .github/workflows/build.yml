@@ -35,6 +35,7 @@ jobs:
           sleep 6
           system_profiler SPAudioDataType | grep -iE "eqpec|blackhole" || true
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-volume "BlackHole 16ch"
           sudo rm -rf /Library/Audio/Plug-Ins/HAL/EQPec.driver
       - uses: actions/upload-artifact@v4
         with:
