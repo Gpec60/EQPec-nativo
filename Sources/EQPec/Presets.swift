@@ -71,6 +71,8 @@ struct Setup: Codable, Equatable {
 
 enum Presets {
     static let isoFreqs: [Double] = (0..<31).map { eqc_band_freq(Int32($0)) }
+    /// frequenze attuali delle bande (ISO o Bark), per esportare
+    static var bandFreqs: [Double] = isoFreqs
     static let graphicQ = 2.0
 
     static var supportDir: URL {
@@ -141,7 +143,7 @@ enum Presets {
     /// Il campo "bands" resta leggibile anche da EQPec Python.
     static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], qs: [Double]) throws {
         var bands = st.profile.filters
-        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
+        for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
             bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: qs[i]))
         }
         let p = PresetFile(name: st.name, preamp_db: st.profile.preamp + st.level, bypass: false, bands: bands,
@@ -165,7 +167,7 @@ enum Presets {
         for f in st.profile.filters where f.enabled {
             add(f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK", f.freq, f.gain, f.q)
         }
-        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
+        for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
         if abs(st.presence) > 0.01 { add("PK", 3000, st.presence, 0.7) }
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }

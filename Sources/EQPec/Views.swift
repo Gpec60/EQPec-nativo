@@ -161,10 +161,11 @@ final class SlidersView: FlippedView {
     var drawMode = false
     private var lastDraw: (Int, Double)?
     var bandQ = [Double](repeating: 2.0, count: 31) { didSet { needsDisplay = true } }
-    static func freqLabel(_ i: Int) -> String {
-        ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
-         "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"][max(0, min(30, i))]
-    }
+    static let isoLabels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
+         "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
+    /// etichette attuali (ISO o Bark)
+    static var bandLabels = isoLabels
+    static func freqLabel(_ i: Int) -> String { bandLabels[max(0, min(30, i))] }
     /// indici (0..30) delle bande mostrate
     var visible: [Int] = Array(0..<31) { didSet { needsDisplay = true } }
     static let layouts: [(String, [Int])] = [("31 bande", Array(0..<31)),
@@ -172,8 +173,7 @@ final class SlidersView: FlippedView {
                                             ("10 bande", Array(stride(from: 2, through: 29, by: 3)))]
     private var active: Int?
     private var hover: Int?
-    private let labels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
-                          "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
+    private var labels: [String] { Self.bandLabels }
     private var n: Int { visible.count }
     private var top: CGFloat { 22 }
     private var bottom: CGFloat { bounds.height - 26 }

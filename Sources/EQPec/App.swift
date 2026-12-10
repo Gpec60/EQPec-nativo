@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.9.1"
+let appVersion = "0.10.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -457,6 +457,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sentAuto = (ab, at)
         var dd = DSPData.engine(cur.dsp, macVolume: macVolume, autoBass: ab, autoTreble: at)
         eqc_set_dsp(audio.dsp, &dd)
+        let bf = DSPData.bandFreqs(cur.dsp.barkOn)
+        if Presets.bandFreqs != bf {   // scala delle bande cambiata: etichette nuove
+            Presets.bandFreqs = bf
+            SlidersView.bandLabels = cur.dsp.barkOn ? bf.map { DSPData.freqLabel($0) } : SlidersView.isoLabels
+            sliders.needsDisplay = true
+        }
         if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
         if spkPanel.setup != cur.dsp { spkPanel.setup = cur.dsp }
         loadIRIfNeeded()
@@ -543,6 +549,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if cur.dsp.agcOn { live["Livello intelligente"] = f(eqc_agc_db(audio.dsp)) + " dB" }
         if cur.dsp.autoOn { live["Auto-tono"] = "B\(f(autoB)) A\(f(autoT))" }
         if cur.dsp.followOn { live["Segui la musica"] = genre.isEmpty ? "nessun brano" : genre == "?" ? "Musica?" : genre }
+        if cur.dsp.linOn { live["Preciso"] = String(format: "+%.0f ms", Double(eqc_extra_latency(audio.dsp)) / max(8000, audio.sampleRate) * 1000) }
+        if cur.dsp.limComp { live["Compensa livello"] = f(eqc_lim_makeup_db(audio.dsp)) + " dB" }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
     }
 
@@ -595,6 +603,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let self_ = self
             let wasSL = (self_.cur.dsp.slOn, self_.cur.dsp.slTarget)
             let prevProf = self_.cur.dsp.profAmount
+            let prevBark = self_.cur.dsp.barkOn
             let prevElec = (self_.cur.dsp.elecOn, self_.cur.dsp.elecPre, self_.cur.dsp.elecFin)
             // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
             if st.spk != self_.cur.dsp.spk, st.spkOn, st.spk >= 0, st.spk < DSPData.speakers.count {
@@ -611,6 +620,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 self_.flash("Suona come: prima scegli la tua cuffia (cerca in basso a destra)")
             }
             if self_.cur.dsp.convOn && self_.cur.dsp.convFile.isEmpty { self_.cur.dsp.convOn = false; self_.chooseIR() }
+            if prevBark != self_.cur.dsp.barkOn {   // Bark acceso/spento: la curva resta la stessa sulle nuove frequenze
+                let of = DSPData.bandFreqs(prevBark), nf = DSPData.bandFreqs(self_.cur.dsp.barkOn), g = self_.cur.gains
+                self_.cur.gains = nf.map { f -> Double in
+                    if f <= of[0] { return g[0] }
+                    if f >= of[30] { return g[30] }
+                    let k = of.lastIndex { $0 <= f }!
+                    let t = log(f / of[k]) / log(of[k + 1] / of[k])
+                    return ((g[k] + (g[k + 1] - g[k]) * t) * 10).rounded() / 10
+                }
+                self_.sliders.gains = self_.cur.gains
+                eqc_set_graphic(self_.audio.dsp, self_.cur.gains)
+            }
             if wasSL != (self_.cur.dsp.slOn, self_.cur.dsp.slTarget) { self_.applyParam() }
             if prevProf != self_.cur.dsp.profAmount { self_.applyParam() }
             self_.applyDSP(); self_.refreshCurve()
@@ -1011,7 +1032,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if u.pathExtension.lowercased() == "json" {
                 try Presets.save(u, cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
             } else {
-                try Presets.exportAPO(u, cur, graphicFilters: graphicFilters(), qs: cur.bandQ)
+                try Presets.exportAPO(u, cur, graphicFilters: graphicFilters(), qs: { var q = [Double](repeating: 0, count: 31); eqc_graphic_qs(self.audio.dsp, &q); return q }())
             }
             flash("Esportato: \(u.lastPathComponent)")
         } catch { flash("Non riesco a esportare.") }
@@ -1134,7 +1155,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var qs = [Double](repeating: 0, count: 31)
         eqc_graphic_qs(audio.dsp, &qs)
         var fl = cur.profile.filters
-        for i in 0..<31 where abs(gf[i]) > 0.001 { fl.append(Filter(type: "peaking", freq: Presets.isoFreqs[i], gain: gf[i], q: qs[i])) }
+        for i in 0..<31 where abs(gf[i]) > 0.001 { fl.append(Filter(type: "peaking", freq: Presets.bandFreqs[i], gain: gf[i], q: qs[i])) }
         guard fl.count <= Int(EQC_MAX_PARAM) else { return nil }
         return Profile(name: name, preamp: cur.profile.preamp, filters: fl)
     }

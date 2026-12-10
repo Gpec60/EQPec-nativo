@@ -90,6 +90,7 @@ final class AudioEngine {
             strm = Double(CA.get(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, UInt32(0)))
         }
         let mine = bridge + 2 * Double(bufferFrames) + (truePeak ? 192 : 0) + (convolution ? Double(eqc_conv_latency()) : 0)
+            + Double(eqc_extra_latency(dsp))   // Preciso (fase lineare) e Allineamento
         return Latency(ours: mine / sampleRate * 1000, device: (dev + strm) / sampleRate * 1000)
     }
     var latencyMs: Double { latencyParts().total }

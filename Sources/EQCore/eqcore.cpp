@@ -583,7 +583,7 @@ void eqc_set_graphic_q(eqc_engine *e, const double *q) {
     compensate(e);
     publish(e);
 }
-void eqc_graphic_qs(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->gq[i]; }
+void eqc_graphic_qs(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->qe[i]; }   // Q vere (con Bark adattate)
 
 void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
     for (int k = 0; k < n; k++) {

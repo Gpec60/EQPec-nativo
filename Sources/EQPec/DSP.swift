@@ -32,6 +32,14 @@ struct DSPSetup: Codable, Equatable {
     var followOn = false, followAmount = 1.0
     var delayL = 0.0, delayR = 0.0, swapLR = false
     var profAmount = 1.0                    // quanto vale il profilo cuffia (0..1): serve quando si sovrappone all'elettronica
+    // Studio (0.10.0)
+    var linOn = false                       // Preciso: EQ a fase lineare
+    var dynOn = false, dynPreset = 0, dynThr = -30.0, dynRange = 6.0
+    var alignOn = false, alignUs = 0.0      // >0 ritarda il destro, <0 il sinistro
+    var msOn = false, msMode = 0            // 0 EQ solo al centro, 1 solo ai lati
+    var limComp = false
+    var ditherOn = false, ditherMode = 1    // 0 24 bit, 1 24 + noise shaping, 2 16, 3 16 + noise shaping
+    var barkOn = false
 
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
@@ -51,17 +59,22 @@ struct DSPSetup: Codable, Equatable {
         g(.convOn, &convOn); g(.convMix, &convMix); g(.convFile, &convFile)
         g(.agcOn, &agcOn); g(.agcAmount, &agcAmount); g(.autoOn, &autoOn); g(.followOn, &followOn); g(.followAmount, &followAmount)
         g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR); g(.profAmount, &profAmount)
+        g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
+        g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
+        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn)
     }
 
     var anyOn: Bool {
         presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
             || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn || agcOn || autoOn || followOn
+            || linOn || dynOn || alignOn || msOn || limComp || ditherOn
     }
     mutating func allOff() {
         presOn = false; bassOn = false; trebleOn = false; loudOn = false; voiceOn = false; hpOn = false; lpOn = false; humOn = false
         xfeedOn = false; widthOn = false; bmonoOn = false; ambOn = false; balOn = false; compOn = false; punchOn = false; dessOn = false
         warmOn = false; excOn = false; bplusOn = false; elecOn = false; spkOn = false; slOn = false; convOn = false
         agcOn = false; autoOn = false; followOn = false
+        linOn = false; dynOn = false; alignOn = false; msOn = false; limComp = false; ditherOn = false
     }
 }
 
@@ -161,7 +174,33 @@ enum DSPData {
         d.agc_on = s.agcOn ? 1 : 0; d.agc_amount = s.agcAmount
         d.auto_bass = autoBass; d.auto_treble = autoTreble
         d.delay_l_ms = s.delayL; d.delay_r_ms = s.delayR; d.swap_lr = s.swapLR ? 1 : 0
+        // Studio
+        d.lin_on = s.linOn ? 1 : 0
+        let dp = dynPresets[max(0, min(dynPresets.count - 1, s.dynPreset))]
+        d.dyn_n = 1
+        d.dyn.0 = eqc_dynband(on: s.dynOn ? 1 : 0, freq: dp.1, q: dp.2, thr_db: s.dynThr, range_db: s.dynRange)
+        d.align_on = s.alignOn ? 1 : 0; d.align_us = s.alignUs
+        d.ms_mode = s.msOn ? Int32(s.msMode == 1 ? 2 : 1) : 0
+        d.lim_comp = s.limComp ? 1 : 0
+        d.dither_bits = s.ditherOn ? (s.ditherMode >= 2 ? 16 : 24) : 0; d.dither_shape = s.ditherMode % 2 == 1 ? 1 : 0
+        d.bark_on = s.barkOn ? 1 : 0
         return d
+    }
+
+    /// EQ dinamico: zone pronte (nome, Hz, Q)
+    static let dynPresets: [(String, Double, Double)] = [("Asprezza voce · 3 kHz", 3000, 1.4), ("Sibilanti · 7 kHz", 7000, 2.0),
+        ("Durezza · 2 kHz", 2000, 1.2), ("Nasale · 1 kHz", 1000, 1.4), ("Rimbombo · 150 Hz", 150, 1.0)]
+
+    /// Frequenze delle 31 bande (come il motore): ISO 1/3 d'ottava oppure scala di Bark 20 Hz - 18 kHz.
+    static func bandFreqs(_ bark: Bool) -> [Double] {
+        guard bark else { return (0..<31).map { eqc_band_freq(Int32($0)) } }
+        func z(_ f: Double) -> Double { 26.81 * f / (1960 + f) - 0.53 }
+        func inv(_ z: Double) -> Double { 1960 * (z + 0.53) / (26.28 - z) }
+        let z0 = z(20), st = (z(18000) - z0) / 30
+        return (0..<31).map { (inv(z0 + Double($0) * st) * 10).rounded() / 10 }
+    }
+    static func freqLabel(_ f: Double) -> String {
+        f < 1000 ? String(format: f < 100 ? "%.0f" : "%.0f", f) : String(format: f < 10000 ? "%.1fk" : "%.0fk", f / 1000).replacingOccurrences(of: ".0k", with: "k")
     }
 
     static var irDir: URL {
@@ -293,6 +332,26 @@ final class DSPPanel: FlippedView {
                 Row(title: "Segui la musica", help: "tocco di bassi/alti secondo il genere", kind: .slider(0, 1, Self.pct),
                     get: { ($0.followOn, $0.followAmount) }, set: { s, on, v in if let on = on { s.followOn = on } else { s.followAmount = v } }),
             ]),
+            ("Studio", [
+                Row(title: "Preciso", help: "fase lineare · più ritardo", kind: .none,
+                    get: { ($0.linOn, 0) }, set: { s, on, _ in if let on = on { s.linOn = on } }),
+                Row(title: "EQ dinamico", help: "zona", kind: .popup(DSPData.dynPresets.map { $0.0 }),
+                    get: { ($0.dynOn, Double($0.dynPreset)) }, set: { s, on, v in if let on = on { s.dynOn = on } else { s.dynPreset = Int(v) } }),
+                Row(title: "", help: "agisce sopra", kind: .slider(-60, 0, { String(format: "%.0f dB", $0).replacingOccurrences(of: "-", with: "−") }),
+                    get: { (false, $0.dynThr) }, set: { s, _, v in s.dynThr = v.rounded() }),
+                Row(title: "", help: "abbassa al max", kind: .slider(0, 12, { Self.db(-$0) }),
+                    get: { (false, $0.dynRange) }, set: { s, _, v in s.dynRange = (v * 2).rounded() / 2 }),
+                Row(title: "Allinea canali", help: "ritarda un canale", kind: .slider(-1000, 1000, { v in abs(v) < 2.5 ? "0 µs" : (v < 0 ? "S " : "D ") + "\(Int(abs(v))) µs" }),
+                    get: { ($0.alignOn, $0.alignUs) }, set: { s, on, v in if let on = on { s.alignOn = on } else { s.alignUs = (v / 5).rounded() * 5 } }),
+                Row(title: "Mid/Side", help: "dove agisce l'EQ", kind: .popup(["EQ solo al centro (Mid)", "EQ solo ai lati (Side)"]),
+                    get: { ($0.msOn, Double($0.msMode)) }, set: { s, on, v in if let on = on { s.msOn = on } else { s.msMode = Int(v) } }),
+                Row(title: "Compensa livello", help: "limitatore: stesso volume", kind: .none,
+                    get: { ($0.limComp, 0) }, set: { s, on, _ in if let on = on { s.limComp = on } }),
+                Row(title: "Dithering", help: "uscita", kind: .popup(["24 bit", "24 bit + noise shaping", "16 bit", "16 bit + noise shaping"]),
+                    get: { ($0.ditherOn, Double($0.ditherMode)) }, set: { s, on, v in if let on = on { s.ditherOn = on } else { s.ditherMode = Int(v) } }),
+                Row(title: "Bande Bark", help: "31 bande sulla scala dell'udito", kind: .none,
+                    get: { ($0.barkOn, 0) }, set: { s, on, _ in if let on = on { s.barkOn = on } }),
+            ]),
             ("Convoluzione", [
                 Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
                     get: { ($0.convOn, 0) }, set: { s, on, _ in if let on = on { s.convOn = on } }),
@@ -312,8 +371,8 @@ final class DSPPanel: FlippedView {
         var y: [CGFloat] = [0, 0]
         let groups = spec()
         // gruppi a sinistra: Tono, Dinamica, Convoluzione; a destra: Spazio, Colore, Casse
-        // Tono, Spazio, Dinamica, Colore, Casse, Automatici, Convoluzione
-        let place = [0, 1, 0, 1, 1, 0, 1]
+        // Tono, Spazio, Dinamica, Colore, Casse, Automatici, Studio, Convoluzione
+        let place = [0, 1, 0, 1, 1, 0, 0, 1]
         for (gi, (title, rs)) in groups.enumerated() {
             col = place[gi]
             let x0 = CGFloat(col) * (colW + 24)
