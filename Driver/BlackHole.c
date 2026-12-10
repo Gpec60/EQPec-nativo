@@ -286,6 +286,10 @@ static const Float32                kVolume_MaxDB                       = 0.0;
 static Float32                      gVolume_Master_Value                = 1.0;
 static Float32                      gPitch_Adjust                       = 0.5;
 static bool                         gMute_Master_Value                  = false;
+// EQPec: ritardo in piu' (campioni) che l'app EQPec dichiara per l'uscita (elaborazione + cuffie/casse vere),
+// cosi' i video restano in sincrono come senza EQPec. Proprieta' 'eqlt' (CFNumber), solo per EQPec.
+#define                             kEQPec_LatencySelector              'eqlt'
+static UInt32                       gEQPec_ExtraLatency                 = 0;
 static UInt32                       kClockSource_NumberItems            = 2;
 #define                             kClockSource_InternalFixed         "Internal Fixed"
 #define                             kClockSource_InternalAdjustable    "Internal Adjustable"
@@ -2205,6 +2209,11 @@ static Boolean	BlackHole_HasDeviceProperty(AudioServerPlugInDriverRef inDriver, 
 		case kAudioDevicePropertyStreams:
 			theAnswer = true;
 			break;
+
+		case kAudioObjectPropertyCustomPropertyInfoList:
+		case kEQPec_LatencySelector:
+			theAnswer = (inObjectID == kObjectID_Device);
+			break;
 			
 		case kAudioDevicePropertyDeviceCanBeDefaultDevice:
 		case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
@@ -2270,6 +2279,14 @@ static OSStatus	BlackHole_IsDevicePropertySettable(AudioServerPlugInDriverRef in
 			break;
 		
 		case kAudioDevicePropertyNominalSampleRate:
+			*outIsSettable = true;
+			break;
+
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outIsSettable = false;
+			break;
+
+		case kEQPec_LatencySelector:
 			*outIsSettable = true;
 			break;
 		
@@ -2364,6 +2381,14 @@ static OSStatus	BlackHole_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 
 		case kAudioDevicePropertyLatency:
 			*outDataSize = sizeof(UInt32);
+			break;
+
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case kEQPec_LatencySelector:
+			*outDataSize = sizeof(CFPropertyListRef);
 			break;
 
 		case kAudioDevicePropertyStreams:
@@ -2665,8 +2690,26 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	This property returns the presentation latency of the device. For this,
 			//	device, the value is 0 due to the fact that it always vends silence.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyLatency for the device");
-			*((UInt32*)outData) = 0;
+			// EQPec: in uscita il dispositivo dichiara il ritardo vero (EQPec + cuffie/casse), impostato dall'app
+			*((UInt32*)outData) = (inObjectID == kObjectID_Device && inAddress->mScope == kAudioObjectPropertyScopeOutput) ? gEQPec_ExtraLatency : 0;
 			*outDataSize = sizeof(UInt32);
+			break;
+
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the custom property list");
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mSelector = kEQPec_LatencySelector;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
+			((AudioServerPlugInCustomPropertyInfo*)outData)->mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case kEQPec_LatencySelector:
+			FailWithAction(inDataSize < sizeof(CFPropertyListRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for eqlt");
+			{
+				SInt32 v = (SInt32)gEQPec_ExtraLatency;
+				*((CFPropertyListRef*)outData) = CFNumberCreate(NULL, kCFNumberSInt32Type, &v);
+			}
+			*outDataSize = sizeof(CFPropertyListRef);
 			break;
 
 		case kAudioDevicePropertyStreams:
@@ -2903,6 +2946,29 @@ static OSStatus	BlackHole_SetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			{
 				//	we dispatch this so that the change can happen asynchronously
 				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, ChangeAction_SetSampleRate, NULL); });
+			}
+			break;
+
+		case kEQPec_LatencySelector:
+			FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareUnknownPropertyError, Done, "eqlt: only on the main device");
+			FailWithAction(inDataSize < sizeof(CFPropertyListRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "eqlt: wrong size");
+			{
+				CFPropertyListRef ref = *((const CFPropertyListRef*)inData);
+				SInt32 v = 0;
+				FailWithAction(ref == NULL || CFGetTypeID(ref) != CFNumberGetTypeID() || !CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, &v), theAnswer = kAudioHardwareIllegalOperationError, Done, "eqlt: not a number");
+				if (v < 0) v = 0;
+				if (v > 96000) v = 96000;   // al massimo 2 s a 48 kHz
+				if ((UInt32)v != gEQPec_ExtraLatency)
+				{
+					gEQPec_ExtraLatency = (UInt32)v;
+					*outNumberPropertiesChanged = 2;
+					outChangedAddresses[0].mSelector = kAudioDevicePropertyLatency;
+					outChangedAddresses[0].mScope = kAudioObjectPropertyScopeOutput;
+					outChangedAddresses[0].mElement = kAudioObjectPropertyElementMain;
+					outChangedAddresses[1].mSelector = kEQPec_LatencySelector;
+					outChangedAddresses[1].mScope = kAudioObjectPropertyScopeGlobal;
+					outChangedAddresses[1].mElement = kAudioObjectPropertyElementMain;
+				}
 			}
 			break;
 		
@@ -4561,7 +4627,9 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
     if(inOperationID == kAudioServerPlugInIOOperationReadInput)
     {
         // If mute is one let's just fill the buffer with zeros or if there's no apps outputting audio
-        if (gMute_Master_Value || lastOutputSampleTime - inIOBufferFrameSize < inIOCycleInfo->mInputTime.mSampleTime)
+        // EQPec: il volume e il muto del Mac non si applicano qui (il ponte passa il suono intatto):
+        // li legge l'app EQPec, che li porta sulle cuffie vere o li applica lei stessa.
+        if (lastOutputSampleTime - inIOBufferFrameSize < inIOCycleInfo->mInputTime.mSampleTime)
         {
             // Clear the ioMainBuffer
             vDSP_vclr(ioMainBuffer, 1, inIOBufferFrameSize * kNumber_Of_Channels);
@@ -4592,10 +4660,7 @@ static OSStatus	BlackHole_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
             }
             
             // Finally we'll apply the output volume to the buffer.
-	    if(kEnableVolumeControl)
-	    {
-	 	vDSP_vsmul(ioMainBuffer, 1, &gVolume_Master_Value, ioMainBuffer, 1, inIOBufferFrameSize * kNumber_Of_Channels);
-	    }
+	    // EQPec: nessun volume applicato qui (vedi sopra)
 
         }
     }

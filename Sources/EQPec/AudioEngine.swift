@@ -198,6 +198,7 @@ final class AudioEngine {
 
     /// Ferma l'audio. Se restoreTo e' dato, rimette quell'uscita come uscita del Mac.
     func stop(restoreTo uid: String?) {
+        if running { declareLatency(ms: 0) }
         for (obj, a, block) in listeners {
             var aa = a
             AudioObjectRemovePropertyListenerBlock(obj, &aa, DispatchQueue.main, block)
@@ -220,18 +221,42 @@ final class AudioEngine {
         if agg != 0 { AudioHardwareDestroyAggregateDevice(agg); agg = 0 }
     }
 
-    /// Ascolta il volume dell'uscita vera (tasti delle AirPods, Centro di controllo...): EQPec lo segue e non lo forza.
-    func watchOutputVolume(_ action: @escaping () -> Void) {
-        guard let out = output else { return }
-        for el: UInt32 in [0, 1, 2] {
-            let a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+    /// Ascolta volume e muto di un dispositivo (ponte o uscita vera). Si toglie da solo con stop().
+    func watchVolume(of dev: AudioDevice, _ action: @escaping () -> Void) {
+        var addrs: [AudioObjectPropertyAddress] = [0, 1, 2].map {
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: $0) }
+        addrs.append(AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: 0))
+        for a in addrs {
             var aa = a
-            guard AudioObjectHasProperty(out.id, &aa) else { continue }
+            guard AudioObjectHasProperty(dev.id, &aa) else { continue }
             let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
-            if AudioObjectAddPropertyListenerBlock(out.id, &aa, DispatchQueue.main, block) == noErr {
-                listeners.append((out.id, a, block))
+            if AudioObjectAddPropertyListenerBlock(dev.id, &aa, DispatchQueue.main, block) == noErr {
+                listeners.append((dev.id, a, block))
             }
         }
+    }
+
+    /// Volume applicato da EQPec all'ingresso (lineare, 1 = intatto).
+    func setVolumeGain(_ g: Float) { if let h = hal { eqc_hal_set_volume(h, g) } }
+    var volumeGain: Float { hal.map { eqc_hal_volume($0) } ?? 0 }
+
+    /// Dichiara al Mac il ritardo vero dell'uscita del ponte (solo driver EQPec 4+): i video restano in sincrono.
+    @discardableResult
+    func declareLatency(ms: Double) -> Bool {
+        guard let b = input, b.isEQPecDriver else { return false }
+        var a = AudioObjectPropertyAddress(mSelector: 0x65716C74 /* 'eqlt' */, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        guard AudioObjectHasProperty(b.id, &a) else { return false }
+        let frames = Int32(max(0, min(2000, ms)) * max(8000, sampleRate) / 1000)
+        var num: CFNumber = NSNumber(value: frames) as CFNumber
+        let st = withUnsafeMutablePointer(to: &num) {
+            AudioObjectSetPropertyData(b.id, &a, 0, nil, UInt32(MemoryLayout<CFNumber>.size), $0)
+        }
+        return st == noErr
+    }
+    /// Ritardo che il ponte dichiara oggi in uscita (ms).
+    var declaredLatencyMs: Double {
+        guard let b = input else { return 0 }
+        return Double(CA.get(b.id, kAudioDevicePropertyLatency, kAudioDevicePropertyScopeOutput, UInt32(0))) / max(8000, sampleRate) * 1000
     }
 
     private func listen(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
@@ -319,9 +344,106 @@ extension AudioDevice {
         if AudioObjectHasProperty(id, &m) { AudioObjectSetPropertyData(id, &m, 0, nil, UInt32(MemoryLayout<UInt32>.size), &zero) }
         return done
     }
+    /// Il volume dell'uscita si puo' cambiare da programma?
+    var volumeSettable: Bool {
+        for el: UInt32 in [0, 1, 2] {
+            var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+            var settable: DarwinBoolean = false
+            if AudioObjectHasProperty(id, &a), AudioObjectIsPropertySettable(id, &a, &settable) == noErr, settable.boolValue { return true }
+        }
+        return false
+    }
+    /// Imposta solo il volume (0..1), senza toccare il muto.
+    @discardableResult
+    func setVolumeScalar(_ v: Float) -> Bool {
+        var done = false
+        for el: UInt32 in [0, 1, 2] {
+            var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: el)
+            var settable: DarwinBoolean = false
+            guard AudioObjectHasProperty(id, &a), AudioObjectIsPropertySettable(id, &a, &settable) == noErr, settable.boolValue else { continue }
+            var x = Float32(max(0, min(1, v)))
+            if AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &x) == noErr { done = true }
+            if el == 0 && done { break }
+        }
+        return done
+    }
     var isMuted: Bool {
         var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
         var v: UInt32 = 0; var size = UInt32(MemoryLayout<UInt32>.size)
         return AudioObjectHasProperty(id, &a) && AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr && v != 0
     }
+}
+
+
+/// Volume come eqMac. Il ponte (uscita del Mac) passa il suono intatto; i tasti del Mac cambiano il suo volume e
+/// EQPec lo porta sulle cuffie vere; i tasti delle cuffie (AirPods) cambiano le cuffie e EQPec aggiorna il Mac.
+/// Se le cuffie non hanno volume regolabile, EQPec abbassa il suono lui stesso. Un solo volume, mai moltiplicato.
+/// Sicurezza: all'avvio il volume vero non si tocca mai; non si alza mai di piu' di 20 punti in un colpo.
+final class VolumeLink {
+    let audio: AudioEngine
+    var onChange: (() -> Void)?
+    private(set) var hwMode = false          // il volume sta sulle cuffie vere (sincronizzato col Mac)
+    private(set) var bridgeApplies = true    // vecchio driver o BlackHole: il ponte abbassa da solo il suono
+    init(audio: AudioEngine) { self.audio = audio }
+
+    /// Curva del ponte (come BlackHole): 0..1 -> -64..0 dB.
+    static func lin(_ s: Float) -> Float { s <= 0 ? 0 : powf(10, (min(1, s) * 64 - 64) / 20) }
+
+    /// Da chiamare a ogni avvio dell'audio. driverVersion = versione del driver EQPec installato.
+    func attach(driverVersion: Int) {
+        guard let b = audio.input, let o = audio.output else { return }
+        bridgeApplies = !(b.isEQPecDriver && driverVersion >= 4)
+        hwMode = false
+        if o.volumeSettable, let r = o.hwVolume {
+            // il Mac mostra il volume delle cuffie: il ponte prende quel valore, le cuffie restano come sono
+            b.setVolumeScalar(r)
+            if let rb = b.outputVolume, abs(rb - r) < 0.01 { hwMode = true }
+            else { Log.write("volume: il ponte non accetta \(Int(r * 100))%, uso il volume dentro EQPec") }
+        }
+        audio.watchVolume(of: b) { [weak self] in self?.bridgeChanged() }
+        audio.watchVolume(of: o) { [weak self] in self?.outputChanged() }
+        update()
+        Log.write("volume: \(hwMode ? "sulle cuffie vere" : "dentro EQPec") · uscita \(pct(o.hwVolume)) · Mac \(pct(b.outputVolume)) · ponte \(bridgeApplies ? "vecchio (compenso)" : "intatto") · guadagno \(String(format: "%.2f", audio.volumeGain))")
+    }
+
+    private func pct(_ v: Float?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "fisso" }
+
+    /// Tasti del Mac (o cursore di EQPec): il nuovo valore va sulle cuffie vere.
+    func bridgeChanged() {
+        if hwMode, let b = audio.input?.outputVolume, let o = audio.output, let r = o.hwVolume, abs(b - r) > 0.004 {
+            let want = b > r + 0.2 ? r + 0.2 : b   // sicurezza: mai un salto in su piu' grande di 20 punti
+            o.setVolumeScalar(want)
+            if want != b { Log.write("volume: salto troppo grande (\(pct(r)) -> \(pct(b))), fermo a \(pct(want))"); audio.input?.setVolumeScalar(want) }
+        }
+        update()
+    }
+
+    /// Tasti delle cuffie (AirPods) o Centro di controllo: il Mac si allinea.
+    func outputChanged() {
+        if hwMode, let r = audio.output?.hwVolume, let b = audio.input, let bv = b.outputVolume, abs(bv - r) > 0.004 {
+            b.setVolumeScalar(r)
+        }
+        update()
+    }
+
+    /// Guadagno dentro EQPec: 1 se il volume sta sulle cuffie; altrimenti la curva del Mac.
+    /// Con un vecchio driver che abbassa gia' il suono, compenso (il totale non supera mai il suono originale).
+    func update() {
+        guard let b = audio.input else { return }
+        let sb = b.outputVolume ?? 1
+        var g: Float
+        if b.isMuted { g = 0 }
+        else {
+            let wanted: Float = hwMode ? 1 : Self.lin(sb)
+            let applied: Float = bridgeApplies ? Self.lin(sb) : 1
+            g = applied > 1e-4 ? min(100, wanted / applied) : 1
+        }
+        audio.setVolumeGain(g)
+        onChange?()
+    }
+
+    /// Valore da mostrare (0..1): e' il volume del Mac.
+    var shown: Float { audio.input?.outputVolume ?? 1 }
+    /// Cursore di EQPec: come premere i tasti del Mac.
+    func userSet(_ v: Float) { audio.input?.setVolumeScalar(v); bridgeChanged() }
 }

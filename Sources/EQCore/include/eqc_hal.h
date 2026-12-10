@@ -11,6 +11,9 @@ typedef struct eqc_hal eqc_hal;
 // in_first / out_first: primo stream (dell'aggregato) da cui leggere / su cui scrivere.
 eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first_stream, int out_first_stream);
 void eqc_hal_destroy(eqc_hal *h);
+// volume applicato all'ingresso (0..100 lineare; 1 = intatto), con rampa di ~10 ms. Thread interfaccia.
+void eqc_hal_set_volume(eqc_hal *h, float gain);
+float eqc_hal_volume(eqc_hal *h);
 unsigned long eqc_hal_callbacks(eqc_hal *h);
 // picco d'ingresso (0..1) dall'ultima lettura
 float eqc_hal_take_peak(eqc_hal *h);

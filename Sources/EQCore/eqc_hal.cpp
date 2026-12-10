@@ -31,6 +31,7 @@ struct eqc_hal {
     float lastIn[2], lastOut[2];
     std::atomic<unsigned> wpos;
     double rate;
+    std::atomic<float> volTarget; float volNow; float G[kChunk];   // volume (tasti del Mac) applicato qui, con rampa
 };
 
 extern "C" {
@@ -39,10 +40,17 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->guards.store(0); h->guardHold = 0; h->guardGain = 1; h->cpos.store(0); std::memset(h->cap, 0, sizeof(h->cap)); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0);
+    h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->guards.store(0); h->guardHold = 0; h->guardGain = 1; h->cpos.store(0); std::memset(h->cap, 0, sizeof(h->cap)); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0); h->volTarget.store(0.f); h->volNow = 0.f;   // muto finche l'app non ha letto i volumi
     return h;
 }
 void eqc_hal_destroy(eqc_hal *h) { delete h; }
+void eqc_hal_set_volume(eqc_hal *h, float gain) {
+    if (!h) return;
+    if (!(gain >= 0.f)) gain = 0.f;          // anche NaN -> 0
+    if (gain > 100.f) gain = 100.f;          // mai piu' di +40 dB (solo per compensare un vecchio driver)
+    h->volTarget.store(gain, std::memory_order_relaxed);
+}
+float eqc_hal_volume(eqc_hal *h) { return h ? h->volTarget.load(std::memory_order_relaxed) : 0.f; }
 unsigned long eqc_hal_callbacks(eqc_hal *h) { return h ? h->callbacks.load(std::memory_order_relaxed) : 0; }
 float eqc_hal_take_peak(eqc_hal *h) { return h ? h->peak.exchange(0.f, std::memory_order_relaxed) : 0.f; }
 float eqc_hal_take_out_peak(eqc_hal *h) { return h ? h->outPeak.exchange(0.f, std::memory_order_relaxed) : 0.f; }
@@ -116,6 +124,12 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     float pk = 0, pkc[2] = {0, 0}, pko[2] = {0, 0};
     for (int done = 0; done < frames; done += kChunk) {
         int n = frames - done < kChunk ? frames - done : kChunk;
+        {   // volume: rampa esponenziale di ~10 ms verso il valore voluto (niente scatti, parte da 0 all'avvio)
+            const float tgt = h->volTarget.load(std::memory_order_relaxed);
+            const float k = 1.f - std::exp(-1.f / (0.010f * (float)(h->rate > 0 ? h->rate : 48000.0)));
+            for (int t = 0; t < n; t++) { h->volNow += (tgt - h->volNow) * k; h->G[t] = h->volNow; }
+            if (std::fabs(tgt - h->volNow) < 1e-6f) h->volNow = tgt;
+        }
         for (int c = 0; c < 2; c++) {
             float *dst = c ? h->R : h->L;
             bool ok = c ? haveInR : haveInL;
@@ -126,7 +140,7 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             const float *s = (const float *)src->mData;
             for (int t = 0; t < n; t++) {
                 int k = done + t;
-                float v = k < avail ? s[k * stride + (c ? is[1] : is[0])] : 0.f;
+                float v = k < avail ? s[k * stride + (c ? is[1] : is[0])] * h->G[t] : 0.f;
                 dst[t] = v;
                 float a = std::fabs(v); if (a > pk) pk = a; if (a > pkc[c]) pkc[c] = a;
             }

@@ -4,10 +4,11 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.8.1"
+let appVersion = "0.9.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
+    lazy var vol = VolumeLink(audio: audio)
     let catalog = HeadphoneCatalog()
     var window: NSWindow!
     var watcher: SystemWatcher?
@@ -125,6 +126,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
         if powered { askMicrophoneThenStart() } else { restoreSystemOutput(); refreshPower() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in   // una volta per versione: driver nuovo = volume e ritardo giusti
+            guard let self = self, self.driverNeedsUpdate, self.d.string(forKey: "driverAsked") != appVersion else { return }
+            self.d.set(appVersion, forKey: "driverAsked")
+            self.installDriver()
+        }
         if !startedAtLogin {
             window.center()
             window.makeKeyAndOrderFront(nil)
@@ -163,41 +169,45 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tick()
     }
 
-    /// Il volume dell'uscita vera (AirPods, Auricolari, DAC...) non viene mai cambiato da EQPec:
-    /// lo si legge, lo si mostra e lo si segue quando cambia (tasti delle cuffie, Centro di controllo).
+    /// Volume come eqMac (vedi VolumeLink): un solo volume, che EQPec non alza mai da solo.
     func applyOutputVolume() {
         guard let out = audio.output else { return }
-        showOutputVolume()
-        audio.watchOutputVolume { [weak self] in self?.showOutputVolume() }
-        var br = AudioDevice.blackHole()?.outputVolume ?? -1
-        // Il volume del Mac (tasti) agisce sul ponte e si moltiplica con quello dell'uscita vera: se il ponte era rimasto basso,
-        // accendere EQPec abbassava tutto. Alla prima accensione su questa uscita il ponte parte al massimo, cosi' il volume resta quello di prima.
-        if bridgeVolumeSetFor != out.uid, let b = AudioDevice.blackHole() {
-            if br >= 0 && br < 0.99 { b.setHwVolume(1); Log.write("ponte rimesso al 100% (era \(Int((br * 100).rounded()))%)"); br = 1 }
-            bridgeVolumeSetFor = out.uid
+        // Rimedio per le versioni vecchie, che avevano portato il volume vero al 100%: si torna a quello che c'era prima (una volta sola).
+        var saved = d.dictionary(forKey: "originalVolumes") as? [String: Double] ?? [:]
+        if let orig = saved[out.uid], let cur = out.hwVolume, cur >= 0.95, orig < 0.9, orig > 0.02 {
+            out.setVolumeScalar(Float(orig))
+            Log.write("volume: l'uscita era rimasta al 100% da una versione vecchia, rimessa a \(Int((orig * 100).rounded()))%")
         }
-        let hv = out.hwVolume.map { "\(Int(($0 * 100).rounded()))%" } ?? "fisso"
-        Log.write("volumi: uscita \(out.name) \(hv) · ponte \(Int((br * 100).rounded()))% (EQPec non li cambia)")
+        if saved[out.uid] != nil { saved[out.uid] = nil; d.set(saved, forKey: "originalVolumes") }
+        let drv = audio.input?.isEQPecDriver == true ? Self.driverVersion("/Library/Audio/Plug-Ins/HAL/EQPec.driver") : 0
+        vol.onChange = { [weak self] in self?.showOutputVolume() }
+        vol.attach(driverVersion: drv)
+        declareLatency(force: true)
     }
 
     func showOutputVolume() {
-        guard let out = audio.output else { return }
-        if let v = out.hwVolume {
-            volSlider.isEnabled = true
-            volSlider.doubleValue = Double(v)
-            volLabel.stringValue = "\(Int((v * 100).rounded()))%"
-        } else {
-            volSlider.isEnabled = false
-            volSlider.doubleValue = 1
-            volLabel.stringValue = "fisso"
-        }
+        let v = vol.shown
+        volSlider.isEnabled = true
+        volSlider.doubleValue = Double(v)
+        volLabel.stringValue = "\(Int((v * 100).rounded()))%"
     }
 
     @objc func volumeMoved(_ s: NSSlider) {
-        guard let out = audio.output else { return }
-        let v = Float(s.doubleValue)
-        out.setHwVolume(v)
-        volLabel.stringValue = "\(Int((v * 100).rounded()))%"
+        vol.userSet(Float(s.doubleValue))
+        volLabel.stringValue = "\(Int((s.doubleValue * 100).rounded()))%"
+    }
+
+    /// Dice al Mac quanto ritardo ha davvero l'uscita (EQPec + cuffie): i video restano in sincrono come senza EQPec.
+    var declaredMs = -1.0
+    func declareLatency(force: Bool = false) {
+        guard audio.running else { return }
+        let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        if force || abs(lp.total - declaredMs) > 3 {
+            if audio.declareLatency(ms: lp.total) {
+                if abs(lp.total - declaredMs) > 3 || force { Log.write(String(format: "ritardo dichiarato al Mac: %.0f ms (EQPec %.0f + uscita %.0f)", lp.total, lp.ours, lp.device)) }
+                declaredMs = lp.total
+            } else if force { Log.write("ritardo: il driver installato non lo accetta (serve il driver 4)") }
+        }
     }
 
     func scheduleRestart(_ why: String) {
@@ -211,9 +221,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     /// Spento: EQPec si ferma e il Mac torna a suonare direttamente sull'uscita scelta.
-    var bridgeVolumeSetFor: String?
     func stopAndRestore() {
-        bridgeVolumeSetFor = nil
+        declaredMs = -1
         audio.stop(restoreTo: outputUID)
         restoreSystemOutput()
     }
@@ -711,7 +720,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let a = NSAlert()
         let upd = driverNeedsUpdate
         a.messageText = upd ? "Aggiornare il driver audio EQPec?" : "Installare il driver audio EQPec?"
-        a.informativeText = upd ? "La nuova versione toglie il colpo e i gracchi che a volte si sentivano all'inizio di un brano. Il Mac chiede la password e l'audio si ferma 2-3 secondi."
+        a.informativeText = upd ? "La nuova versione fa funzionare bene il volume (tasti del Mac e delle cuffie) e dichiara il ritardo vero del Bluetooth, cosi' i video restano in sincrono. Il Mac chiede la password e l'audio si ferma 2-3 secondi."
             : "Prende il posto di BlackHole (che resta installato come ripiego). Il Mac chiede la password e l'audio si ferma 2-3 secondi. Si toglie quando vuoi con Disinstalla."
         a.addButton(withTitle: upd ? "Aggiorna" : "Installa"); a.addButton(withTitle: "Annulla")
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -1350,9 +1359,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         if let b = AudioDevice.blackHole(), audio.running {
-            let v = Double(b.outputVolume ?? 1) * Double(volSlider.isEnabled ? volSlider.doubleValue : 1)
+            let v = Double(vol.shown)
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
         }
+        declareLatency()
         let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
         // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
         let bt = audio.output?.isBluetooth ?? false
@@ -1862,10 +1872,38 @@ func runAudioSelfTest(outputName: String) -> Int32 {
         print(String(format: "spettro: picco nella banda %d (%.0f Hz) a %.1f dB (tono 1 kHz atteso, -20 dB)", mx, 20 * pow(1000, (Double(mx) + 0.5) / 64), sp[mx]))
     }
     a.setTestTone(false)
+    // volume e ritardo dichiarato (solo con il driver EQPec 4, che li gestisce)
+    var failed: Int32 = 0
+    if let b = a.input, let o = a.output {
+        let v = VolumeLink(audio: a)
+        let drv = b.isEQPecDriver ? AppController.driverVersion("/Library/Audio/Plug-Ins/HAL/EQPec.driver") : 0
+        let realBefore = o.hwVolume
+        v.attach(driverVersion: drv)
+        print("volume: hwMode \(v.hwMode) ponte \(b.outputVolume ?? -1) uscita \(o.hwVolume ?? -1) (prima \(realBefore ?? -1)) guadagno \(a.volumeGain)")
+        if let rb = realBefore, let ro = o.hwVolume, abs(rb - ro) > 0.01 { print("ERRORE volume: attach ha cambiato il volume vero"); failed = 3 }
+        if v.hwMode {
+            v.userSet(0.3)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            print("tasti Mac 30% -> uscita \(o.hwVolume ?? -1), guadagno \(a.volumeGain)")
+            if abs((o.hwVolume ?? 0) - 0.3) > 0.03 { print("ERRORE: l'uscita non ha seguito il Mac"); failed = 3 }
+            o.setVolumeScalar(0.6)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            print("tasti cuffie 60% -> Mac \(b.outputVolume ?? -1), guadagno \(a.volumeGain)")
+            if abs((b.outputVolume ?? 0) - 0.6) > 0.03 { print("ERRORE: il Mac non ha seguito le cuffie"); failed = 3 }
+            if drv >= 4 && abs(a.volumeGain - 1) > 0.01 { print("ERRORE: guadagno interno diverso da 1 con volume sulle cuffie"); failed = 3 }
+            if let rb = realBefore { o.setVolumeScalar(rb) }
+        }
+        if b.isEQPecDriver && drv >= 4 {
+            let ok = a.declareLatency(ms: 123)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            print(String(format: "ritardo dichiarato: %@ letto %.1f ms (atteso 123)", ok ? "ok" : "NO", a.declaredLatencyMs))
+            if !ok || abs(a.declaredLatencyMs - 123) > 2 { failed = 3 }
+        }
+    }
     let cb = a.callbacks
     print(String(format: "callback: %lu  fermi: %d  ritardo: %.1f ms  rate: %.0f  buffer: %u", cb, a.overloads, a.latencyMs, a.sampleRate, a.bufferFrames))
     a.stop(restoreTo: nil)
-    return cb > 50 ? 0 : 2
+    return failed != 0 ? failed : (cb > 50 ? 0 : 2)
 }
 
 extension AudioEngine {
