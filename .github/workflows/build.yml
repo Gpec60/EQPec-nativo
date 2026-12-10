@@ -3,11 +3,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Mac da usare (macos-15-intel o macos-15)"
+        default: "macos-15-intel"
 permissions:
   contents: write
 jobs:
   mac:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - name: Prova del core DSP
