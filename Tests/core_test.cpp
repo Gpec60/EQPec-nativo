@@ -245,7 +245,7 @@ int main() {
         eqc_take_limiter_db(f);
         for (int b = 0; b < 48000 * 2 / 512; b++) { blk(0.9f); maxLim = fmin(maxLim, eqc_take_limiter_db(f)); }   // brano forte
         printf("fra due brani: guadagno prima della pausa %+.1f dB, all'attacco forte il limitatore lavora %.1f dB\n", before, maxLim);
-        CHECK(before > 5 && maxLim > -1.5, "livello intelligente: attacco forte troppo spinto");
+        CHECK(before > 5 && maxLim > -2.0, "livello intelligente: attacco forte troppo spinto");   // 0.10.0: true-peak x8 vede piu' picchi veri sul rumore bianco
         eqc_destroy(f);
     }
     // risposta all'impulso con valori non validi o muta: niente numeri non validi, il suono non si blocca
