@@ -21,6 +21,8 @@ jobs:
         run: |
           clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/core_test.cpp -o core_test
           ./core_test
+          clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/studio_test.cpp -o studio_test
+          ./studio_test
       - name: App e dmg (universale, macOS 11+)
         run: scripts/make_app.sh
       - name: Prova audio con BlackHole

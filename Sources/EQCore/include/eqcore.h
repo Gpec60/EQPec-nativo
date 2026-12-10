@@ -21,6 +21,14 @@ typedef struct {
 
 typedef struct eqc_engine eqc_engine;
 
+// EQ dinamico: una banda agisce solo quando la musica in quella zona supera la soglia.
+typedef struct {
+    int on;
+    double freq, q;      // centro (Hz) e larghezza
+    double thr_db;       // soglia (dBFS, misurata nella banda)
+    double range_db;     // riduzione massima (dB, 0..12)
+} eqc_dynband;
+
 eqc_engine *eqc_create(double sample_rate);
 void eqc_destroy(eqc_engine *e);
 
@@ -71,6 +79,14 @@ typedef struct {
     double auto_bass, auto_treble;         // Auto-tono e Segui la musica: dB (calcolati dall'interfaccia, -6..+6)
     double delay_l_ms, delay_r_ms;         // Casse vere: ritardo di ogni canale 0..20 ms (sei piu' vicino a una cassa)
     int swap_lr;                           // scambia sinistro e destro
+    // Studio (0.10.0) - tutto 0 = spento, suono identico
+    int lin_on;                            // Preciso: EQ a fase lineare (stessa curva, piu' ritardo)
+    int dyn_n; eqc_dynband dyn[4];         // EQ dinamico (fino a 4 bande)
+    int align_on; double align_us;         // allineamento canali: >0 ritarda il destro, <0 il sinistro (microsecondi, max 2000)
+    int ms_mode;                           // 0 sinistra/destra, 1 EQ solo al centro (Mid), 2 EQ solo ai lati (Side)
+    int lim_comp;                          // compensa il livello del limitatore (acceso/spento = stesso volume percepito)
+    int dither_bits; int dither_shape;     // 0 spento, 16 o 24 bit; noise shaping 0/1
+    int bark_on;                           // 31 bande su scala di Bark (dell'udito) invece di 1/3 d'ottava
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
@@ -89,6 +105,14 @@ int eqc_conv_latency(void);
 // libera la memoria delle risposte non piu' usate (chiamare ogni tanto dal thread interfaccia)
 void eqc_housekeeping(eqc_engine *e);
 double eqc_band_freq(int band);
+// frequenza attuale di una banda grafica (ISO o Bark)
+double eqc_graphic_freq(eqc_engine *e, int band);
+// ritardo aggiunto da Preciso e Allineamento (campioni, con le impostazioni attuali)
+int eqc_extra_latency(eqc_engine *e);
+// riduzione massima dell'EQ dinamico (dB, <= 0) dall'ultima lettura
+double eqc_take_dyn_db(eqc_engine *e);
+// compensazione attuale del limitatore (dB)
+double eqc_lim_makeup_db(eqc_engine *e);
 
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
