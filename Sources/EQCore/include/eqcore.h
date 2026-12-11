@@ -87,6 +87,7 @@ typedef struct {
     int lim_comp;                          // compensa il livello del limitatore (acceso/spento = stesso volume percepito)
     int dither_bits; int dither_shape;     // 0 spento, 16 o 24 bit; noise shaping 0/1
     int bark_on;                           // 31 bande su scala di Bark (dell'udito) invece di 1/3 d'ottava
+    double ceiling_db;                     // 0.10.1 tetto: il guadagno totale (curva + Livello) non supera mai questo valore (0, -3, -6...)
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
@@ -113,6 +114,8 @@ int eqc_extra_latency(eqc_engine *e);
 double eqc_take_dyn_db(eqc_engine *e);
 // compensazione attuale del limitatore (dB)
 double eqc_lim_makeup_db(eqc_engine *e);
+// abbassamento automatico (dB, <= 0) perche' la somma di tutto non superi il tetto
+double eqc_headroom_db(eqc_engine *e);
 
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);

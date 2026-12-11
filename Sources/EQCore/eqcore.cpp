@@ -73,6 +73,7 @@ struct Params {
     int alOn; int alN0[2]; double alH[2][kAlT];     // allineamento: ritardo frazionario per canale
     int limComp; Coef kwHP, kwHS;                   // compensazione del limitatore (misura tipo K)
     int dBits, dShape;                              // dithering
+    double agcUpMax;                                // il Livello intelligente puo' alzare solo fino al tetto
 };
 
 Coef identity() { return {1, 0, 0, 0, 0}; }
@@ -199,6 +200,7 @@ struct eqc_engine {
     double osH[kOsF][kOsT], osHist[2][kOsT]; double boxR[kLA], boxSum; int boxPos;
     double lcZ[2][2][2][2], lcPre, lcPost, lcG, lcDbNow, lcSsPre, lcSsPost; int lcN; std::atomic<float> lcDb;
     unsigned rng; double dErr[2][3];
+    double headroom;   // dB, <= 0
 };
 
 // Frequenze delle bande: ISO 1/3 d'ottava oppure 31 bande uguali sulla scala di Bark (Traunmuller) da 20 Hz a 20 kHz.
@@ -330,7 +332,8 @@ static void publish(eqc_engine *e) {
     p.balL = b > 0 ? std::pow(10, -12 * b / 20) : 1; p.balR = b < 0 ? std::pow(10, 12 * b / 20) : 1;
     p.fadeStep = 1.0 / (0.02 * fs);
     // compressore: Dolce, Serale, Forte
-    static const double CP[3][6] = {{-20, 2.0, 6, 0.015, 0.300, 3}, {-32, 3.0, 8, 0.010, 0.400, 8}, {-24, 4.0, 6, 0.005, 0.150, 6}};
+    // 0.10.1: niente guadagno di recupero (makeup): il compressore abbassa i forti, non alza mai fruscio e totale
+    static const double CP[3][6] = {{-20, 2.0, 6, 0.015, 0.300, 0}, {-32, 3.0, 8, 0.010, 0.400, 0}, {-24, 4.0, 6, 0.005, 0.150, 0}};
     int cp = e->dsp.comp_preset < 0 || e->dsp.comp_preset > 2 ? 0 : e->dsp.comp_preset;
     p.comp = e->dsp.comp_on; p.cThr = CP[cp][0]; p.cRatio = CP[cp][1]; p.cKnee = CP[cp][2];
     p.cAtk = 1 - std::exp(-1.0 / (CP[cp][3] * e->fs)); p.cRel = 1 - std::exp(-1.0 / (CP[cp][4] * e->fs)); p.cMakeup = CP[cp][5];
@@ -353,7 +356,14 @@ static void publish(eqc_engine *e) {
     p.n = kMaxStages;
     p.limType = e->limType;
     p.ceil = std::pow(10.0, e->limThr / 20.0);
-    p.gain = std::pow(10.0, (e->level + e->profile_pre) / 20.0);
+    {   // tetto: la curva piu' alta (tutti i filtri + Voce + preamp del profilo) piu' il Livello non supera mai il tetto
+        double P = eqc_peak_gain(e);
+        if (d.ceiling_db > 50) { e->headroom = 0; p.agcUpMax = 6; } else {
+        double ceilDb = std::fmax(-20, std::fmin(0, d.ceiling_db));
+        e->headroom = -std::fmax(0.0, P + e->level - ceilDb);
+        p.agcUpMax = std::fmax(0.0, std::fmin(6.0, ceilDb - (P + e->level + e->headroom)));
+    } }
+    p.gain = std::pow(10.0, (e->level + e->profile_pre + e->headroom) / 20.0);
     p.bypass = e->bypass;
     // ---- Studio ----
     p.ms = (d.ms_mode == 1 || d.ms_mode == 2) ? d.ms_mode : 0;
@@ -477,7 +487,7 @@ eqc_engine *eqc_create(double fs) {
     for (int c = 0; c < 2; c++) { e->chCur[c] = e->chOld[c] = 0; e->chXf[c] = 0; }
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
-    std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
+    std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3; e->dsp.ceiling_db = 99; e->headroom = 0;   // senza eqc_set_dsp: nessun tetto (compatibile)
     e->compEnv = -120; e->compMin.store(1.f); std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
     e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
     e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.dlyN[0] = e->cur.dlyN[1] = 0; e->cur.swap = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
@@ -530,6 +540,7 @@ int eqc_extra_latency(eqc_engine *e) {
 }
 double eqc_take_dyn_db(eqc_engine *e) { return e->dynMin.exchange(0.f, std::memory_order_relaxed); }
 double eqc_lim_makeup_db(eqc_engine *e) { return e->lcDb.load(std::memory_order_relaxed); }
+double eqc_headroom_db(eqc_engine *e) { return e->headroom; }
 int eqc_conv_latency(void) { return eqconv::B; }
 int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     eqc_housekeeping(e);
@@ -601,6 +612,7 @@ void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
         s += mag_db(design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7), fs, f)
            + mag_db(design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7), fs, f);
         if (d.treble_on) s += mag_db(design(EQC_HIGHSHELF, fs, 10000, d.treble_db, 0.7), fs, f);
+        if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
         if (d.spk_on) for (int i = 0; i < d.spk_n && i < 6; i++) if (d.spk[i].enabled) s += mag_db(design_any(d.spk[i].type, fs, d.spk[i].freq, d.spk[i].gain, d.spk[i].q), fs, f);
@@ -670,7 +682,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         } else if (p.agc && rms > -55 && blk > -55) {
             double want = p.agcAmt * (-16.0 - rms);
             want = std::fmin(want, p.agcCeilDb + 2.0 - e->agcEnv);
-            want = std::fmax(-6.0, std::fmin(6.0, want));
+            want = std::fmax(-6.0, std::fmin(p.agcUpMax, want));   // mai sopra il tetto
             double step = (want > g0 ? 0.3 : 1.0) * dt;
             g1 = g0 + std::fmax(-step, std::fmin(step, want - g0));
         } else if (!p.agc) {

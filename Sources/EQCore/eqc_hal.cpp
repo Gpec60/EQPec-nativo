@@ -147,8 +147,9 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
         }
         {   // ingresso (prima dell'EQ): per Auto-tono e Segui la musica; e conta i salti bruschi
             unsigned w0 = h->wpos.load(std::memory_order_relaxed);
-            unsigned long j = 0;
+            unsigned long j = 0, wild = 0;
             for (int t = 0; t < n; t++) {
+                if (std::fabs(h->L[t]) > 2.f || std::fabs(h->R[t]) > 2.f) wild++;
                 h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
                 if (std::fabs(h->L[t] - h->lastIn[0]) > 0.5f || std::fabs(h->R[t] - h->lastIn[1]) > 0.5f) j++;
                 h->lastIn[0] = h->L[t]; h->lastIn[1] = h->R[t];
@@ -164,9 +165,10 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             unsigned cw = h->cpos.load(std::memory_order_relaxed);
             for (int t = 0; t < n; t++) { unsigned i = (cw + (unsigned)t) & (kCap - 1); h->cap[2 * i] = h->L[t]; h->cap[2 * i + 1] = h->R[t]; }
             h->cpos.store(cw + (unsigned)n, std::memory_order_release);
-            // guardia: la musica vera non salta di piu' di 0,5 fra un campione e l'altro (quasi mai);
-            // un blocco con 3 o piu' salti e' rovinato (rumore dal ponte): silenzio, poi 120 ms d'attesa e rientro dolce
-            if (j >= 3) {
+            // guardia: il rumore dal ponte (0.5.1: 1492 salti in pochi blocchi) salta quasi a ogni campione o va oltre +6 dB;
+            // la musica forte con piatti o master tagliati puo' avere qualche salto >0,5 (0.10.0, 01:54: 11 salti = falso allarme).
+            // Rovinato = salti in piu' di 1 campione su 8, oppure valori oltre +6 dBFS: silenzio, 120 ms d'attesa e rientro dolce
+            if (j >= 3 && (j * 8 >= (unsigned long)n || wild >= 2)) {
                 if (h->guardHold <= 0) h->guards.fetch_add(1, std::memory_order_relaxed);
                 h->guardHold = (int)(0.12 * (h->rate > 0 ? h->rate : 48000.0)) + n;
                 std::memset(h->L, 0, sizeof(float) * n); std::memset(h->R, 0, sizeof(float) * n);

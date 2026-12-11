@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.10.0"
+let appVersion = "0.10.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -63,6 +63,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var undoStack: [Setup] = [], redoStack: [Setup] = []
     let drawCheck = NSButton(checkboxWithTitle: "Disegna", target: nil, action: nil)
     let dspSummary = label("DSP: tutti spenti", 11, Theme.dim)
+    let dspOffButton = NSButton(title: "Spegni tutte", target: nil, action: nil)
     var bandViews: [NSView] = []
     var macVolume = 1.0
     var loadedIR = ""
@@ -468,18 +469,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loadIRIfNeeded()
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
-        var on: [String] = []
-        let s = cur.dsp
-        for (b, n) in [(s.presOn, "Presenza"), (s.bassOn, "Bassi"), (s.trebleOn, "Acuti"), (s.loudOn, "Loudness"), (s.voiceOn, "Voce"),
-                       (s.hpOn, "Anti-rombo"), (s.lpOn, "Alti morbidi"), (s.humOn, "Anti-ronzio"), (s.xfeedOn, "Crossfeed"),
-                       (s.widthOn, "Ampiezza"), (s.bmonoOn, "Bassi mono"), (s.ambOn, "Ambiente"), (s.balOn, "Bilanciamento"),
-                       (s.compOn, "Compressore"), (s.punchOn, "Punch"), (s.dessOn, "De-esser"), (s.warmOn, "Calore"),
-                       (s.excOn, "Brillantezza"), (s.bplusOn, "Bassi+"), (s.elecOn, "Elettronica"), (s.spkOn, "Casse"),
-                       (s.slOn, "Suona come"), (s.convOn, "Convoluzione"), (s.agcOn, "Livello intelligente"),
-                       (s.autoOn, "Auto-tono"), (s.followOn, "Segui la musica")] where b { on.append(n) }
-        dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP: " + on.joined(separator: ", ")
+        let on = cur.dsp.onNames
+        dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP (\(on.count)): " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
-        dspSummary.textColor = on.isEmpty ? Theme.dim : Theme.accent
+        dspSummary.textColor = on.isEmpty ? Theme.dim : on.count >= 6 ? Theme.amber : Theme.accent
+        dspOffButton.isHidden = on.isEmpty
+        dspOffButton.attributedTitle = NSAttributedString(string: on.count >= 6 ? "\(on.count) accese: spegni tutte" : "Spegni tutte",
+            attributes: [.foregroundColor: on.count >= 6 ? Theme.amber : Theme.accent, .font: Theme.font(11, .regular)])
     }
 
     /// Moduli che cambiano da soli, sempre piano: Livello intelligente (nel motore), Auto-tono, Segui la musica.
@@ -551,6 +547,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if cur.dsp.followOn { live["Segui la musica"] = genre.isEmpty ? "nessun brano" : genre == "?" ? "Musica?" : genre }
         if cur.dsp.linOn { live["Preciso"] = String(format: "+%.0f ms", Double(eqc_extra_latency(audio.dsp)) / max(8000, audio.sampleRate) * 1000) }
         if cur.dsp.limComp { live["Compensa livello"] = f(eqc_lim_makeup_db(audio.dsp)) + " dB" }
+        var ln: [String: String] = [:]
+        if cur.dsp.dynOn {   // riduzione vera dell'EQ dinamico (la piu' forte dall'ultima lettura)
+            let r = eqc_take_dyn_db(audio.dsp)
+            ln["EQ dinamico"] = r < -0.05 ? "adesso abbassa " + f(r) + " dB" : "adesso fermo (sotto la soglia)"
+        }
+        let hr = eqc_headroom_db(audio.dsp)
+        ln["Tetto volume"] = hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
+        if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
     }
 
@@ -594,6 +598,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loadedIR = ""
         applyDSP(); refreshCurve(); saveState()
         flash("Convoluzione: \(dst.lastPathComponent)")
+    }
+
+    @objc func dspAllOff() {
+        pushUndo()
+        cur.dsp.allOff(); applyParam(); applyDSP(); refreshCurve(); saveState()
+        flash("DSP: tutti spenti")
     }
 
     func dspChanged(_ st: DSPSetup, _ end: Bool) {
@@ -1439,7 +1449,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             text = (bypass ? "Bypass: suono originale" : "In funzione") + " · \(outName) · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
             if audio.overloads > 0 { color = Theme.amber }
-            if let b = bh, (b.outputVolume ?? 1) < 0.5 { text += " · volume del Mac basso: alzalo coi tasti" }
         }
         _ = outPk
         statusLabel.stringValue = text
@@ -1716,12 +1725,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
         spkPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
         dspPanel.onLoadIR = { [weak self] in self?.chooseIR() }
-        dspPanel.onAllOff = { [weak self] in
-            guard let self = self else { return }
-            self.pushUndo()
-            self.cur.dsp.allOff(); self.applyParam(); self.applyDSP(); self.refreshCurve(); self.saveState()
-            self.flash("DSP: tutti spenti")
-        }
+        dspPanel.onAllOff = { [weak self] in self?.dspAllOff() }
         dspPanel.build()
         dspScroll.documentView = dspPanel
         dspScroll.hasVerticalScroller = true
@@ -1745,6 +1749,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // DSP accesi
         put(dspSummary, 830, 306, 240, 16)
+        dspOffButton.isBordered = false; dspOffButton.alignment = .left
+        dspOffButton.target = self; dspOffButton.action = #selector(dspAllOff)
+        put(dspOffButton, 830, 323, 240, 16)
 
         // misure e limitatore
         section("Ingresso · Uscita", 830, 344, 240)

@@ -15,7 +15,7 @@ static const double FS = 48000;
 static void run(eqc_engine *e, V &L, V &R, int blk = 256) {
     for (size_t i = 0; i < L.size(); i += blk) { int n = (int)std::min<size_t>(blk, L.size() - i); eqc_process(e, &L[i], &R[i], &L[i], &R[i], n); }
 }
-static eqc_dsp off() { eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3; return d; }
+static eqc_dsp off() { eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3; d.ceiling_db = 99; return d; }
 // ampiezza e fase di una frequenza in un tratto (correlazione)
 static void ap(const V &x, size_t a, size_t b, double f, double &amp, double &ph) {
     double c = 0, s = 0;
@@ -238,6 +238,46 @@ int main() {
         CHECK(fabs(t - 6) < 0.3, "Bark suono %.2f dB", t);
         d.bark_on = 0; eqc_set_dsp(e, &d);
         CHECK(fabs(eqc_graphic_freq(e, 18) - 1250) < 1, "ritorno a ISO");
+        eqc_destroy(e);
+    }
+    // 9. Tetto (0.10.1): la somma di curva e Livello non supera mai il tetto; il Livello intelligente non lo supera
+    {
+        eqc_engine *e = eqc_create(FS);
+        double g[EQC_BANDS] = {0}; g[17] = 6; eqc_set_graphic(e, g);
+        eqc_dsp d = off(); d.ceiling_db = 0; eqc_set_dsp(e, &d);
+        double t0 = gain_db(e, 1000, 0.05), h = eqc_headroom_db(e);
+        d.ceiling_db = -6; eqc_set_dsp(e, &d); double t6 = gain_db(e, 1000, 0.05);
+        d.ceiling_db = 0; eqc_set_dsp(e, &d); eqc_set_level(e, -10); double tl = gain_db(e, 1000, 0.05);
+        printf("Tetto: +6 dB a 1 kHz -> con tetto 0 dB %+.2f (abbassa %.1f), tetto -6 %+.2f, con Livello -10 %+.2f dB\n", t0, h, t6, tl);
+        CHECK(fabs(t0) < 0.1 && fabs(t6 + 6) < 0.1 && fabs(tl + 4) < 0.1, "tetto");
+        eqc_destroy(e);
+        eqc_engine *f = eqc_create(FS); eqc_dsp a = off(); a.ceiling_db = 0; a.agc_on = 1; a.agc_amount = 1; eqc_set_dsp(f, &a);
+        V L(512), R(512); unsigned x = 5;
+        for (int b2 = 0; b2 < 48000 * 20 / 512; b2++) { for (int i = 0; i < 512; i++) { x = x * 1664525u + 1013904223u; L[i] = R[i] = (float)(((x >> 8) / 8388608.0 - 1) * 0.02); } eqc_process(f, L.data(), R.data(), L.data(), R.data(), 512); }
+        printf("Tetto: Livello intelligente su musica piana dopo 20 s %+.2f dB (prima poteva +6)\n", eqc_agc_db(f));
+        CHECK(eqc_agc_db(f) < 0.01, "il Livello intelligente supera il tetto");
+        eqc_destroy(f);
+    }
+    // 10. Fruscio: le 12 funzioni del log di Giuseppe tutte accese, rumore a -80 dBFS: l'uscita non e' piu' rumorosa
+    {
+        eqc_engine *e = eqc_create(44100);
+        double g[EQC_BANDS] = {0}; g[26] = 4; g[27] = 5; g[3] = 4; eqc_set_graphic(e, g);
+        eqc_set_presence(e, 3); eqc_set_limiter(e, EQC_LIM_TRUEPEAK, 0);
+        eqc_dsp d = off(); d.ceiling_db = 0;
+        d.voice_on = 1; d.voice_db = 4.5; d.xfeed_on = 1; d.width_on = 1; d.width = 1.3; d.amb_on = 1; d.amb = 0.3;
+        d.comp_on = 1; d.comp_preset = 1; d.warm_on = 1; d.warm_db = 4; d.exc_on = 1; d.exc = 0.4; d.bplus_on = 1; d.bplus = 0.5;
+        d.elec_on = 1; d.elec_amount = 1; d.elec_h2 = 0.8; d.elec_h3 = 0.4; d.elec_bass = 1; d.elec_bloom = 0.5; d.elec_pres = 0.5; d.elec_air = 1;
+        d.spk_on = 1; d.spk_n = 1; d.spk[0] = {EQC_PEAK, 120, 3, 1, 1}; d.auto_treble = 2; d.auto_bass = 1;
+        eqc_set_dsp(e, &d);
+        const int N = 44100 * 6; V L(N), R(N), L0; unsigned x = 11; double amp = pow(10, -80 / 20.0) * sqrt(3.0);
+        for (int i = 0; i < N; i++) { x = x * 1664525u + 1013904223u; L[i] = (float)(((x >> 8) / 8388608.0 - 1) * amp); x = x * 1664525u + 1013904223u; R[i] = (float)(((x >> 8) / 8388608.0 - 1) * amp); }
+        L0 = L; run(e, L, R);
+        auto rms = [](const V &v, int a) { double s = 0; for (size_t i = a; i < v.size(); i++) s += (double)v[i] * v[i]; return 10 * log10(s / (v.size() - a)); };
+        // acuti (sopra ~5 kHz): differenza prima-dopo con un passa-alto semplice
+        auto hi = [](const V &v, int a) { double s = 0, p = 0; for (size_t i = a; i < v.size(); i++) { double y = v[i] - p; p = v[i]; s += y * y; } return 10 * log10(s / (v.size() - a)); };
+        double di = rms(L, 44100) - rms(L0, 44100), dh = hi(L, 44100) - hi(L0, 44100);
+        printf("Fruscio con 12 funzioni accese (curva fino a +5 dB, tetto 0): totale %+.2f dB, acuti %+.2f dB, abbassamento automatico %.1f dB\n", di, dh, eqc_headroom_db(e));
+        CHECK(di < 0.5 && dh < 0.5, "il fruscio aumenta: %+.2f / %+.2f dB", di, dh);
         eqc_destroy(e);
     }
     printf(fails ? "%d prove Studio fallite\n" : "prove Studio passate\n", fails);

@@ -127,7 +127,7 @@ int main() {
             double sl = 0, sr = 0; for (int i = 24000; i < N; i++) { sl += L[i] * L[i]; sr += R[i] * R[i]; }
             oL = 10 * log10(sl / 24000 * 2 + 1e-30); oR = 10 * log10(sr / 24000 * 2 + 1e-30);
         };
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99;
         double l, r;
         d.xfeed_on = 1; d.xfeed_level = 1; eqc_set_dsp(f, &d);
         run(f, 0.1f, 0.1f, 1000, l, r); printf("crossfeed, centro 1 kHz: %.1f dB\n", l + 20);
@@ -155,7 +155,7 @@ int main() {
         const char *names[] = {"acuti", "anti-rombo", "alti morbidi", "anti-ronzio", "bassi mono", "bassi+", "voce", "ambiente",
                                "de-esser", "calore", "brillantezza", "punch", "bilanciamento", "elettronica", "casse"};
         for (int m = 0; m < 15; m++) {
-            eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1;
+            eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99;
             switch (m) {
                 case 0: d.treble_on = 1; d.treble_db = 4; break;
                 case 1: d.hp_on = 1; d.hp_freq = 80; break;
@@ -215,7 +215,7 @@ int main() {
     }
     // livello intelligente: sale piano (0,3 dB/s), al massimo +6, senza salti; auto-tono sposta bassi e alti
     {
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.agc_on = 1; d.agc_amount = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99; d.agc_on = 1; d.agc_amount = 1;
         eqc_set_dsp(f, &d);
         std::vector<float> L(512), R(512); unsigned x = 5; double prev = 0, maxStep = 0, at10 = 0;
         for (int b = 0; b < 48000 * 30 / 512; b++) {
@@ -234,7 +234,7 @@ int main() {
     }
     // livello intelligente fra due brani: dopo un finale piano e una pausa, il brano forte non parte con il guadagno in piu'
     {
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.agc_on = 1; d.agc_amount = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99; d.agc_on = 1; d.agc_amount = 1;
         eqc_set_dsp(f, &d); eqc_set_limiter(f, EQC_LIM_TRUEPEAK, 0);
         std::vector<float> L(512), R(512); unsigned x = 9; double before = 0, maxLim = 0;
         auto blk = [&](float amp) { for (int i = 0; i < 512; i++) { x = x * 1664525u + 1013904223u; L[i] = R[i] = ((x >> 9) / 8388608.0f - 1) * amp; }
@@ -250,7 +250,7 @@ int main() {
     }
     // risposta all'impulso con valori non validi o muta: niente numeri non validi, il suono non si blocca
     {
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99; d.conv_on = 1; d.conv_mix = 1;
         std::vector<float> ir(2000, 0.f); ir[0] = NAN; ir[5] = 0.5f; ir[9] = INFINITY;
         eqc_set_ir(f, ir.data(), nullptr, 2000); eqc_set_dsp(f, &d);
         std::vector<float> L(48000), R(48000); for (int i = 0; i < 48000; i++) L[i] = R[i] = 0.2f * (float)sin(i * 0.05);
@@ -263,7 +263,7 @@ int main() {
     }
     // casse vere: ritardo di un canale e scambio sinistro/destro
     {
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.delay_l_ms = 1.0; d.swap_lr = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99; d.delay_l_ms = 1.0; d.swap_lr = 1;
         eqc_set_dsp(f, &d);
         std::vector<float> L(48000, 0.f), R(48000, 0.f); L[30000] = 0.5f;
         for (int i = 0; i < 48000; i += 512) eqc_process(f, &L[i], &R[i], &L[i], &R[i], 48000 - i < 512 ? 48000 - i : 512);
@@ -280,7 +280,7 @@ int main() {
     }
     // convoluzione: impulso -> identico ma in ritardo di 256; risposta lunga 4 s in tempo reale
     {
-        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.conv_on = 1; d.conv_mix = 1;
+        eqc_engine *f = eqc_create(48000); eqc_dsp d = {}; d.width = 1; d.mac_volume = 1; d.ceiling_db = 99; d.conv_on = 1; d.conv_mix = 1;
         std::vector<float> ir(1000, 0.f); ir[0] = 1.f;
         CHECK(eqc_set_ir(f, ir.data(), nullptr, (int)ir.size()) == 0, "ir");
         eqc_set_dsp(f, &d);
@@ -345,7 +345,7 @@ int main() {
         for (const Case &c : cases) {
             eqc_engine *f = eqc_create(48000);
             eqc_set_limiter(f, 1, -6);
-            eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3;
+            eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 99; d.loud_strength = 0.5; d.bass_db = 3;
             const int N = 48000; std::vector<float> L(N), R(N);
             for (int i = 0; i < N; i++) { L[i] = 0.3f * (float)sin(2 * M_PI * 440 * i / 48000.0); R[i] = 0.3f * (float)sin(2 * M_PI * 440 * i / 48000.0 + 1.1); }
             double worst = 0;
@@ -373,7 +373,7 @@ int main() {
         eqc_filter pf[2] = {{EQC_LOWSHELF, 105, 4, 0.7, 1}, {EQC_PEAK, 3000, -3, 1.2, 1}};
         eqc_set_param(f, pf, 2, -5);
         eqc_set_presence(f, 3);
-        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3;
+        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 99; d.loud_strength = 0.5; d.bass_db = 3;
         d.elec_on = 1; d.elec_amount = 2; d.elec_bass = 4; d.elec_bloom = 2.4; d.elec_pres = 1; d.elec_air = -6; d.elec_zout = 3;
         d.spk_on = 1; d.spk_n = 2; d.spk[0] = eqc_filter{EQC_LOWSHELF, 120, 3, 0.7, 1}; d.spk[1] = eqc_filter{EQC_PEAK, 5000, -2, 1.5, 1};
         eqc_set_dsp(f, &d);

@@ -44,6 +44,40 @@ class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// Piccolo grafico sotto un controllo DSP: curva in frequenza (20 Hz-20 kHz), curva di dinamica o immagine stereo.
+final class MiniGraph: FlippedView {
+    enum Kind { case none, freq([Double]), dyn(Double), space(Double, Double = 0) }
+    var kind: Kind = .none { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let b = bounds, mid = b.midY
+        let p = NSBezierPath(); p.lineWidth = 1.2
+        switch kind {
+        case .none: return
+        case .freq(let v):
+            guard v.count > 1 else { return }
+            Theme.line.setFill(); NSRect(x: 0, y: mid, width: b.width, height: 0.5).fill()
+            let top = max(6, v.map { abs($0) }.max() ?? 6)
+            for (i, d) in v.enumerated() {
+                let pt = NSPoint(x: b.width * CGFloat(i) / CGFloat(v.count - 1), y: mid - CGFloat(d / top) * (b.height / 2 - 1))
+                if i == 0 { p.move(to: pt) } else { p.line(to: pt) }
+            }
+        case .dyn(let k):   // uscita rispetto all'ingresso: diagonale, sopra la soglia piega (k>0) o sale (k<0)
+            Theme.line.setFill(); NSRect(x: 0, y: b.height - 0.5, width: b.width, height: 0.5).fill()
+            let knee = b.width * 0.55
+            p.move(to: NSPoint(x: 0, y: b.height))
+            p.line(to: NSPoint(x: knee, y: b.height - knee * b.height / b.width))
+            let endY = b.height - (knee + (b.width - knee) * CGFloat(1 - k)) * b.height / b.width
+            p.line(to: NSPoint(x: b.width, y: max(0, endY)))
+        case .space(let w, let bal):   // due punti: sinistra e destra, distanza = ampiezza
+            let c = b.midX + CGFloat(bal) * b.width * 0.25, half = min(b.width / 2 - 3, CGFloat(w) * b.width * 0.22 + 2)
+            for x in [c - half, c + half] { p.appendOval(in: NSRect(x: x - 2.5, y: mid - 2.5, width: 5, height: 5)) }
+            Theme.accent.withAlphaComponent(0.25).setFill(); NSBezierPath(rect: NSRect(x: c - half, y: mid - 0.5, width: 2 * half, height: 1)).fill()
+            Theme.accent.setFill(); p.fill(); return
+        }
+        Theme.accent.setStroke(); p.stroke()
+    }
+}
+
 /// Sfondo arrotondato (la "pillola" del collegamento, i pannelli).
 class PanelView: FlippedView {
     var radius: CGFloat = 12

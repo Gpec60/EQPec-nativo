@@ -40,6 +40,7 @@ struct DSPSetup: Codable, Equatable {
     var limComp = false
     var ditherOn = false, ditherMode = 1    // 0 24 bit, 1 24 + noise shaping, 2 16, 3 16 + noise shaping
     var barkOn = false
+    var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
 
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
@@ -61,9 +62,20 @@ struct DSPSetup: Codable, Equatable {
         g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR); g(.profAmount, &profAmount)
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
-        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn)
+        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb)
     }
 
+    /// nomi delle funzioni accese (per l'avviso e il registro)
+    var onNames: [String] {
+        let l: [(Bool, String)] = [(presOn, "Presenza"), (bassOn, "Bassi"), (trebleOn, "Acuti"), (loudOn, "Loudness"), (voiceOn, "Voce"),
+            (hpOn, "Anti-rombo"), (lpOn, "Alti morbidi"), (humOn, "Anti-ronzio"), (xfeedOn, "Crossfeed"), (widthOn, "Ampiezza"),
+            (bmonoOn, "Bassi mono"), (ambOn, "Ambiente"), (balOn, "Bilanciamento"), (compOn, "Compressore"), (punchOn, "Punch"),
+            (dessOn, "De-esser"), (warmOn, "Calore"), (excOn, "Brillantezza"), (bplusOn, "Bassi+"), (elecOn, "Elettronica"),
+            (spkOn, "Casse"), (slOn, "Suona come"), (convOn, "Convoluzione"), (agcOn, "Livello intelligente"), (autoOn, "Auto-tono"),
+            (followOn, "Segui la musica"), (linOn, "Preciso"), (dynOn, "EQ dinamico"), (alignOn, "Allinea canali"), (msOn, "Mid/Side"),
+            (limComp, "Compensa livello"), (ditherOn, "Dithering")]
+        return l.filter { $0.0 }.map { $0.1 }
+    }
     var anyOn: Bool {
         presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
             || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn || agcOn || autoOn || followOn
@@ -184,6 +196,7 @@ enum DSPData {
         d.lim_comp = s.limComp ? 1 : 0
         d.dither_bits = s.ditherOn ? (s.ditherMode >= 2 ? 16 : 24) : 0; d.dither_shape = s.ditherMode % 2 == 1 ? 1 : 0
         d.bark_on = s.barkOn ? 1 : 0
+        d.ceiling_db = max(-20, min(0, s.ceilingDb))
         return d
     }
 
@@ -282,6 +295,22 @@ final class DSPPanel: FlippedView {
                 Row(title: "Anti-ronzio", help: "toglie il ronzio della corrente", kind: .popup(["50 Hz (Italia)", "60 Hz"]),
                     get: { ($0.humOn, Double($0.humMains)) }, set: { s, on, v in if let on = on { s.humOn = on } else { s.humMains = Int(v) } }),
             ]),
+            ("Casse e cuffie", [
+                Row(title: "Casse in cuffia", help: "carattere", kind: .popup(spkNames),
+                    get: { ($0.spkOn, Double($0.spk + 1)) }, set: { s, on, v in if let on = on { s.spkOn = on } else { s.spk = Int(v) - 1 } }),
+                Row(title: "", help: "intensità", kind: .slider(0, 1.5, Self.pct),
+                    get: { (false, $0.spkAmount) }, set: { s, _, v in s.spkAmount = v }),
+                Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
+                    get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
+            ]),
+            ("Dinamica", [
+                Row(title: "Compressore", help: "pianissimi più udibili", kind: .popup(["Dolce", "Serale", "Forte"]),
+                    get: { ($0.compOn, Double($0.compPreset)) }, set: { s, on, v in if let on = on { s.compOn = on } else { s.compPreset = Int(v) } }),
+                Row(title: "Punch", help: "attacchi di batteria e corde", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
+                Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
+            ]),
             ("Spazio", [
                 Row(title: "Crossfeed", help: "in cuffia come con le casse", kind: .popup(["Leggero", "Medio", "Forte"]),
                     get: { ($0.xfeedOn, Double($0.xfeedLevel)) }, set: { s, on, v in if let on = on { s.xfeedOn = on } else { s.xfeedLevel = Int(v) } }),
@@ -293,14 +322,6 @@ final class DSPPanel: FlippedView {
                     get: { ($0.ambOn, $0.amb) }, set: { s, on, v in if let on = on { s.ambOn = on } else { s.amb = v } }),
                 Row(title: "Bilanciamento", help: "sinistra ↔ destra", kind: .slider(-1, 1, { v in abs(v) < 0.03 ? "centro" : (v < 0 ? "S " : "D ") + Self.pct(abs(v)) }),
                     get: { ($0.balOn, $0.balance) }, set: { s, on, v in if let on = on { s.balOn = on } else { s.balance = (v * 20).rounded() / 20 } }),
-            ]),
-            ("Dinamica", [
-                Row(title: "Compressore", help: "pianissimi più udibili", kind: .popup(["Dolce", "Serale", "Forte"]),
-                    get: { ($0.compOn, Double($0.compPreset)) }, set: { s, on, v in if let on = on { s.compOn = on } else { s.compPreset = Int(v) } }),
-                Row(title: "Punch", help: "attacchi di batteria e corde", kind: .slider(0, 1, Self.pct),
-                    get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
-                Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
-                    get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
             ]),
             ("Colore", [
                 Row(title: "Calore", help: "saturazione morbida tipo valvola", kind: .slider(0, 12, Self.db),
@@ -315,14 +336,6 @@ final class DSPPanel: FlippedView {
                     get: { (false, Double($0.elecFin + 1)) }, set: { s, _, v in s.elecFin = Int(v) - 1 }),
                 Row(title: "", help: "intensità", kind: .slider(0, 2, Self.pct),
                     get: { (false, $0.elecAmount) }, set: { s, _, v in s.elecAmount = v }),
-            ]),
-            ("Casse e cuffie", [
-                Row(title: "Casse in cuffia", help: "carattere", kind: .popup(spkNames),
-                    get: { ($0.spkOn, Double($0.spk + 1)) }, set: { s, on, v in if let on = on { s.spkOn = on } else { s.spk = Int(v) - 1 } }),
-                Row(title: "", help: "intensità", kind: .slider(0, 1.5, Self.pct),
-                    get: { (false, $0.spkAmount) }, set: { s, _, v in s.spkAmount = v }),
-                Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
-                    get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
             ]),
             ("Automatici", [
                 Row(title: "Livello intelligente", help: "volume costante fra brani (piano)", kind: .slider(0, 1, Self.pct),
@@ -351,6 +364,9 @@ final class DSPPanel: FlippedView {
                     get: { ($0.ditherOn, Double($0.ditherMode)) }, set: { s, on, v in if let on = on { s.ditherOn = on } else { s.ditherMode = Int(v) } }),
                 Row(title: "Bande Bark", help: "31 bande sulla scala dell'udito", kind: .none,
                     get: { ($0.barkOn, 0) }, set: { s, on, _ in if let on = on { s.barkOn = on } }),
+                Row(title: "Tetto volume", help: "sempre attivo", kind: .popup(Self.ceilings.map { $0.0 }),
+                    get: { st in (true, Double(Self.ceilings.firstIndex { abs($0.1 - st.ceilingDb) < 0.01 } ?? 0)) },
+                    set: { s, on, v in if on == nil { s.ceilingDb = Self.ceilings[max(0, min(Self.ceilings.count - 1, Int(v)))].1 } }),
             ]),
             ("Convoluzione", [
                 Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
@@ -361,18 +377,72 @@ final class DSPPanel: FlippedView {
         ]
     }
 
+    static let ceilings: [(String, Double)] = [("0 dB · mai più forte dell'originale", 0), ("−3 dB · cuffie sensibili", -3),
+                                               ("−6 dB · cuffie molto sensibili (HD 567)", -6), ("−10 dB", -10)]
+    /// una frase sotto ogni controllo
+    static let notes: [String: String] = [
+        "Presenza": "Alza la zona dei 3 kHz: voci e strumenti più vicini.",
+        "Bassi": "Più corpo sotto 80 Hz, come la manopola dei bassi.",
+        "Acuti": "Alza o abbassa tutto quello che sta sopra i 10 kHz.",
+        "Loudness": "A volume basso rimette i bassi e gli alti che l'orecchio perde.",
+        "Voce": "Alza la voce solo al centro: gli strumenti ai lati restano.",
+        "Anti-rombo": "Taglia i bassissimi inutili (vibrazioni, rombo del giradischi).",
+        "Alti morbidi": "Taglia gli alti estremi: meno fruscio e durezza.",
+        "Anti-ronzio": "Toglie il ronzio della corrente (50 Hz e armoniche).",
+        "Crossfeed": "Un po' di ogni canale passa all'altro, come ascoltando le casse.",
+        "Ampiezza": "Restringe o allarga l'immagine stereo.",
+        "Bassi mono": "I bassi sotto 120 Hz restano al centro, più compatti.",
+        "Ambiente": "Le prime riflessioni di una piccola stanza, senza eco.",
+        "Bilanciamento": "Sposta il suono verso sinistra o verso destra.",
+        "Compressore": "Abbassa solo i passaggi forti: non alza mai il fruscio.",
+        "Punch": "Attacchi di batteria e corde più netti.",
+        "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
+        "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
+        "Brillantezza": "Armoniche delicate negli alti, senza alzarli.",
+        "Bassi+": "Armoniche dei bassi: si sentono anche su cuffie piccole.",
+        "Elettronica": "Il carattere di un pre e di un finale (ispirato, non misurato).",
+        "Casse in cuffia": "Il carattere di una cassa nota, con stanza e larghezza.",
+        "Suona come": "Avvicina la tua cuffia a una cuffia di riferimento.",
+        "Livello intelligente": "Volume simile fra un brano e l'altro (mai sopra il tetto).",
+        "Auto-tono": "Corregge piano bassi e alti secondo la musica.",
+        "Segui la musica": "Un tocco di bassi o alti secondo il genere del brano.",
+        "Preciso": "Stessa curva senza spostare la fase; più ritardo: non per video e Bluetooth.",
+        "EQ dinamico": "Abbassa la zona scelta solo quando suona troppo forte, il resto non cambia.",
+        "Allinea canali": "Ritarda un canale di pochi µs per centrare l'immagine.",
+        "Mid/Side": "L'EQ agisce solo al centro (voce, basso) o solo ai lati (ambiente).",
+        "Compensa livello": "Con il limitatore acceso il volume percepito non scende.",
+        "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
+        "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
+        "Tetto volume": "La somma di tutte le funzioni non supera mai il tetto: niente fruscio alzato.",
+        "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
+    ]
+    static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",
+                                         "Elettronica", "Casse in cuffia", "EQ dinamico"]
+    static let dynGraph: [String: MiniGraph.Kind] = ["Compressore": .dyn(0.5), "De-esser": .dyn(0.3), "Punch": .dyn(-0.4),
+        "Livello intelligente": .dyn(0.8), "Compensa livello": .dyn(0.2), "Calore": .dyn(0.25), "Tetto volume": .dyn(0.0),
+        "Crossfeed": .space(0.55), "Ampiezza": .space(1.0), "Bassi mono": .space(0.35), "Ambiente": .space(1.3),
+        "Bilanciamento": .space(0.8), "Allinea canali": .space(0.9), "Mid/Side": .space(0.6)]
+    var liveNote: [String: String] = [:]   // valori che cambiano da soli, davanti alla frase (es. EQ dinamico)
+    private var notesV: [Int: NSTextField] = [:]
+    private var graphsV: [Int: MiniGraph] = [:]
+    private var countLabel: NSTextField?
+    private var graphSetup: DSPSetup?
+    private lazy var scratch: OpaquePointer? = eqc_create(48000)
+    private static let gFreqs: [Double] = (0..<40).map { 20 * pow(1000, Double($0) / 39) }
+
     static let rowH: CGFloat = 23
     var live: [String: String] = [:]    // valori che i moduli automatici cambiano da soli
     func build() {
         subviews.forEach { $0.removeFromSuperview() }
-        rows = []; toggles = []; sliders = []; popups = []; values = []
+        rows = []; toggles = []; sliders = []; popups = []; values = []; notesV = [:]; graphsV = [:]; graphSetup = nil
         let colW = (bounds.width - 24) / 2
         var col = 0
-        var y: [CGFloat] = [0, 0]
+        var y: [CGFloat] = [22, 22]
+        let cl = label("", 11, Theme.dim); cl.frame = NSRect(x: 0, y: 3, width: bounds.width - 100, height: 16); addSubview(cl); countLabel = cl
         let groups = spec()
         // gruppi a sinistra: Tono, Dinamica, Convoluzione; a destra: Spazio, Colore, Casse
-        // Tono, Spazio, Dinamica, Colore, Casse, Automatici, Studio, Convoluzione
-        let place = [0, 1, 0, 1, 1, 0, 0, 1]
+        // Tono, Casse e cuffie, Dinamica, Spazio, Colore, Automatici, Studio, Convoluzione
+        let place = [0, 1, 0, 1, 1, 1, 0, 1]
         for (gi, (title, rs)) in groups.enumerated() {
             col = place[gi]
             let x0 = CGFloat(col) * (colW + 24)
@@ -380,8 +450,18 @@ final class DSPPanel: FlippedView {
             t.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
             t.frame = NSRect(x: x0, y: y[col] + 6, width: colW, height: 14); addSubview(t)
             y[col] += 22
+            var pending: Int? = nil
+            func flushNote() {
+                guard let k = pending else { return }
+                pending = nil
+                let n = label("", 10, Theme.dim); n.frame = NSRect(x: x0 + 76, y: y[col] - 1, width: colW - 76, height: 14)
+                n.lineBreakMode = .byTruncatingTail; addSubview(n); notesV[k] = n
+                let g = MiniGraph(frame: NSRect(x: x0 + 20, y: y[col] - 1, width: 50, height: 14)); addSubview(g); graphsV[k] = g
+                y[col] += 15
+            }
             for r in rs {
                 let idx = rows.count
+                if !r.title.isEmpty { flushNote() }
                 rows.append(r)
                 let yy = y[col]
                 var tg: NSButton? = nil
@@ -421,7 +501,9 @@ final class DSPPanel: FlippedView {
                 values.append(val)
                 tg?.toolTip = r.help
                 y[col] += Self.rowH
+                if !r.title.isEmpty { pending = idx }
             }
+            flushNote()
             y[col] += 4
         }
         let off = NSButton(title: "Spegni tutti", target: self, action: #selector(allOff))
@@ -443,7 +525,50 @@ final class DSPPanel: FlippedView {
             if live[r.title] == nil, case .none = r.kind { values[i].stringValue = "" }
         }
         irLabel?.stringValue = irName.isEmpty ? "nessun file" : irName
+        let n = setup.onNames.count
+        countLabel?.stringValue = n == 0 ? "Tutte le funzioni sono spente: suono originale."
+            : "\(n) funzion\(n == 1 ? "e accesa" : "i accese")" + (n >= 6 ? " · tante insieme si sommano e possono pompare il suono: prova a spegnerne qualcuna" : "")
+        countLabel?.textColor = n >= 6 ? Theme.amber : Theme.dim
+        for (k, v) in notesV {
+            let t = rows[k].title
+            let base = Self.notes[t] ?? ""
+            if let ln = liveNote[t], rows[k].get(setup).0 { v.stringValue = ln + " · " + base; v.textColor = Theme.accent } else { v.stringValue = base; v.textColor = Theme.dim }
+        }
+        if graphSetup != setup { graphSetup = setup; updateGraphs() }
     }
+
+    /// piccolo grafico dell'effetto: curva in frequenza (solo quella funzione, ai valori scelti) o un disegno
+    private func updateGraphs() {
+        guard let sc = scratch else { return }
+        for (k, g) in graphsV {
+            let r = rows[k]
+            if let kind = Self.dynGraph[r.title] {
+                var kk = kind
+                if r.title == "Ampiezza" { kk = .space(setup.width) }
+                if r.title == "Bilanciamento" { kk = .space(1.0, setup.balance) }
+                g.kind = kk; continue
+            }
+            guard Self.freqGraph.contains(r.title) else { g.kind = .none; continue }
+            var out = [Double](repeating: 0, count: Self.gFreqs.count)
+            var fr = Self.gFreqs
+            if r.title == "EQ dinamico" {
+                let dp = DSPData.dynPresets[max(0, min(DSPData.dynPresets.count - 1, setup.dynPreset))]
+                var f = [eqc_filter(type: Int32(EQC_PEAK.rawValue), freq: dp.1, gain: -setup.dynRange, q: dp.2, enabled: 1)]
+                eqc_set_param(sc, &f, 1, 0)
+                var dd = DSPData.engine(DSPSetup(), macVolume: 1); dd.ceiling_db = 99; eqc_set_dsp(sc, &dd)
+                eqc_response(sc, &fr, &out, Int32(fr.count))
+                eqc_set_param(sc, nil, 0, 0)
+            } else {
+                var s = setup; s.allOff(); r.set(&s, true, 0)
+                var dd = DSPData.engine(s, macVolume: 0.3); dd.ceiling_db = 99
+                eqc_set_dsp(sc, &dd); eqc_set_presence(sc, s.presOn ? s.presDb : 0)
+                eqc_response(sc, &fr, &out, Int32(fr.count))
+                eqc_set_presence(sc, 0)
+            }
+            g.kind = .freq(out)
+        }
+    }
+    deinit { if let s = scratch { eqc_destroy(s) } }
 
     private func changed(_ end: Bool) { updating = true; onChange?(setup, end); updating = false }
     @objc private func toggled(_ b: NSButton) { rows[b.tag].set(&setup, b.state == .on, 0); changed(true); refresh() }
