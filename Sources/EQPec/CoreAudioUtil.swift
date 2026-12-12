@@ -120,4 +120,34 @@ struct AudioDevice: Equatable {
     }
 
     var nominalRate: Double { CA.get(id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(0)) }
+
+    /// frequenze che l'uscita accetta: coppie min,max
+    var rateRanges: [Double] {
+        var a = CA.addr(kAudioDevicePropertyAvailableNominalSampleRates)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var r = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &r) == noErr else { return [] }
+        return r.flatMap { [$0.mMinimum, $0.mMaximum] }
+    }
+    var outputStreams: [AudioStreamID] { CA.ids(id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput) }
+
+    static func physicalFormat(_ s: AudioStreamID) -> AudioStreamBasicDescription? {
+        var a = CA.addr(kAudioStreamPropertyPhysicalFormat)
+        var f = AudioStreamBasicDescription(); var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        return AudioObjectGetPropertyData(s, &a, 0, nil, &size, &f) == noErr ? f : nil
+    }
+    @discardableResult
+    static func setPhysicalFormat(_ s: AudioStreamID, _ f: AudioStreamBasicDescription) -> OSStatus {
+        var a = CA.addr(kAudioStreamPropertyPhysicalFormat); var v = f
+        return AudioObjectSetPropertyData(s, &a, 0, nil, UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &v)
+    }
+    static func availablePhysicalFormats(_ s: AudioStreamID) -> [AudioStreamRangedDescription] {
+        var a = CA.addr(kAudioStreamPropertyAvailablePhysicalFormats)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(s, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var r = [AudioStreamRangedDescription](repeating: AudioStreamRangedDescription(), count: Int(size) / MemoryLayout<AudioStreamRangedDescription>.size)
+        guard AudioObjectGetPropertyData(s, &a, 0, nil, &size, &r) == noErr else { return [] }
+        return r
+    }
 }

@@ -137,6 +137,16 @@ void eqc_group_response(eqc_engine *e, int group, const double *freqs, double *o
 // guadagno stimato, ritardo allineato). scratch: un motore di appoggio (eqc_create) usato solo qui. in/out: mono, n campioni.
 // Ritorna la distorsione in % (ampiezza), -1 se non misurabile (silenzio). lag_out: ritardo trovato (campioni).
 double eqc_distortion(eqc_engine *scratch, eqc_engine *src, const float *in, const float *out, int n, int *lag_out);
+
+/* 0.13.0 frequenza nativa.
+   eqc_pick_rate: la frequenza da dare all'uscita. ranges = coppie min,max (come AvailableNominalSampleRates).
+   want supportata -> want; altrimenti la piu' vicina con rapporto intero (x2, /2, x4, /4: stessa famiglia 44,1 o 48,
+   conversione semplice); se nessuna -> current. want <= 0 -> current. */
+double eqc_pick_rate(double want, const double *ranges, int nranges, double current);
+/* eqc_pick_format: il formato fisico migliore per quella frequenza e quei canali: piu' bit (float a 32 bit = 24 bit
+   di mantissa, conta come 24,5). Ritorna l'indice, o -1 se nessuno va bene. */
+int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
+                    double rate, int channels_wanted);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
 // Picco piu' alto della curva (dB): per suggerire il Livello.

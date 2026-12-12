@@ -24,8 +24,88 @@ final class AudioEngine {
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     var onRestartNeeded: ((String) -> Void)?
 
+    // ---- 0.13.0 frequenza e risoluzione native ----
+    /// frequenza voluta per l'uscita (nil = come l'uscita, cioe' come l'abbiamo trovata)
+    var wantRate: Double?
+    /// uscita al massimo dei bit che supporta
+    var bestBits = false
+    private(set) var outBits = 0, outFloat = false
+    private struct Orig { var rate: Double; var formats: [AudioStreamID: AudioStreamBasicDescription] }
+    private var originals: [String: Orig] = [:]
+
+    private func prepareOutput(_ out: AudioDevice) {
+        defer { readBits(out) }
+        if out.isBluetooth { return }   // il Bluetooth decide da solo (di solito 48 kHz, 16-24 bit)
+        let cur = out.nominalRate
+        guard cur > 0 else { return }
+        var target = cur
+        if let w = wantRate {
+            var rg = out.rateRanges
+            target = rg.isEmpty ? cur : eqc_pick_rate(w, &rg, Int32(rg.count / 2), cur)
+        } else if let o = originals[out.uid]?.rate { target = o }
+        if abs(target - cur) > 1 {
+            if originals[out.uid] == nil { originals[out.uid] = Orig(rate: cur, formats: [:]); saveOrigRate(out.uid, cur) }
+            let st = CA.set(out.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(target))
+            for _ in 0..<30 where abs(out.nominalRate - target) > 1 { usleep(50_000) }
+            Log.write("frequenza uscita \(out.name): \(cur) -> \(target) Hz (\(st == noErr ? "ok" : "errore \(st)"), adesso \(out.nominalRate))")
+        }
+        let rate = out.nominalRate
+        for sid in out.outputStreams {
+            guard let f = AudioDevice.physicalFormat(sid) else { continue }
+            if bestBits {
+                let av = AudioDevice.availablePhysicalFormats(sid)
+                guard !av.isEmpty else { continue }
+                var bits = av.map { Int32($0.mFormat.mBitsPerChannel) }, fl = av.map { Int32(($0.mFormat.mFormatFlags & kAudioFormatFlagIsFloat) != 0 ? 1 : 0) }
+                var mn = av.map { $0.mSampleRateRange.mMinimum }, mx = av.map { $0.mSampleRateRange.mMaximum }
+                var ch = av.map { Int32($0.mFormat.mChannelsPerFrame) }
+                let i = Int(eqc_pick_format(Int32(av.count), &bits, &fl, &mn, &mx, &ch, rate, Int32(f.mChannelsPerFrame)))
+                guard i >= 0 else { continue }
+                var nf = av[i].mFormat; nf.mSampleRate = rate
+                if nf.mBitsPerChannel != f.mBitsPerChannel || nf.mFormatFlags != f.mFormatFlags {
+                    if originals[out.uid] == nil { originals[out.uid] = Orig(rate: cur, formats: [:]) }
+                    if originals[out.uid]?.formats[sid] == nil { originals[out.uid]?.formats[sid] = f }
+                    let st = AudioDevice.setPhysicalFormat(sid, nf)
+                    Log.write("bit uscita \(out.name): \(f.mBitsPerChannel) -> \(nf.mBitsPerChannel)\((nf.mFormatFlags & kAudioFormatFlagIsFloat) != 0 ? " float" : "") (\(st == noErr ? "ok" : "errore \(st)"))")
+                }
+            } else if var o = originals[out.uid]?.formats[sid] {   // tornare ai bit di prima
+                o.mSampleRate = rate
+                AudioDevice.setPhysicalFormat(sid, o)
+                originals[out.uid]?.formats[sid] = nil
+            }
+        }
+        if let o = originals[out.uid], o.formats.isEmpty, abs(o.rate - out.nominalRate) < 1 { originals[out.uid] = nil; saveOrigRate(out.uid, nil) }
+    }
+    private func readBits(_ out: AudioDevice) {
+        guard let s = out.outputStreams.first, let f = AudioDevice.physicalFormat(s) else { outBits = 0; return }
+        outBits = Int(f.mBitsPerChannel); outFloat = (f.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+    }
+    /// frequenze di prima anche su disco: se EQPec si chiudesse male, al giro dopo si rimettono
+    private func saveOrigRate(_ uid: String, _ r: Double?) {
+        var d = UserDefaults.standard.dictionary(forKey: "origRates") as? [String: Double] ?? [:]
+        if let r = r { if d[uid] == nil { d[uid] = r } } else { d[uid] = nil }
+        UserDefaults.standard.set(d, forKey: "origRates")
+    }
+    func restoreOriginals() {
+        for (uid, o) in originals {
+            guard let dev = AudioDevice.byUID(uid) else { continue }
+            if abs(dev.nominalRate - o.rate) > 1 {
+                CA.set(dev.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(o.rate))
+                for _ in 0..<30 where abs(dev.nominalRate - o.rate) > 1 { usleep(50_000) }
+            }
+            for (sid, f) in o.formats { var ff = f; ff.mSampleRate = o.rate; AudioDevice.setPhysicalFormat(sid, ff) }
+            Log.write("uscita \(dev.name) rimessa come prima: \(o.rate) Hz")
+            saveOrigRate(uid, nil)
+        }
+        originals = [:]
+        // avanzi di una chiusura brusca
+        let d = UserDefaults.standard.dictionary(forKey: "origRates") as? [String: Double] ?? [:]
+        for (uid, r) in d { if let dev = AudioDevice.byUID(uid), abs(dev.nominalRate - r) > 1 { CA.set(dev.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(r)) } }
+        UserDefaults.standard.removeObject(forKey: "origRates")
+    }
+
     init() {
         dsp = eqc_create(48000)!
+        for (uid, r) in UserDefaults.standard.dictionary(forKey: "origRates") as? [String: Double] ?? [:] { originals[uid] = Orig(rate: r, formats: [:]) }
     }
 
     var callbacks: UInt { hal.map { UInt(eqc_hal_callbacks($0)) } ?? 0 }
@@ -106,6 +186,7 @@ final class AudioEngine {
         guard let out = outs.first(where: { $0.uid == outputUID }) ?? outs.first(where: { $0.isBuiltIn }) ?? outs.first else {
             return "Nessuna uscita audio trovata."
         }
+        prepareOutput(out)   // 0.13.0: frequenza nativa e bit dell'uscita (o come prima)
         // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
         if bh.nominalRate != rate {
@@ -213,6 +294,7 @@ final class AudioEngine {
         destroyAggregate()
         if let h = hal { eqc_hal_destroy(h); hal = nil }
         running = false
+        if uid != nil { restoreOriginals() }   // spento o uscita da EQPec: frequenza e bit dell'uscita come li avevamo trovati
         if manageSystemOutput, let uid = uid, let dev = AudioDevice.byUID(uid), dev.isRealOutput {
             AudioDevice.setDefaultOutput(dev.id)
         }

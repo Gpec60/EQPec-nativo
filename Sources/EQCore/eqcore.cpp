@@ -1227,3 +1227,28 @@ double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const fl
     if (lag_out) *lag_out = bestL;
     return 100.0 * std::sqrt(r / sOut);
 }
+
+// ---- 0.13.0 frequenza nativa ----
+static bool rate_ok(double r, const double *rg, int n) {
+    for (int i = 0; i < n; i++) if (r >= rg[2 * i] - 0.5 && r <= rg[2 * i + 1] + 0.5) return true;
+    return false;
+}
+double eqc_pick_rate(double want, const double *ranges, int nranges, double current) {
+    if (want <= 0 || !ranges || nranges <= 0) return current;
+    if (rate_ok(want, ranges, nranges)) return want;
+    // stessa famiglia, rapporto intero: prima il piu' vicino (x2 e /2), a parita' il piu' alto (non si perde banda)
+    const double ratios[] = {2, 0.5, 4, 0.25, 8, 0.125};
+    for (double k : ratios) if (rate_ok(want * k, ranges, nranges)) return want * k;
+    return current;
+}
+int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
+                    double rate, int channels_wanted) {
+    int best = -1; double bs = -1;
+    for (int i = 0; i < n; i++) {
+        if (rate < rmin[i] - 0.5 || rate > rmax[i] + 0.5) continue;
+        if (channels_wanted > 0 && channels[i] != channels_wanted) continue;
+        double sc = is_float[i] ? (bits[i] >= 32 ? 24.5 : bits[i]) : bits[i];
+        if (sc > bs) { bs = sc; best = i; }
+    }
+    return best;
+}

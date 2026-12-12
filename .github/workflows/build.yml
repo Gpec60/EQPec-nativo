@@ -25,6 +25,8 @@ jobs:
           ./studio_test
           clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/filters_test.cpp -o filters_test
           ./filters_test
+          clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/native_test.cpp -o native_test
+          ./native_test
       - name: App e dmg (universale, macOS 11+)
         run: scripts/make_app.sh
       - name: Foto delle schede e testi tagliati
@@ -43,6 +45,7 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-rate "BlackHole 16ch"
       - name: Prova del driver EQPec (installa, ascolta, disinstalla)
         if: ${{ inputs.prove != 'false' }}
         continue-on-error: true

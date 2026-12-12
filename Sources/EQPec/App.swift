@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.12.2"
+let appVersion = "0.13.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -49,6 +49,52 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let clipLabel = label("nessun clip", 11, Theme.dim)
     let peakLabel = label("", 11, Theme.dim)
     let latencyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    // 0.13.0 frequenza: 0 come l'uscita, 1 nativa (segue il brano), 2... frequenza fissa
+    let ratePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    static let fixedRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000]
+    static let rateChoices = ["Frequenza: come l'uscita", "Frequenza: nativa"] + fixedRates.map { "Frequenza: " + khzText($0) }
+    var rateMode: Int { max(0, min(rateChoices.count - 1, d.integer(forKey: "rateMode"))) }
+    var trackRate = 0.0, lastNativeWant: Double?
+    static func khzText(_ r: Double) -> String {
+        let k = r / 1000
+        return (k.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f kHz", k) : String(format: "%.1f kHz", k)).replacingOccurrences(of: ".", with: ",")
+    }
+    /// la frequenza da chiedere all'uscita (nil = come l'avevamo trovata)
+    func desiredRate() -> Double? {
+        switch rateMode {
+        case 0: return nil
+        case 1: if trackRate > 0 { lastNativeWant = trackRate }; return lastNativeWant
+        default: return Self.fixedRates[rateMode - 2]
+        }
+    }
+    /// Nativa: brano nuovo a un'altra frequenza -> l'uscita passa alla stessa (riavvio breve dell'audio)
+    func nativeCheck() {
+        guard rateMode == 1, powered, audio.running, trackRate > 0, let out = audio.output, !out.isBluetooth else { return }
+        var rg = out.rateRanges
+        let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(trackRate, &rg, Int32(rg.count / 2), audio.sampleRate)
+        if abs(tgt - audio.sampleRate) > 1 { scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt))") }
+    }
+    @objc func ratePicked(_ s: NSPopUpButton) {
+        d.set(s.indexOfSelectedItem, forKey: "rateMode")
+        Log.write("frequenza: \(Self.rateChoices[rateMode])")
+        if powered { startAudio() }
+    }
+    /// testo per la barra in basso: "brano 96 kHz → uscita 96 kHz · 24 bit"
+    func rateText() -> (String, String) {
+        let o = Self.khzText(audio.sampleRate)
+        let bits = audio.outBits > 0 ? " · \(audio.outBits) bit\(audio.outFloat ? " float" : "")" : ""
+        let bt = audio.output?.isBluetooth ?? false
+        switch rateMode {
+        case 0: return (o, "Frequenza come l'uscita del Mac (Configurazione MIDI Audio). Scegli «nativa» per seguire il brano.")
+        case 1:
+            if bt { return ("uscita \(o) (Bluetooth)", "Il Bluetooth decide da solo la frequenza: niente modalità nativa.") }
+            guard trackRate > 0 else { return ("brano: frequenza non nota → uscita \(o)\(bits)", "Musica non dice la frequenza di questo brano (succede con lo streaming): l'uscita resta com'è.") }
+            let same = abs(trackRate - audio.sampleRate) < 1
+            return ("brano \(Self.khzText(trackRate)) → uscita \(o)\(bits)", same ? "Stessa frequenza del brano: nessun ricampionamento da parte di EQPec. Bit: il massimo che l'uscita accetta."
+                : "L'uscita non accetta \(Self.khzText(trackRate)): uso \(o), il rapporto intero più vicino (conversione semplice).")
+        default: return ("uscita \(o) (scelta)\(bits)", "Frequenza fissa scelta da te; bit al massimo che l'uscita accetta.")
+        }
+    }
     let bandsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let qPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let loginCheck = NSButton(checkboxWithTitle: "Apri al login", target: nil, action: nil)
@@ -104,7 +150,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             tell application "Music"
                 if player state is playing then
                     set t to current track
-                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t)
+                    set sr to 0
+                    try
+                        set sr to sample rate of t
+                    end try
+                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text)
                 end if
             end tell
         end if
@@ -222,6 +272,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // volume vero scelto dall'utente, letto prima di toccare qualsiasi uscita
         let preDev = outputUID.flatMap { AudioDevice.byUID($0) } ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
         preVolume = preDev?.hwVolume
+        audio.wantRate = desiredRate(); audio.bestBits = rateMode != 0
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
             Log.write("errore: \(err)")
@@ -299,6 +350,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Se il Mac e' rimasto sul ponte (uscita sparita, arresto anomalo, EQPec spento) lo rimetto sull'uscita vera.
     func restoreSystemOutput() {
+        if !audio.running { audio.restoreOriginals() }   // frequenza e bit dell'uscita come li avevamo trovati
         guard let b = AudioDevice.blackHole(), AudioDevice.defaultOutput() == b.id else { return }
         let real = outputUID.flatMap { AudioDevice.byUID($0) }.flatMap { $0.isRealOutput ? $0 : nil }
             ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
@@ -539,7 +591,87 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 if advSaveTicks % 20 == 0 { saveState() }
             }
         }
-        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene) }
+        if advDSP && advAuto && r.ready && r.confident && audio.running && !bypass, advisorDSPStep(r) {
+            applyDSP(); refreshCurve()
+            advSaveTicks += 1
+            if advSaveTicks % 20 == 0 { saveState() }
+        }
+        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene); showAdvisorDSP() }
+    }
+
+    // ---- 0.13.0 il Consigliere usa anche il DSP (solo se permesso, solo con Automatico) ----
+    static let advMods: [(String, WritableKeyPath<DSPSetup, Bool>, WritableKeyPath<DSPSetup, Double>, Double)] = [
+        ("De-esser", \.dessOn, \.dess, 0.02), ("EQ dinamico", \.dynOn, \.dynRange, 0.2), ("Brillantezza", \.excOn, \.exc, 0.02),
+        ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1)]
+    var advDSP: Bool { d.bool(forKey: "advisorDSP") }
+    lazy var advOwned: Set<String> = Set(d.stringArray(forKey: "advOwned") ?? [])
+    lazy var advBackup: DSPSetup? = d.data(forKey: "advBackup").flatMap { try? JSONDecoder().decode(DSPSetup.self, from: $0) }
+    func saveAdvOwned() {
+        d.set(Array(advOwned), forKey: "advOwned")
+        if let b = advBackup, let data = try? JSONEncoder().encode(b) { d.set(data, forKey: "advBackup") } else { d.removeObject(forKey: "advBackup") }
+    }
+    /// un passo piccolo verso le funzioni proposte; ritorna true se ha cambiato qualcosa
+    func advisorDSPStep(_ r: Advisor.Result) -> Bool {
+        var changed = false
+        for (name, on, val, step) in Self.advMods {
+            let target = r.dsp[name] ?? 0
+            if advOwned.contains(name) {
+                if !cur.dsp[keyPath: on] { advOwned.remove(name); changed = true; continue }   // l'hai spenta tu: e' tua
+                let v = cur.dsp[keyPath: val]
+                var nv = v + max(-step, min(step, target - v)); if abs(nv - target) < step * 0.5 { nv = target }
+                if abs(nv - v) > 1e-9 { cur.dsp[keyPath: val] = nv; changed = true }
+                if target <= 0 && nv <= 1e-6 { advRelease(name); changed = true; Log.write("consigliere DSP: spegne \(name)") }
+            } else if target > 0 && !cur.dsp[keyPath: on] {   // accesa da te: non si tocca
+                if advBackup == nil { advBackup = cur.dsp }
+                advOwned.insert(name)
+                cur.dsp[keyPath: on] = true; cur.dsp[keyPath: val] = 0
+                if name == "EQ dinamico" { cur.dsp.dynPreset = 0; cur.dsp.dynThr = -30 }
+                Log.write("consigliere DSP: accende \(name) (fino a \(target))"); changed = true
+            }
+        }
+        if changed { saveAdvOwned() }
+        return changed
+    }
+    private func advRelease(_ name: String) {
+        guard let m = Self.advMods.first(where: { $0.0 == name }) else { return }
+        let b = advBackup ?? DSPSetup()
+        cur.dsp[keyPath: m.1] = false; cur.dsp[keyPath: m.2] = b[keyPath: m.2]
+        if name == "EQ dinamico" { cur.dsp.dynPreset = b.dynPreset; cur.dsp.dynThr = b.dynThr }
+        advOwned.remove(name)
+        if advOwned.isEmpty { advBackup = nil }
+    }
+    /// Rimetti come prima: spegne le funzioni accese dal Consigliere, con i valori di prima
+    func advisorRestoreDSP() {
+        guard !advOwned.isEmpty else { return }
+        let names = advOwned.sorted()
+        for n in names { advRelease(n) }
+        saveAdvOwned(); applyDSP(); refreshCurve(); saveState()
+        Log.write("consigliere DSP: rimesso come prima (\(names.joined(separator: ", ")))")
+        flash("DSP come prima: spente \(names.joined(separator: ", "))")
+        showAdvisorDSP()
+    }
+    func advisorSetDSP(_ on: Bool) {
+        d.set(on, forKey: "advisorDSP")
+        Log.write("consigliere DSP: \(on ? "permesso" : "non permesso")")
+        if !on { advisorRestoreDSP() }
+        flash(on ? (advAuto ? "Il Consigliere può usare anche il DSP (dosi piccole, piano)" : "Il Consigliere userà il DSP quando accendi Automatico") : "Il Consigliere non usa più il DSP")
+        showAdvisorDSP()
+    }
+    func advDSPText(_ name: String) -> String {
+        switch name {
+        case "EQ dinamico": return String(format: "EQ dinamico −%.1f dB", cur.dsp.dynRange)
+        case "Calore": return String(format: "Calore %.1f dB", cur.dsp.warmDb)
+        case "De-esser": return "De-esser \(Int((cur.dsp.dess * 100).rounded()))%"
+        case "Brillantezza": return "Brillantezza \(Int((cur.dsp.exc * 100).rounded()))%"
+        default: return "Bassi+ \(Int((cur.dsp.bplus * 100).rounded()))%"
+        }
+    }
+    func showAdvisorDSP() {
+        let line: String
+        if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
+        else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi Automatico per farlo lavorare" }
+        else { line = "accese dal Consigliere: " + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
+        filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty)
     }
 
     func advisorAccept() {
@@ -554,6 +686,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pushUndo()
         cur.advisor = []
         if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
+        if !advOwned.isEmpty { for n in advOwned.sorted() { advRelease(n) }; saveAdvOwned(); applyDSP() }
         applyFilters(); refreshCurve(); saveState()
         flash("Consigliere: filtri tolti")
     }
@@ -753,6 +886,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let ab = autoB + tiltB * (cur.dsp.followOn ? cur.dsp.followAmount : 1), at = autoT + tiltT * (cur.dsp.followOn ? cur.dsp.followAmount : 1)
         sentAuto = (ab, at)
         var dd = DSPData.engine(cur.dsp, macVolume: macVolume, autoBass: ab, autoTreble: at)
+        // si scende a 16 bit (uscita che non va oltre): dithering automatico, se non l'hai gia' acceso tu
+        if !cur.dsp.ditherOn && rateMode != 0 && audio.outBits > 0 && audio.outBits <= 16 && !audio.outFloat { dd.dither_bits = 16; dd.dither_shape = 0 }
         eqc_set_dsp(audio.dsp, &dd)
         let bf = DSPData.bandFreqs(cur.dsp.barkOn)
         if Presets.bandFreqs != bf {   // scala delle bande cambiata: etichette nuove
@@ -819,6 +954,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
             if g != lastGenre { lastGenre = g }
             lastAlbum = (!musicErr && r.components(separatedBy: "\t").count >= 4) ? r.components(separatedBy: "\t")[3] : ""
+            let pr = r.components(separatedBy: "\t")
+            let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
+            if sr != trackRate { trackRate = sr; if sr > 0 { Log.write("brano a \(sr) Hz") }; nativeCheck() }
             if nowPlaying != lastTrack { lastTrack = nowPlaying; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
             if cur.dsp.followOn {
@@ -860,6 +998,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if levelTotal.stringValue != t { levelTotal.stringValue = t }
         }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
+        for n in advOwned { ln[n] = "Consigliere" + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere: si vede
         ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto" : hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
@@ -1764,8 +1903,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 : "Permesso Microfono mancante: Preferenze di Sistema › Sicurezza e Privacy › Privacy › Microfono › EQPec"
             color = mic == .authorized ? Theme.inkDim : Theme.red
         } else {
-            let khz = audio.sampleRate / 1000
-            let rate = khz.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f kHz", khz) : String(format: "%.1f kHz", khz)
+            let (rate, why) = rateText()
+            ratePopup.toolTip = why
             text = (bypass ? "Bypass: suono originale" : "In funzione") + " · \(outName) · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
             if audio.overloads > 0 { color = Theme.amber }
@@ -2080,6 +2219,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onPreset = { [weak self] k in self?.advisorPreset(k) }
         filtersPanel.onCopyToMine = { [weak self] in self?.advisorCopyToMine() }
         filtersPanel.onSavePreset = { [weak self] in self?.savePreset() }
+        filtersPanel.onDSP = { [weak self] on in self?.advisorSetDSP(on) }
+        filtersPanel.onRestoreDSP = { [weak self] in self?.advisorRestoreDSP() }
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)
@@ -2167,7 +2308,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         foot.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
         put(foot, 0, H - 52, W, 52)
         put(statusDot, 30, 18, 14, 16, in: foot)
-        put(statusLabel, 46, 18, 600, 16, in: foot)
+        put(statusLabel, 46, 18, 420, 16, in: foot)
+        popup(ratePopup, Self.rateChoices)
+        ratePopup.selectItem(at: rateMode)
+        ratePopup.target = self; ratePopup.action = #selector(ratePicked(_:))
+        put(ratePopup, 470, 13, 178, 24, in: foot)
         put(label("Ritardo", 11, Theme.inkDim, align: .right), 650, 18, 60, 16, in: foot)
         popup(latencyPopup, Self.latencyChoices.map { $0.0 })
         latencyPopup.selectItem(at: min(2, max(0, d.object(forKey: "latency") == nil ? 1 : d.integer(forKey: "latency"))))
@@ -2374,5 +2519,32 @@ func runVolumeSelfTest(outputName: String) -> Int32 {
         check(AudioDevice.defaultOutput() == out.id, "il Mac e' tornato sull'uscita vera")
     }
     out.setVolumeScalar(0.5)
+    return failed
+}
+
+/// Prova della frequenza nativa (GitHub Actions): EQPec --selftest-rate "BlackHole 16ch"
+/// l'uscita passa alla frequenza voluta, poi allo spegnimento torna a quella di prima.
+func runRateSelfTest(outputName: String) -> Int32 {
+    var failed: Int32 = 0
+    func check(_ ok: Bool, _ msg: String) { print(ok ? "ok:" : "ERRORE:", msg); if !ok { failed = 3 } }
+    guard let out = AudioDevice.all().first(where: { $0.name.contains(outputName) }) else { print("uscita non trovata"); return 1 }
+    CA.set(out.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(44100))
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    let before = out.nominalRate
+    print("--- uscita di prova a \(before) Hz, frequenze \(out.rateRanges)")
+    let a = AudioEngine()
+    for want in [96000.0, 48000.0, 192000.0] {
+        a.wantRate = want; a.bestBits = true
+        if let err = a.startForTest(outputUID: out.uid) { print("ERRORE avvio:", err); return 1 }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        check(abs(out.nominalRate - want) < 1, "brano \(want) Hz -> uscita \(out.nominalRate) Hz, motore \(a.sampleRate) Hz, \(a.outBits) bit")
+        check(abs(a.sampleRate - want) < 1, "il motore lavora alla stessa frequenza")
+        let cb = a.callbacks
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        check(a.callbacks > cb, "l'audio gira (\(a.callbacks - cb) giri in 1 s)")
+    }
+    a.stop(restoreTo: out.uid)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+    check(abs(out.nominalRate - before) < 1, "dopo lo spegnimento l'uscita e' tornata a \(out.nominalRate) Hz (era \(before))")
     return failed
 }

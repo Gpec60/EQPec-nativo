@@ -106,6 +106,7 @@ final class Advisor {
         var lines: [String] = []
         var hints: [String] = []
         var measure = ""          // i numeri: perche' propone poco o molto
+        var dsp: [String: Double] = [:]   // 0.13.0 funzioni DSP proposte (nome -> quantita'), solo valori piccoli e sicuri
         var balanced = false
     }
     struct Context {
@@ -297,6 +298,13 @@ final class Advisor {
         }
         for i in [2, 4] where t[i].gain > 0 { t[i].q = min(t[i].q, 0.9) }   // le aggiunte sempre larghe e dolci
         for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
+        // DSP (solo se l'utente lo permette): poche funzioni sicure, a dosi piccole
+        if cs < 0 { r.dsp["De-esser"] = cs <= -2 ? 0.4 : 0.25 }
+        let cp0 = min(0, corr(dP, 2, 0.6))
+        if sc != 9 && cp0 < 0 { r.dsp["EQ dinamico"] = cp0 <= -2 ? 4 : 3 }
+        if ![7, 9].contains(sc), corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
+        if [0, 1, 2, 3, 4, 5, 10].contains(sc), cb > 0 { r.dsp["Bassi+"] = cb >= 1.5 ? 0.35 : 0.25 }
+        if [6, 8].contains(sc), (min(0, corr(dP, 2, 0.6)) < 0 || corr(dA, 3, 0.5) < 0) { r.dsp["Calore"] = 2 }
         func sg(_ x: Double) -> String { (abs(x) < 0.5 ? "0" : String(format: "%+.0f", x)).replacingOccurrences(of: "-", with: "−") }
         r.measure = "Misura (media 15 s) rispetto al tipico di \(Self.sceneNames[sc]): bassi \(sg(dB)) dB · medi-alti \(sg(dP)) · sibilanti \(sg(dS)) · aria \(sg(dA))"
             + (abs(c.bassChainDb) >= 1 ? String(format: " · bassi già cambiati da bande/DSP/impianto: %+.0f dB", c.bassChainDb).replacingOccurrences(of: "-", with: "−") : "")
@@ -365,6 +373,11 @@ final class FiltersPanel: FlippedView {
     var onPreset: ((Int) -> Void)?
     var onCopyToMine: (() -> Void)?
     var onSavePreset: (() -> Void)?
+    var onDSP: ((Bool) -> Void)?
+    var onRestoreDSP: (() -> Void)?
+    let dspCheck = NSButton(checkboxWithTitle: "Anche il DSP", target: nil, action: nil)
+    let dspLine = label("", 10, Theme.accent)
+    let restoreButton = NSButton(title: "Rimetti come prima", target: nil, action: nil)
     let copyButton = NSButton(title: "Copia nei miei filtri", target: nil, action: nil)
     let saveButton = NSButton(title: "Salva come preset…", target: nil, action: nil)
     let graph = GraphView()
@@ -429,7 +442,7 @@ final class FiltersPanel: FlippedView {
         put(emptyLabel, 8, 156, 740, 16)
         // Consigliere
         advBox.radius = 10
-        put(advBox, 0, 338, 768, 158)
+        put(advBox, 0, 338, 768, 178)
         let at = label("", 10, Theme.dim)
         at.attributedStringValue = NSAttributedString(string: "CONSIGLIERE", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
         put(at, 12, 8, 120, 14, in: advBox)
@@ -448,24 +461,35 @@ final class FiltersPanel: FlippedView {
         let ab = box { [weak self] _ in self?.onAccept?() }
         acceptButton.target = ab; acceptButton.action = #selector(ActionBox.fire(_:))
         acceptButton.toolTip = "Mette i filtri proposti (puoi tornare indietro con Annulla nella scheda Bande o con Togli)"
-        put(acceptButton, 8, 132, 80, 22, in: advBox)
+        put(acceptButton, 8, 152, 80, 22, in: advBox)
         autoCheck.font = Theme.font(11, .regular)
         let cb = box { [weak self] s in self?.onAuto?((s as? NSButton)?.state == .on) }
         autoCheck.target = cb; autoCheck.action = #selector(ActionBox.fire(_:))
         autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB): niente clic"
-        put(autoCheck, 96, 134, 100, 18, in: advBox)
+        put(autoCheck, 96, 154, 100, 18, in: advBox)
         clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
         let cl = box { [weak self] _ in self?.onClearAdvisor?() }
         clearButton.target = cl; clearButton.action = #selector(ActionBox.fire(_:))
-        put(clearButton, 200, 132, 64, 22, in: advBox)
+        put(clearButton, 200, 152, 64, 22, in: advBox)
         advInUse.lineBreakMode = .byTruncatingTail
         put(advInUse, 12, 116, 744, 14, in: advBox)
         for (b, x, w, f) in [(copyButton, 272.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 428.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
             b.bezelStyle = .rounded; b.controlSize = .small
             let bx = box { _ in f() }
             b.target = bx; b.action = #selector(ActionBox.fire(_:))
-            put(b, x, 132, w, 22, in: advBox)
+            put(b, x, 152, w, 22, in: advBox)
         }
+        dspCheck.font = Theme.font(11, .regular)
+        let dcb = box { [weak self] s in self?.onDSP?((s as? NSButton)?.state == .on) }
+        dspCheck.target = dcb; dspCheck.action = #selector(ActionBox.fire(_:))
+        dspCheck.toolTip = "Con Automatico acceso, il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole: De-esser, EQ dinamico, Brillantezza, Bassi+, Calore. Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu."
+        put(dspCheck, 8, 132, 110, 18, in: advBox)
+        put(dspLine, 122, 134, 470, 14, in: advBox)
+        restoreButton.bezelStyle = .rounded; restoreButton.controlSize = .small
+        let rb = box { [weak self] _ in self?.onRestoreDSP?() }
+        restoreButton.target = rb; restoreButton.action = #selector(ActionBox.fire(_:))
+        restoreButton.toolTip = "Spegne le funzioni DSP accese dal Consigliere e rimette i valori di prima"
+        put(restoreButton, 600, 130, 156, 22, in: advBox)
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
         fixedBoxes = boxes.count
@@ -486,6 +510,12 @@ final class FiltersPanel: FlippedView {
         clearButton.isEnabled = !inUse.isEmpty
         copyButton.isEnabled = !used.isEmpty
         if scenePopup.indexOfSelectedItem != scene { scenePopup.selectItem(at: scene) }
+    }
+
+    func showAdvisorDSP(on: Bool, line: String, canRestore: Bool) {
+        dspCheck.state = on ? .on : .off
+        if dspLine.stringValue != line { dspLine.stringValue = line }
+        restoreButton.isEnabled = canRestore
     }
 
     func copyGraph() {
@@ -525,7 +555,7 @@ final class FiltersPanel: FlippedView {
         emptyLabel.isHidden = !filters.isEmpty
         // niente buchi: il grafico prende lo spazio libero, i filtri subito sotto, il Consigliere attaccato
         let rowH: CGFloat = 28, rowsH = CGFloat(max(1, filters.count)) * rowH
-        let advH: CGFloat = 158, H = bounds.height
+        let advH: CGFloat = 178, H = bounds.height
         let gh = max(96, H - advH - 8 - 50 - rowsH - 6)
         graph.frame = NSRect(x: 0, y: 0, width: bounds.width, height: gh)
         for v in headerViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 10 - (v is NSButton ? 3 : 0))) }
