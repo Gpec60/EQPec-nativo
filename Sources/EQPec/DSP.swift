@@ -40,6 +40,7 @@ struct DSPSetup: Codable, Equatable {
     var limComp = false
     var ditherOn = false, ditherMode = 1    // 0 24 bit, 1 24 + noise shaping, 2 16, 3 16 + noise shaping
     var barkOn = false
+    var slComp = false                      // 0.12.2 Suona come: volume percepito uguale (entro il Tetto)
     var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
 
@@ -63,7 +64,7 @@ struct DSPSetup: Codable, Equatable {
         g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR); g(.profAmount, &profAmount)
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
-        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn)
+        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn); g(.slComp, &slComp)
     }
 
     /// nomi delle funzioni accese (per l'avviso e il registro)
@@ -305,6 +306,8 @@ final class DSPPanel: FlippedView {
                     get: { (false, $0.spkAmount) }, set: { s, _, v in s.spkAmount = v }),
                 Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
                     get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
+                Row(title: "Compensa il volume", help: "Suona come: stesso volume percepito", kind: .none,
+                    get: { ($0.slComp, 0) }, set: { s, on, _ in if let on = on { s.slComp = on } }),
             ]),
             ("Dinamica", [
                 Row(title: "Compressore", help: "pianissimi più udibili", kind: .popup(["Dolce", "Serale", "Forte"]),

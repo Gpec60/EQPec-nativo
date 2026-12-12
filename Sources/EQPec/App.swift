@@ -658,6 +658,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     if let m = o.indices.max(by: { o[$0] < o[$1] }), pre < -0.05 {
                         slNote = String(format: "abbassa %.1f dB: la curva sale di %.1f dB a %@, così non distorce", -pre, o[m], DSPPanel.hz(fr[m])).replacingOccurrences(of: ".", with: ",")
                     } else { slNote = "" }
+                    if cur.dsp.slComp {   // volume percepito: media (in potenza, peso uguale per ottava, 50 Hz-10 kHz) della curva combinata
+                        let fr2: [Double] = (0..<64).map { 50 * pow(200, Double($0) / 63) }
+                        var o2 = [Double](repeating: 0, count: fr2.count), own = o2
+                        eqc_response(tmp, fr2, &o2, Int32(o2.count))
+                        var c0 = cur.profile.filters.map { var f = $0; f.gain *= pa; return f.c }
+                        eqc_set_param(tmp, &c0, Int32(c0.count), 0)
+                        eqc_response(tmp, fr2, &own, Int32(own.count))
+                        func pw(_ v: [Double]) -> Double { 10 * log10(v.map { pow(10, $0 / 10) }.reduce(0, +) / Double(v.count)) }
+                        // stesso volume della tua cuffia corretta; i picchi li ferma il Tetto (se acceso) o il limitatore
+                        pre = cur.profile.preamp * pa - (pw(o2) - pw(own))
+                        slNote = String(format: "volume compensato: %+.1f dB rispetto alla tua cuffia corretta (i picchi li ferma Tetto/limitatore)", -(pw(o2) - pw(own))).replacingOccurrences(of: ".", with: ",")
+                    }
                     eqc_destroy(tmp)
                 }
             } else {
@@ -859,6 +871,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let self_ = self
             let wasSL = (self_.cur.dsp.slOn, self_.cur.dsp.slTarget)
             let prevProf = self_.cur.dsp.profAmount
+            let prevSlComp = self_.cur.dsp.slComp
             let prevBark = self_.cur.dsp.barkOn
             let prevElec = (self_.cur.dsp.elecOn, self_.cur.dsp.elecPre, self_.cur.dsp.elecFin)
             // Casse in cuffia: una cassa nuova porta anche stanza, larghezza e crossfeed
@@ -889,7 +902,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 eqc_set_graphic(self_.audio.dsp, self_.cur.gains)
             }
             if wasSL != (self_.cur.dsp.slOn, self_.cur.dsp.slTarget) { self_.applyParam() }
-            if prevProf != self_.cur.dsp.profAmount { self_.applyParam() }
+            if prevProf != self_.cur.dsp.profAmount || prevSlComp != self_.cur.dsp.slComp { self_.applyParam() }
             self_.applyDSP(); self_.refreshCurve()
             if end { self_.saveState() }
             if end && (prevElec.0 != self_.cur.dsp.elecOn || prevElec.1 != self_.cur.dsp.elecPre || prevElec.2 != self_.cur.dsp.elecFin) {
