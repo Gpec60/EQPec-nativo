@@ -493,7 +493,7 @@ final class FiltersPanel: FlippedView {
         restoreButton.target = rb; restoreButton.action = #selector(ActionBox.fire(_:))
         restoreButton.toolTip = "Spegne le funzioni DSP accese dal Consigliere e rimette i valori di prima"
         put(restoreButton, 600, 130, 156, 22, in: advBox)
-        let pl = label("può usare:", 10, Theme.dim); put(pl, 24, 154, 70, 14, in: advBox)
+        let canUse = label("può usare:", 10, Theme.dim); put(canUse, 24, 154, 70, 14, in: advBox)
         for (i, n) in Self.advDSPNames.enumerated() {   // casella per funzione: quella tolta il Consigliere non la accende
             let c = NSButton(checkboxWithTitle: n, target: nil, action: nil); c.font = Theme.font(10, .regular); c.state = .on
             let bx = box { [weak self] s in self?.onAllow?(n, (s as? NSButton)?.state == .on) }
