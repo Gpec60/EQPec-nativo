@@ -105,7 +105,9 @@ enum DSPData {
         "Meze 99 Classics", "Bowers & Wilkins Px8", "AKG K712", "Beyerdynamic DT 1990 Pro MKII",
         "Fostex TH-X00", "Grado SR325e", "Bang & Olufsen Beoplay H95", "Apple AirPods Max", "Philips Fidelio X2HR",
         "Sennheiser IE 900", "Sennheiser IE 600", "Etymotic ER4SR", "Campfire Audio Andromeda",
-        "Shure SE846", "Moondrop Variations", "ThieAudio Monarch MKII", "Moondrop Blessing 2"]
+        "Shure SE846", "Moondrop Variations", "ThieAudio Monarch MKII", "Moondrop Blessing 2",
+        // 0.11.1: altre cuffie di riferimento (in coda: le scelte salvate prima restano le stesse), per marca
+        "Harman (neutro: la tua cuffia corretta)", "Sennheiser HD 6XX", "Sennheiser HD 560S", "Sennheiser HD 800", "Sennheiser HD 820", "Sennheiser Momentum 4 Wireless", "Sennheiser IE 300", "Beyerdynamic DT 770 Pro (80 Ohm)", "Beyerdynamic DT 880 (250 Ohm)", "Beyerdynamic DT 990 Pro", "Beyerdynamic Amiron Home", "AKG K701", "AKG K702", "AKG K371", "AKG K240 Studio", "AKG K361", "Focal Stellia", "Focal Bathys", "Focal Celestee", "Audeze LCD-3", "Audeze LCD-5", "Audeze Maxwell", "Audeze MM-500", "HIFIMAN Sundara", "HIFIMAN HE400se", "HIFIMAN Susvara", "HIFIMAN HE1000se", "HIFIMAN Edition XS", "Sony WH-1000XM5", "Sony WH-1000XM4", "Sony MDR-7506", "Sony WF-1000XM5", "Sony IER-Z1R", "Apple AirPods Pro", "Apple AirPods (2nd generation)", "Bose QuietComfort 45", "Bose QuietComfort Ultra Headphones", "Moondrop Aria", "Moondrop Starfield", "Truthear Hexa", "7Hz Timeless", "Etymotic ER2XR", "Shure SE215", "Shure SE535", "Westone W60", "64 Audio U12t", "Dan Clark Audio Stealth", "Dan Clark Audio E3", "Grado SR80e", "Audio-Technica ATH-M50x", "Audio-Technica ATH-R70x", "Meze Empyrean", "ZMF Verite Closed", "Stax SR-009S", "Koss Porta Pro"]
     /// Segui la musica: piccola correzione (bassi, alti in dB) per genere del brano (dal campo Genere di Musica)
     static let genreTilt: [(String, Double, Double)] = [
         ("classic", 0, 0.5), ("classica", 0, 0.5), ("opera", 0, 0.5), ("lirica", 0, 0.5), ("jazz", 0.5, 0.5), ("blues", 1, 0),

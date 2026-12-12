@@ -154,6 +154,21 @@ int main() {
         CHECK(ok, "12 filtri a 48 dB: numeri validi");
         eqc_destroy(e);
     }
+    // 9. manopola Livello: -6 dB e -2 dB si misurano in uscita (RMS), +3 dB con il tetto a 0 e curva piatta passa intero
+    {
+        for (double lv : {-6.0, -2.0, 3.0}) {
+            eqc_engine *e = eqc_create(FS); eqc_set_limiter(e, EQC_LIM_OFF, 0);
+            eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 0; eqc_set_dsp(e, &d);
+            eqc_set_level(e, lv);
+            const int N = 96000; V L(N), R(N); for (int i = 0; i < N; i++) L[i] = R[i] = (float)(0.1 * sin(2 * M_PI * 1000 * i / FS));
+            run(e, L, R);
+            double ss = 0; for (int i = 48000; i < N; i++) ss += L[i] * L[i];
+            double got = 20 * log10(sqrt(ss / 48000) / (0.1 / sqrt(2)));
+            double want = lv > 0 ? 0.0 : lv;   // con il tetto a 0 dB e curva piatta il Livello positivo viene riportato a 0 (niente distorsione)
+            CHECK(fabs(got - want) < 0.05, "Livello %+.0f dB: misurato %+.2f dB (atteso %+.1f)", lv, got, want);
+            eqc_destroy(e);
+        }
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }

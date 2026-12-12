@@ -67,6 +67,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var advSaveTicks = 0
     var lastGenre = "", lastTrack = "", lastAlbum = ""
     var slNote = ""
+    var lastPre = 0.0
+    let levelTotal = label("", 10, Theme.dim, align: .center)
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -562,10 +564,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         var cf = filters.map { $0.c }
         eqc_set_param(audio.dsp, &cf, Int32(cf.count), pre)
+        lastPre = pre
     }
 
     func loadSoundLike(_ t: Int) {
         let name = DSPData.highEnd[t]
+        if name.hasPrefix("Harman") {   // il target Harman e' quello delle correzioni AutoEQ: basta la tua cuffia corretta
+            slProfiles[t] = .none
+            if cur.dsp.slOn && cur.dsp.slTarget == t { applyParam(); refreshCurve() }
+            return
+        }
         guard let e = catalog.search(name, limit: 1).first else { flash("\(name): profilo non trovato"); return }
         catalog.profile(e) { [weak self] p in
             guard let self = self, let p = p else { self?.flash("\(name): profilo non disponibile (serve internet)"); return }
@@ -680,6 +688,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ln["EQ dinamico"] = r < -0.05 ? "adesso abbassa " + f(r) + " dB" : "adesso fermo (sotto la soglia)"
         }
         let hr = eqc_headroom_db(audio.dsp)
+        do {   // livello totale davvero applicato
+            func f1(_ v: Double) -> String { (abs(v) < 0.05 ? "0" : String(format: "%+.1f", v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+            var t = "in uscita " + f1(cur.level + lastPre + hr) + " dB"
+            if abs(lastPre) >= 0.05 { t += " · cuffia " + f1(lastPre) }
+            if hr < -0.05 { t += " · tetto " + f1(hr) }
+            if levelTotal.stringValue != t { levelTotal.stringValue = t }
+        }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
         ln["Tetto volume"] = hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
@@ -1902,6 +1917,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         put(dial, 846, 120, 200, 156)
         put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 274, 60, 18)
+        levelTotal.toolTip = "Guadagno davvero applicato: manopola Livello + preamp della cuffia (e di Suona come) + abbassamento del Tetto volume"
+        put(levelTotal, 830, 291, 240, 14)
 
         // DSP accesi
         put(dspSummary, 830, 306, 240, 16)

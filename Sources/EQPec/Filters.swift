@@ -219,7 +219,7 @@ final class Advisor {
         case 3: hp(35); t[1].gain = 1; t[2].gain = -2                       // Metal: meno durezza
         case 4: hp(25); t[1].freq = 80; t[1].gain = 2.5; t[3].gain = 0.5    // Hip-hop / R&B
         case 5: hp(25); t[1].freq = 70; t[1].gain = 2.5; t[3].gain = 1.5    // Elettronica
-        case 6: hp(25); t[1].gain = 1; t[3].gain = 0.5                      // Jazz
+        case 6: hp(25); t[1].gain = 2; t[2].freq = 2500; t[2].gain = -1; t[3].gain = 1.5   // Jazz: contrabbasso caldo, ottoni meno duri, piatti ariosi
         case 7: hp(20)                                                      // Classica: quasi piatto
         case 8: hp(40); t[2].gain = 1; t[3].gain = 1                        // Acustica / Folk
         case 9: hp(80); t[2].gain = 2                                       // Voce
@@ -278,6 +278,7 @@ final class Advisor {
             return "\(f.summary)   ·   \(why)"
         }
         if r.lines.isEmpty { r.lines = ["Niente da cambiare: suona già equilibrato."] }
+        else if t.dropFirst().allSatisfy({ abs($0.gain) <= 2 }) { r.lines.append("Curva quasi piatta: la musica è già equilibrata, il Consigliere cambia poco (al massimo ±3 dB) per non snaturarla.") }
         // consigli sugli altri gruppi (solo testo, non cambia niente da solo)
         if !c.hasProfile { r.hints.append("Cuffia: scegli il profilo della tua cuffia (cerca in basso a destra), è la correzione più importante.") }
         if c.bassChainDb > 4 { r.hints.append(String(format: "Bande/Impianto: i bassi sono già +%.0f dB, meglio abbassarli lì che aggiungere filtri.", c.bassChainDb)) }
