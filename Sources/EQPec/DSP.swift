@@ -40,6 +40,7 @@ struct DSPSetup: Codable, Equatable {
     var limComp = false
     var ditherOn = false, ditherMode = 1    // 0 24 bit, 1 24 + noise shaping, 2 16, 3 16 + noise shaping
     var barkOn = false
+    var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
 
     init() {}
@@ -62,7 +63,7 @@ struct DSPSetup: Codable, Equatable {
         g(.delayL, &delayL); g(.delayR, &delayR); g(.swapLR, &swapLR); g(.profAmount, &profAmount)
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
-        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb)
+        g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn)
     }
 
     /// nomi delle funzioni accese (per l'avviso e il registro)
@@ -198,7 +199,7 @@ enum DSPData {
         d.lim_comp = s.limComp ? 1 : 0
         d.dither_bits = s.ditherOn ? (s.ditherMode >= 2 ? 16 : 24) : 0; d.dither_shape = s.ditherMode % 2 == 1 ? 1 : 0
         d.bark_on = s.barkOn ? 1 : 0
-        d.ceiling_db = max(-20, min(0, s.ceilingDb))
+        d.ceiling_db = s.ceilingOn ? max(-20, min(0, s.ceilingDb)) : 99   // spento: nessun tetto (protegge solo il limitatore)
         return d
     }
 
@@ -366,9 +367,9 @@ final class DSPPanel: FlippedView {
                     get: { ($0.ditherOn, Double($0.ditherMode)) }, set: { s, on, v in if let on = on { s.ditherOn = on } else { s.ditherMode = Int(v) } }),
                 Row(title: "Bande Bark", help: "31 bande sulla scala dell'udito", kind: .none,
                     get: { ($0.barkOn, 0) }, set: { s, on, _ in if let on = on { s.barkOn = on } }),
-                Row(title: "Tetto volume", help: "sempre attivo", kind: .popup(Self.ceilings.map { $0.0 }),
-                    get: { st in (true, Double(Self.ceilings.firstIndex { abs($0.1 - st.ceilingDb) < 0.01 } ?? 0)) },
-                    set: { s, on, v in if on == nil { s.ceilingDb = Self.ceilings[max(0, min(Self.ceilings.count - 1, Int(v)))].1 } }),
+                Row(title: "Tetto volume", help: "acceso consigliato", kind: .popup(Self.ceilings.map { $0.0 }),
+                    get: { st in (st.ceilingOn, Double(Self.ceilings.firstIndex { abs($0.1 - st.ceilingDb) < 0.01 } ?? 0)) },
+                    set: { s, on, v in if let on = on { s.ceilingOn = on } else { s.ceilingDb = Self.ceilings[max(0, min(Self.ceilings.count - 1, Int(v)))].1 } }),
             ]),
             ("Convoluzione", [
                 Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
@@ -380,7 +381,7 @@ final class DSPPanel: FlippedView {
     }
 
     static let ceilings: [(String, Double)] = [("0 dB · mai più forte dell'originale", 0), ("−3 dB · cuffie sensibili", -3),
-                                               ("−6 dB · cuffie molto sensibili (HD 567)", -6), ("−10 dB", -10)]
+                                               ("−6 dB · cuffie molto sensibili (HD 569)", -6), ("−10 dB", -10)]
     /// una frase sotto ogni controllo
     static let notes: [String: String] = [
         "Presenza": "Alza la zona dei 3 kHz: voci e strumenti più vicini.",
@@ -415,7 +416,7 @@ final class DSPPanel: FlippedView {
         "Compensa livello": "Con il limitatore acceso il volume percepito non scende.",
         "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
         "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
-        "Tetto volume": "La somma di tutte le funzioni non supera mai il tetto: niente fruscio alzato.",
+        "Tetto volume": "Acceso: la somma di tutte le funzioni non supera mai il tetto. Spento: la manopola Livello può alzare oltre 0 dB (protegge solo il limitatore).",
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
     static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",

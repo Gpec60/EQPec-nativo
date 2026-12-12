@@ -169,6 +169,18 @@ int main() {
             eqc_destroy(e);
         }
     }
+    // 10. Tetto spento (99): il Livello +3 dB passa intero
+    {
+        eqc_engine *e = eqc_create(FS); eqc_set_limiter(e, EQC_LIM_OFF, 0);
+        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 99; eqc_set_dsp(e, &d);
+        eqc_set_level(e, 3);
+        const int N = 96000; V L(N), R(N); for (int i = 0; i < N; i++) L[i] = R[i] = (float)(0.1 * sin(2 * M_PI * 1000 * i / FS));
+        run(e, L, R);
+        double ss = 0; for (int i = 48000; i < N; i++) ss += L[i] * L[i];
+        double got = 20 * log10(sqrt(ss / 48000) / (0.1 / sqrt(2)));
+        CHECK(fabs(got - 3) < 0.05, "Tetto spento: Livello +3 dB misurato %+.2f dB", got);
+        eqc_destroy(e);
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }

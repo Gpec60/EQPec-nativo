@@ -710,7 +710,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if levelTotal.stringValue != t { levelTotal.stringValue = t }
         }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
-        ln["Tetto volume"] = hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
+        ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto" : hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
         tickAdvisor()
