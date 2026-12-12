@@ -63,7 +63,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let advisor = Advisor()
     var advResult = Advisor.Result()
     var advAuto = UserDefaults.standard.bool(forKey: "advisorAuto")
-    var advScene = UserDefaults.standard.integer(forKey: "advisorScene")
+    var advScene = UserDefaults.standard.integer(forKey: "advisorScene2")
     var advSaveTicks = 0
     var lastGenre = "", lastTrack = "", lastAlbum = ""
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
@@ -98,9 +98,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return ""
         """)
     var nowPlaying = "", musicErr = false
-    let trackLabel = label("", 12, Theme.text)
+    let trackLabel = MarqueeLabel()
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    static let limChoices = ["Limitatore spento", "Limitatore morbido", "True-peak (trasparente)", "Valvolare", "Nastro"]
+    static let limChoices = ["Limitatore spento", "Morbido (soft knee)", "True-peak (trasparente)", "Valvolare", "Nastro"]
+    static let limInfo = ["Nessuna protezione: oltre 0 dB il suono si taglia (clip).",
+                          "Morbido: sopra la soglia abbassa i picchi con una curva dolce (soft knee), senza colore.",
+                          "True-peak: guarda avanti 4 ms e anche fra un campione e l'altro. Il più pulito.",
+                          "Valvolare: sopra la soglia arrotonda come una valvola (un po' di calore).",
+                          "Nastro: sopra la soglia comprime dolce come un registratore a nastro."]
     let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
     let thrLabel = label("", 11, Theme.dim, align: .right)
     let driverButton = NSButton(title: "", target: nil, action: nil)
@@ -453,6 +458,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorContext() -> Advisor.Context {
         var c = Advisor.Context()
         c.genre = lastGenre; c.choice = advScene; c.title = nowPlaying + " " + lastAlbum
+        c.genreNote = musicErr ? "genere non letto: l'app Musica non risponde, serve il permesso Automazione" :
+            nowPlaying.isEmpty ? "nessun brano in Musica" : lastGenre.isEmpty ? "il brano non ha genere nei dati di Musica" : ""
         var f = [70.0], o = [0.0], sum = 0.0
         for g in [EQC_GROUP_EQ, EQC_GROUP_DSP, EQC_GROUP_SYSTEM] { eqc_group_response(audio.dsp, Int32(g), &f, &o, 1); sum += o[0] }
         c.bassChainDb = sum
@@ -505,8 +512,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
         flash(on ? "Consigliere automatico: cambia piano (0,4 dB/s), al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
     }
+    /// preset rapido: i filtri di partenza della scena, subito (Automatico si spegne, se no li cambierebbe)
+    func advisorPreset(_ k: Int) {
+        pushUndo()
+        if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
+        cur.advisor = Advisor.sceneTargets(k)
+        Log.write("preset rapido: \(Advisor.sceneNames[k])")
+        applyFilters(); refreshCurve(); saveState()
+        flash("Filtri: preset \(Advisor.sceneNames[k])")
+    }
     func advisorScene(_ k: Int) {
-        advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene")
+        advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene2")
         advResult = advisor.analyse(advisorContext())
         filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
     }
@@ -809,12 +825,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
         thrSlider.isEnabled = cur.limType != 0
         saveState()
-        let info = ["Nessuna protezione: oltre 0 dB il suono si taglia (clip).",
-                    "Morbido: abbassa solo i picchi oltre la soglia.",
-                    "True-peak: guarda avanti 4 ms e anche fra un campione e l'altro. Il più pulito.",
-                    "Valvolare: sopra la soglia arrotonda come una valvola (un po' di calore).",
-                    "Nastro: sopra la soglia comprime dolce come un registratore a nastro."]
-        flash(info[cur.limType])
+        limPopup.toolTip = Self.limInfo[cur.limType]
+        flash(Self.limInfo[cur.limType])
     }
 
     @objc func thresholdMoved(_ s: NSSlider) {
@@ -1428,6 +1440,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             for i in 0..<bands.count { spec[i] = max(bands[i], spec[i] - 1.2) }   // discesa morbida
         }
         graph.spectrum = spec
+        if tabSeg.selectedSegment == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
         let l = eqc_take_limiter_db(audio.dsp)
         if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
         // indicatore vivo: sale subito, scende piano (circa 10 dB al secondo)
@@ -1435,12 +1448,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if limRed < 0.05 { limRed = 0 }
         limiterBox.reduction = limRed
         if cur.limType == 0 {
-            limiterLabel.stringValue = "limitatore: spento"; limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
+            limiterLabel.stringValue = "spento: nessuna protezione"; limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
         } else if limRed > 0.05 {
-            limiterLabel.stringValue = "limitatore " + String(format: "−%.1f dB", limRed)
+            limiterLabel.stringValue = "attivo: abbassa " + String(format: "%.1f dB", limRed).replacingOccurrences(of: ".", with: ",")
             limiterLabel.textColor = Theme.text; limiterBox.fill = Theme.limiterOn
         } else {
-            limiterLabel.stringValue = "limitatore: pronto, non serve"
+            limiterLabel.stringValue = "fermo, tutto ok"
             limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
         }
         limiterBox.needsDisplay = true
@@ -1812,7 +1825,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 330 + CGFloat(i) * 100, 102, 94, 22)
         }
-        trackLabel.lineBreakMode = .byTruncatingTail
         put(trackLabel, 636, 105, 164, 18)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
@@ -1860,6 +1872,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onClearAdvisor = { [weak self] in self?.advisorClear() }
         filtersPanel.onAuto = { [weak self] on in self?.advisorSetAuto(on) }
         filtersPanel.onScene = { [weak self] k in self?.advisorScene(k) }
+        filtersPanel.onPreset = { [weak self] k in self?.advisorPreset(k) }
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)
@@ -1890,6 +1903,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         diffLabel.toolTip = "Quanto l'uscita è più alta (+) o più bassa (−) dell'ingresso, in media: EQ, casse, elettronica, livello e limitatore insieme"
         put(diffLabel, 830, 484, 80, 28)
         popup(limPopup, Self.limChoices)
+        for (i, it) in limPopup.itemArray.enumerated() { it.toolTip = Self.limInfo[i] }
         limPopup.target = self; limPopup.action = #selector(limiterPicked(_:))
         put(limPopup, 908, 360, 164, 24)
         put(label("Soglia", 11), 912, 390, 44, 16)

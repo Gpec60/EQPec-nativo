@@ -113,6 +113,7 @@ final class GraphView: FlippedView {
         }
     }
     var range = 12.0 { didSet { needsDisplay = true } }
+    var caption = "somma di tutto"
     var dimmed = false { didSet { needsDisplay = true } }
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
@@ -175,7 +176,7 @@ final class GraphView: FlippedView {
             func fq(_ f: Double) -> String { f >= 1000 ? String(format: "%.1f kHz", f / 1000) : String(format: "%.0f Hz", f) }
             let top = String(format: "%+.1f", hi.element)
             let bottom = String(format: "%+.1f", lo.element)
-            var t = "somma di tutto: picco " + top + " dB a " + fq(freqs[hi.offset])
+            var t = caption + ": picco " + top + " dB a " + fq(freqs[hi.offset])
             t += " · minimo " + bottom + " dB"
             if range > 12 { t += " · scala ±" + String(Int(range)) + " dB" }
             t = t.replacingOccurrences(of: "-", with: "−")
@@ -479,4 +480,35 @@ func textButton(_ s: String, _ color: NSColor, _ target: AnyObject, _ action: Se
     b.isBordered = false
     b.attributedTitle = NSAttributedString(string: s, attributes: [.foregroundColor: color, .font: Theme.font(11, .regular)])
     return b
+}
+
+/// Titolo del brano: se non entra scorre piano (pausa all'inizio e alla fine), al passaggio del mouse si vede tutto.
+final class MarqueeLabel: FlippedView {
+    var stringValue = "" { didSet { if stringValue != oldValue { offset = 0; pause = 2.5; toolTip = stringValue.isEmpty ? nil : stringValue; restart() } } }
+    private var offset: CGFloat = 0, pause = 2.5, atEnd = false
+    private var timer: Timer?
+    private var attrs: [NSAttributedString.Key: Any] { [.font: Theme.font(12, .regular), .foregroundColor: Theme.text] }
+    private var textWidth: CGFloat { (stringValue as NSString).size(withAttributes: attrs).width }
+    private func restart() {
+        timer?.invalidate(); timer = nil
+        needsDisplay = true
+        guard textWidth > bounds.width else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
+    }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); restart() }
+    private func step() {
+        guard window?.isVisible == true else { return }
+        if pause > 0 { pause -= 1.0 / 30; return }
+        let over = textWidth - bounds.width + 8
+        if atEnd { offset = 0; atEnd = false; pause = 2.5 }
+        else { offset += 1; if offset >= over { offset = over; atEnd = true; pause = 2.0 } }   // 30 px al secondo
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: bounds).addClip()
+        let sz = (stringValue as NSString).size(withAttributes: attrs)
+        (stringValue as NSString).draw(at: NSPoint(x: -offset, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
 }

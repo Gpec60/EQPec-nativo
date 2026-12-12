@@ -96,7 +96,7 @@ final class GroupMini: FlippedView {
 /// Consigliere: ascolta la musica che arriva (prima dell'EQ) e il genere del brano, propone filtri di partenza.
 /// Pensato per cuffie, IEM e Bluetooth (niente correzione della stanza, niente microfono).
 final class Advisor {
-    static let scenes = ["Scena: automatica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
+    static var scenes: [String] { ["Scena: automatica"] + sceneNames.dropFirst() }
     struct Result {
         var ready = false
         var confident = false
@@ -110,6 +110,7 @@ final class Advisor {
         var genre = ""
         var title = ""            // titolo e artista del brano: aiutano quando il genere manca (es. "Mozart", "Sinfonia")
         var choice = 0
+        var genreNote = ""        // perche' il genere manca (permesso, brano senza genere, nessun brano)
         var bassChainDb = 0.0     // quanto alzano gia' i bassi (70 Hz) bande, profilo, DSP e impianto
         var hasProfile = false
         var elecOn = false, elecAmount = 1.0, spkOn = false, dessOn = false
@@ -132,7 +133,9 @@ final class Advisor {
     private var midPeak = -120.0, dips: [Bool] = [], voiceRun = 0.0
     private(set) var voice = false
 
-    func reset() { rel = [:]; heard = 0; midPeak = -120; dips = []; voiceRun = 0; voice = false }
+    private(set) var soundScene: Int?
+    private var cand = -1, candTime = 0.0
+    func reset() { rel = [:]; heard = 0; midPeak = -120; dips = []; voiceRun = 0; voice = false; soundScene = nil; cand = -1; candTime = 0 }
     /// cambi pausa <-> suono negli ultimi 30 s
     private var dipChanges: Int { zip(dips, dips.dropFirst()).filter { $0 != $1 }.count }
 
@@ -159,6 +162,19 @@ final class Advisor {
         let cand = (rel["bass"] ?? 14) < 6 && (rel["sib"] ?? -12) < -16 && (rel["pres"] ?? -7) > -12 && dipChanges >= 8
         voiceRun = cand ? min(30, voiceRun + dt) : max(0, voiceRun - 2 * dt)
         if voiceRun >= 12 { voice = true } else if voiceRun <= 4 { voice = false }
+        // stima del genere dal suono (senza tag): cambia solo se la nuova stima resta uguale per 6 s
+        let bs = rel["bass"] ?? 14, ps = rel["pres"] ?? -7, sb = rel["sib"] ?? -12, ar = rel["air"] ?? -20
+        let est: Int
+        if bs > 18 && ar > -22 { est = 5 }                      // bassi profondi e alti brillanti: elettronica
+        else if bs > 16 { est = 4 }                             // bassi molto avanti: hip-hop / R&B
+        else if ps > -4 && sb > -12 { est = 1 }                 // medi-alti densi e pieni: rock
+        else if bs < 9 && ps < -8 && sb < -15 { est = 7 }       // pochi bassi, medi morbidi, niente spigoli: classica / orchestrale
+        else if bs < 12 && ps < -6 { est = 8 }                  // leggero e morbido: acustica
+        else { est = 2 }                                        // il resto: pop (valori leggeri)
+        if heard < 6 { return }
+        if est == soundScene { candTime = 0 }
+        else if est == cand { candTime += dt; if candTime >= 6 || soundScene == nil { soundScene = est; candTime = 0 } }
+        else { cand = est; candTime = dt; if soundScene == nil && heard >= 8 { soundScene = est } }
     }
 
     /// classica riconosciuta dal titolo o dall'artista (quando il brano non ha genere)
@@ -171,13 +187,46 @@ final class Advisor {
         return words.contains { s.contains($0) }
     }
 
+    // scene: 0 automatica, 1 Rock, 2 Pop, 3 Metal, 4 Hip-hop / R&B, 5 Elettronica / EDM, 6 Jazz / Blues,
+    //        7 Classica / Orchestrale, 8 Acustica / Folk, 9 Voce / Podcast, 10 Cinema
+    static let sceneNames = ["Musica", "Rock", "Pop", "Metal", "Hip-hop / R&B", "Elettronica / EDM", "Jazz / Blues",
+                             "Classica / Orchestrale", "Acustica / Folk", "Voce / Podcast", "Cinema"]
+    static let voiceScene = 9, classicScene = 7
     static func sceneOf(genre g: String) -> Int? {
         let s = g.lowercased()
         if s.isEmpty || s == "?" { return nil }
-        if ["classic", "classica", "jazz", "opera", "blues", "acoustic", "acustic", "chamber", "baroque", "folk"].contains(where: { s.contains($0) }) { return 2 }
-        if ["spoken", "podcast", "audiobook", "audiolibr", "parlato", "talk", "comedy", "news", "audiolivre"].contains(where: { s.contains($0) }) { return 3 }
-        if ["soundtrack", "colonna sonora", "film", "movie", "score", "cinema"].contains(where: { s.contains($0) }) { return 4 }
-        return 1   // rock, pop, dance, elettronica, hip hop, r&b, metal, italiana...
+        func has(_ w: [String]) -> Bool { w.contains { s.contains($0) } }
+        if has(["spoken", "podcast", "audiobook", "audiolibr", "parlato", "talk", "comedy", "news", "audiolivre"]) { return 9 }
+        if has(["soundtrack", "colonna sonora", "film", "movie", "score", "cinema", "tv"]) { return 10 }
+        if has(["metal", "hardcore", "hard rock", "grindcore", "thrash"]) { return 3 }
+        if has(["hip hop", "hip-hop", "rap", "r&b", "rnb", "soul", "funk", "trap", "urban"]) { return 4 }
+        if has(["electro", "elettronic", "dance", "house", "techno", "edm", "trance", "dubstep", "drum", "ambient", "disco"]) { return 5 }
+        if has(["jazz", "blues", "swing", "bossa", "fusion"]) { return 6 }
+        if has(["classic", "classica", "opera", "baroque", "barocc", "orchestr", "chamber", "camera", "sinfon", "symphon", "lirica", "piano"]) { return 7 }
+        if has(["acoustic", "acustic", "folk", "country", "singer", "cantautor", "world", "celtic", "bluegrass"]) { return 8 }
+        if has(["rock", "alternative", "indie", "grunge", "punk"]) { return 1 }
+        return 2   // pop, italiana, latin e ogni altro genere: Pop (valori leggeri)
+    }
+
+    /// valori di partenza prudenti di una scena (anche per i preset rapidi): passa-alto, scaffale bassi, campana 3 kHz, scaffale alti
+    static func sceneTargets(_ sc: Int) -> [UserFilter] {
+        var t = slots()
+        func hp(_ f: Double) { t[0].enabled = true; t[0].freq = f }
+        // valori di partenza prudenti per ogni scena (hp, scaffale bassi, campana 3 kHz, scaffale alti)
+        switch sc {
+        case 1: hp(30); t[1].gain = 1.5                                     // Rock
+        case 2: hp(30); t[1].gain = 1.5; t[2].gain = 1; t[3].gain = 1       // Pop
+        case 3: hp(35); t[1].gain = 1; t[2].gain = -2                       // Metal: meno durezza
+        case 4: hp(25); t[1].freq = 80; t[1].gain = 2.5; t[3].gain = 0.5    // Hip-hop / R&B
+        case 5: hp(25); t[1].freq = 70; t[1].gain = 2.5; t[3].gain = 1.5    // Elettronica
+        case 6: hp(25); t[1].gain = 1; t[3].gain = 0.5                      // Jazz
+        case 7: hp(20)                                                      // Classica: quasi piatto
+        case 8: hp(40); t[2].gain = 1; t[3].gain = 1                        // Acustica / Folk
+        case 9: hp(80); t[2].gain = 2                                       // Voce
+        case 10: hp(25); t[1].freq = 80; t[1].gain = 3; t[3].gain = 1.5     // Cinema
+        default: hp(25)
+        }
+        return t
     }
 
     func analyse(_ c: Context) -> Result {
@@ -185,27 +234,24 @@ final class Advisor {
         guard heard >= 3 else { r.why = heard > 0 ? "sto ascoltando la musica…" : "fai partire un brano: il Consigliere ascolta e propone"; return r }
         r.ready = true
         let bass = rel["bass"] ?? 14, pres = rel["pres"] ?? -7, sib = rel["sib"] ?? -12, air = rel["air"] ?? -20
-        let byTitle = Self.classicalByTitle(c.title)
-        // la classica (dal genere o dal titolo) ha la precedenza: mai scambiata per parlato
-        let byGenre: Int? = byTitle && (Self.sceneOf(genre: c.genre) ?? 2) != 3 ? 2 : Self.sceneOf(genre: c.genre)
-        var sc = c.choice > 0 ? c.choice : (byGenre ?? 0)
-        if c.choice == 0 && byGenre == nil && voice { sc = 3 }
-        // sicura: scelta da te, dal genere/titolo, oppure dal suono dopo 10 s di ascolto (parlato solo se confermato)
-        r.confident = c.choice > 0 || byGenre != nil || heard >= 10
-        let names = ["Musica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
-        r.scene = names[sc]
-        r.why = c.choice > 0 ? "scelta da te" : byGenre != nil ? (c.genre.isEmpty || Self.sceneOf(genre: c.genre) != byGenre ? "dal titolo del brano" : "dal genere del brano (\(c.genre))")
-            : sc == 3 ? "dal suono (parlato confermato)" : "dal suono (genere non noto)"
-        if !r.confident { r.why += " · sto ancora ascoltando, Automatico aspetta" }
-        var t = Self.slots()
-        func hp(_ f: Double) { t[0].enabled = true; t[0].freq = f }
-        switch sc {
-        case 1: hp(30); t[1].freq = 100; t[1].gain = 2
-        case 2: hp(20)
-        case 3: hp(80); t[2].gain = 2
-        case 4: hp(25); t[1].freq = 80; t[1].gain = 3; t[3].gain = 1.5
-        default: hp(25)
+        let tag = Self.sceneOf(genre: c.genre)
+        // la classica dal titolo/album/artista vince su un genere che manca o e' generico
+        let byTitle = Self.classicalByTitle(c.title) && (tag == nil || tag == 2) ? Self.classicScene : nil
+        let known = byTitle ?? tag
+        var sc = c.choice > 0 ? c.choice : (known ?? 0)
+        var src = c.choice > 0 ? "scelta da te" : byTitle != nil ? "dal titolo del brano" : tag != nil ? "dal genere del brano (\(c.genre))" : ""
+        if c.choice == 0 && known == nil {
+            if voice { sc = Self.voiceScene; src = "stima dal suono: parlato confermato" }
+            else if let e = soundScene { sc = e; src = "stima dal suono" }
+            else { src = "stima dal suono in corso" }
+            if !c.genreNote.isEmpty { src += " (\(c.genreNote))" }
         }
+        // sicura: scelta da te, dal genere/titolo, oppure dal suono quando la stima e' stabile
+        r.confident = c.choice > 0 || known != nil || (heard >= 10 && (soundScene != nil || voice))
+        r.scene = Self.sceneNames[sc]
+        r.why = src
+        if !r.confident { r.why += " · sto ancora ascoltando, Automatico aspetta" }
+        var t = Self.sceneTargets(sc)
         var notes: [String] = []
         // bassi gonfi: dalla musica o da quanto la catena li alza gia'
         let bassExcess = bass - 18
@@ -214,9 +260,9 @@ final class Advisor {
             t[1].gain = (bassExcess > 3 || c.bassChainDb > 7) ? -3 : -2
             notes.append(c.bassChainDb > 4 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi gonfi")
         }
-        if sc != 3 && pres > -3 { t[2].gain = -2; t[2].freq = 3000; notes.append("medi-alti aggressivi") }
+        if sc != 9 && pres > -3 { t[2].gain = -2; t[2].freq = 3000; notes.append("medi-alti aggressivi") }
         if sib > -7 { t[4].gain = -2; notes.append("sibilanti") }
-        if sc != 3 && sc != 4 && air < -28 && sib < -14 { t[3].gain = 1.5; notes.append("alti spenti") }
+        if ![7, 9, 10].contains(sc) && air < -28 && sib < -14 { t[3].gain = 1.5; notes.append("alti spenti") }
         for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
         if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
         r.targets = t
@@ -236,8 +282,8 @@ final class Advisor {
         if !c.hasProfile { r.hints.append("Cuffia: scegli il profilo della tua cuffia (cerca in basso a destra), è la correzione più importante.") }
         if c.bassChainDb > 4 { r.hints.append(String(format: "Bande/Impianto: i bassi sono già +%.0f dB, meglio abbassarli lì che aggiungere filtri.", c.bassChainDb)) }
         if sib > -7 && !c.dessOn { r.hints.append("DSP: il De-esser aiuta con le S taglienti.") }
-        if c.elecOn && c.elecAmount > 1.2 && (sc == 2 || sc == 3) { r.hints.append("Impianto: con \(sc == 2 ? "classica e jazz" : "le voci") l'elettronica forte colora troppo, prova intensità 100%.") }
-        if c.spkOn && sc == 3 { r.hints.append("Impianto: per il parlato le Casse in cuffia con meno stanza sono più chiare.") }
+        if c.elecOn && c.elecAmount > 1.2 && [6, 7, 9].contains(sc) { r.hints.append("Impianto: con \(sc == 9 ? "le voci" : "classica e jazz") l'elettronica forte colora troppo, prova intensità 100%.") }
+        if c.spkOn && sc == 9 { r.hints.append("Impianto: per il parlato le Casse in cuffia con meno stanza sono più chiare.") }
         return r
     }
 
@@ -276,9 +322,11 @@ final class FiltersPanel: FlippedView {
     var onClearAdvisor: (() -> Void)?
     var onAuto: ((Bool) -> Void)?
     var onScene: ((Int) -> Void)?
+    var onPreset: ((Int) -> Void)?
     let graph = GraphView()
     private var updating = false
     private var fixedBoxes = 0
+    private var headerViews: [NSView] = [], presetViews: [NSView] = []
     private var retiredViews: [NSView] = [], retiredBoxes: [ActionBox] = []
     private var rowViews: [NSView] = []
     private var boxes: [ActionBox] = []
@@ -299,11 +347,14 @@ final class FiltersPanel: FlippedView {
     private func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in p: NSView? = nil) { v.frame = NSRect(x: x, y: y, width: w, height: h); (p ?? self).addSubview(v) }
 
     func build() {
+        graph.caption = "solo filtri"
         put(graph, 0, 0, 768, 116)
         let t = label("", 10, Theme.dim)
         t.attributedStringValue = NSAttributedString(string: "I MIEI FILTRI", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
         put(t, 4, 126, 140, 14)
-        put(label("fino a 7 · separati da bande, profilo cuffia e preset", 10), 130, 126, 300, 14)
+        let sub = label("fino a 7 · separati da bande, profilo cuffia e preset", 10)
+        put(sub, 130, 126, 300, 14)
+        headerViews = [t, sub]
         let actions: [(String, () -> Void)] = [("Aggiungi filtro", { [weak self] in self?.add() }), ("Spegni tutti", { [weak self] in self?.allOff() }),
                                                ("Togli tutti", { [weak self] in self?.removeAll() })]
         for (i, a) in actions.enumerated() {
@@ -311,6 +362,19 @@ final class FiltersPanel: FlippedView {
             let b = box { _ in f() }
             let btn = textButton(a.0, Theme.accent, b, #selector(ActionBox.fire(_:)))
             put(btn, 470 + CGFloat(i) * 100, 123, 96, 20)
+            headerViews.append(btn)
+        }
+        // preset rapidi: un tocco mette i filtri di partenza della scena (nei posti del Consigliere)
+        let pl = label("Preset rapidi:", 10)
+        put(pl, 4, 150, 80, 14); presetViews.append(pl)
+        var px: CGFloat = 84
+        for k in 1..<Advisor.sceneNames.count {
+            let short = ["", "Rock", "Pop", "Metal", "Hip-hop", "EDM", "Jazz", "Classica", "Acustica", "Voce", "Cinema"][k]
+            let b = box { [weak self] _ in self?.onPreset?(k) }
+            let btn = textButton(short, Theme.accent, b, #selector(ActionBox.fire(_:)))
+            btn.toolTip = Advisor.sceneNames[k] + ": " + Advisor.sceneTargets(k).filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { $0.summary }.joined(separator: " · ")
+            let w = CGFloat(short.count) * 7 + 16
+            put(btn, px, 147, w, 20); presetViews.append(btn); px += w + 4
         }
         emptyLabel.lineBreakMode = .byWordWrapping
         put(emptyLabel, 8, 156, 740, 16)
@@ -393,8 +457,18 @@ final class FiltersPanel: FlippedView {
         rowViews = []; valueLabels = []
         boxes = Array(boxes.prefix(fixedBoxes))   // i primi sono dei pulsanti fissi
         emptyLabel.isHidden = !filters.isEmpty
+        // niente buchi: il grafico prende lo spazio libero, i filtri subito sotto, il Consigliere attaccato
+        let rowH: CGFloat = 28, rowsH = CGFloat(max(1, filters.count)) * rowH
+        let advH: CGFloat = 142, H = bounds.height
+        let gh = max(96, H - advH - 8 - 50 - rowsH - 6)
+        graph.frame = NSRect(x: 0, y: 0, width: bounds.width, height: gh)
+        for v in headerViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 10 - (v is NSButton ? 3 : 0))) }
+        for v in presetViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 32 - (v is NSButton ? 3 : 0))) }
+        let y0 = gh + 54
+        emptyLabel.setFrameOrigin(NSPoint(x: 8, y: y0 + 3))
+        advBox.setFrameOrigin(NSPoint(x: 0, y: min(H - advH, y0 + rowsH + 6)))
         for (i, f) in filters.enumerated() {
-            let y = 150 + CGFloat(i) * 26
+            let y = y0 + CGFloat(i) * rowH
             func add(_ v: NSView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat = 20) { put(v, x, y, w, h); rowViews.append(v) }
             let on = NSButton(checkboxWithTitle: "", target: nil, action: nil); on.state = f.enabled ? .on : .off
             let ob = box { [weak self] s in self?.mutate(i) { $0.enabled = (s as? NSButton)?.state == .on } }
