@@ -33,7 +33,8 @@ private struct PresetFile: Codable {
     struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double]
                              var level: Double?; var q_index: Int?; var layout: Int?
                              var presence: Double?; var lim_type: Int?; var lim_thr: Double?
-                             var band_q: [Double]?; var dsp: DSPSetup? }
+                             var band_q: [Double]?; var dsp: DSPSetup?
+                             var user_filters: [UserFilter]?; var advisor_filters: [UserFilter]? }
 }
 
 /// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
@@ -49,6 +50,8 @@ struct Setup: Codable, Equatable {
     var limThr = -0.5        // dBFS
     var bandQ = [Double](repeating: Presets.graphicQ, count: 31)   // Q di ogni banda
     var dsp = DSPSetup()
+    var filters: [UserFilter] = []       // 0.11.0 scheda Filtri: i miei filtri
+    var advisor: [UserFilter] = []       // 0.11.0 filtri del Consigliere (5 posti fissi, vuoto = nessuno)
     static let flat = Setup()
     init() {}
     // le impostazioni salvate dalle versioni precedenti non hanno tutti i campi
@@ -64,6 +67,8 @@ struct Setup: Codable, Equatable {
         limType = try c.decodeIfPresent(Int.self, forKey: .limType) ?? 1
         limThr = try c.decodeIfPresent(Double.self, forKey: .limThr) ?? -0.5
         if let q = try c.decodeIfPresent([Double].self, forKey: .bandQ), q.count == 31 { bandQ = q }
+        filters = (try? c.decodeIfPresent([UserFilter].self, forKey: .filters)) ?? []
+        advisor = (try? c.decodeIfPresent([UserFilter].self, forKey: .advisor)) ?? []
         if let d = try c.decodeIfPresent(DSPSetup.self, forKey: .dsp) { dsp = d }
         else if presence != 0 { dsp.presOn = true; dsp.presDb = presence }   // 0.3.0: Presenza era un cursore a parte
     }
@@ -120,6 +125,8 @@ enum Presets {
                 if let d = n.dsp { st.dsp = d } else if st.presence != 0 { st.dsp.presOn = true; st.dsp.presDb = st.presence }
                 if let t = n.lim_type { st.limType = t }
                 if let t = n.lim_thr { st.limThr = t }
+                st.filters = n.user_filters ?? []
+                st.advisor = n.advisor_filters ?? []
                 return st
             }
             let bands = p.bands ?? []
@@ -150,7 +157,9 @@ enum Presets {
                            eqpec_nativo: .init(profile: st.profile.filters, profile_preamp: st.profile.preamp, graphic: st.gains,
                                                level: st.level, q_index: st.qIndex, layout: st.layout,
                                                presence: st.presence, lim_type: st.limType, lim_thr: st.limThr,
-                                               band_q: st.bandQ, dsp: st.dsp))
+                                               band_q: st.bandQ, dsp: st.dsp,
+                                               user_filters: st.filters.isEmpty ? nil : st.filters,
+                                               advisor_filters: st.advisor.isEmpty ? nil : st.advisor))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)
@@ -169,6 +178,7 @@ enum Presets {
         }
         for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
         if abs(st.presence) > 0.01 { add("PK", 3000, st.presence, 0.7) }
+        for f in st.filters + st.advisor { for l in f.apo { lines.append("Filter \(n): \(l)"); n += 1 } }   // scheda Filtri e Consigliere
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 

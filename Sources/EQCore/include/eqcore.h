@@ -21,6 +21,18 @@ typedef struct {
 
 typedef struct eqc_engine eqc_engine;
 
+// Filtri (0.11.0): banco a parte, non tocca profilo cuffia e preset.
+// slope: solo scaffali, pendenza S 0.1..1 (0 = usa q). order: solo passa-alto/passa-basso, 12, 24 o 48 dB/ottava
+// (12 usa q, 24 e 48 sono Butterworth a piu' stadi in serie).
+#define EQC_MAX_USER 12
+typedef struct {
+    int type;        // eqc_type
+    double freq, gain, q;
+    double slope;
+    int order;
+    int enabled;
+} eqc_ufilter;
+
 // EQ dinamico: una banda agisce solo quando la musica in quella zona supera la soglia.
 typedef struct {
     int on;
@@ -117,6 +129,10 @@ double eqc_lim_makeup_db(eqc_engine *e);
 // abbassamento automatico (dB, <= 0) perche' la somma di tutto non superi il tetto
 double eqc_headroom_db(eqc_engine *e);
 
+void eqc_set_user(eqc_engine *e, const eqc_ufilter *filters, int count);
+// Risposta (dB) di un solo gruppo, per le miniature: 0 bande + profilo, 1 DSP, 2 Filtri, 3 Impianto (casse + elettronica)
+enum { EQC_GROUP_EQ = 0, EQC_GROUP_DSP = 1, EQC_GROUP_FILTERS = 2, EQC_GROUP_SYSTEM = 3 };
+void eqc_group_response(eqc_engine *e, int group, const double *freqs, double *out_db, int n);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
 // Picco piu' alto della curva (dB): per suggerire il Livello.

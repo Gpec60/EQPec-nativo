@@ -24,7 +24,8 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 // i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
 const double kGraphicQ = 2.0;
 const int kExtra = 23;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
-const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + kExtra;
+const int kUserSt = 4;   // stadi per ogni filtro della scheda Filtri (48 dB/ott = 4 biquad)
+const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + EQC_MAX_USER * kUserSt + kExtra;
 const int kAmbN = 16384;
 const int kChN = 4096;    // ritardo per canale: fino a 20 ms a 192 kHz   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
 enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_N };
@@ -126,6 +127,29 @@ Coef design(int type, double fs, double f0, double gdb, double q) {
     return {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
 }
 
+// un filtro della scheda Filtri: 1..4 biquad in serie
+int user_coefs(const eqc_ufilter &u, double fs, Coef *out) {
+    if (!u.enabled || fs <= 0) return 0;
+    double f0 = std::fmax(10, std::fmin(fs * 0.49, u.freq)), g = std::fmax(-18, std::fmin(18, u.gain));
+    double q = std::fmax(0.1, std::fmin(40, u.q > 0 ? u.q : 0.7071));
+    switch (u.type) {
+    case EQC_LOWSHELF: case EQC_HIGHSHELF:
+        if (u.slope > 0) {   // pendenza S (RBJ): 1 = la piu' ripida senza gobba
+            double S = std::fmax(0.1, std::fmin(1.0, u.slope)), A = std::pow(10.0, g / 40.0);
+            q = 1.0 / std::sqrt((A + 1 / A) * (1 / S - 1) + 2);
+        }
+        out[0] = design(u.type, fs, f0, g, q); return 1;
+    case EQC_HIGHPASS: case EQC_LOWPASS: {
+        static const double Q24[2] = {0.5412, 1.3066}, Q48[4] = {0.5098, 0.6013, 0.9000, 2.5629};
+        if (u.order >= 48) { for (int k = 0; k < 4; k++) out[k] = design_pass(u.type, fs, f0, Q48[k]); return 4; }
+        if (u.order >= 24) { for (int k = 0; k < 2; k++) out[k] = design_pass(u.type, fs, f0, Q24[k]); return 2; }
+        out[0] = design_pass(u.type, fs, f0, q); return 1;
+    }
+    case EQC_NOTCH: out[0] = design_pass(EQC_NOTCH, fs, f0, q); return 1;
+    default: out[0] = design(EQC_PEAK, fs, f0, g, q); return 1;
+    }
+}
+
 double mag_db(const Coef &c, double fs, double f) {
     double w = 2 * M_PI * f / fs;
     double c1 = std::cos(w), s1 = std::sin(w), c2 = std::cos(2 * w), s2 = std::sin(2 * w);
@@ -144,6 +168,8 @@ struct eqc_engine {
     double gq[EQC_BANDS];      // Q di ogni banda
     eqc_filter param[EQC_MAX_PARAM];
     int nparam;
+    eqc_ufilter user[EQC_MAX_USER];
+    int nuser;
     double profile_pre, level, presence, limThr;
     eqc_dsp dsp;
     int limType;
@@ -278,7 +304,11 @@ static void publish(eqc_engine *e) {
         const eqc_filter &f = e->param[i];
         p.c[n++] = f.enabled ? design(f.type, e->fs, f.freq, f.gain, f.q) : identity();
     }
-    for (; n < kMaxStages - kExtra; n++) p.c[n] = identity();
+    for (; n < EQC_BANDS + EQC_MAX_PARAM; n++) p.c[n] = identity();
+    for (int i = 0; i < EQC_MAX_USER; i++) {   // scheda Filtri: posti fissi, cosi' la rampa lega sempre lo stesso filtro
+        Coef uc[kUserSt]; int m = i < e->nuser ? user_coefs(e->user[i], e->fs, uc) : 0;
+        for (int k = 0; k < kUserSt; k++) p.c[n++] = k < m ? uc[k] : identity();
+    }
     p.c[n++] = design(EQC_PEAK, e->fs, kPresenceF, e->presence, kPresenceQ);
     double lb, lt; loudness(e, lb, lt);
     p.c[n++] = design(EQC_LOWSHELF, e->fs, 80, e->dsp.bass_on ? e->dsp.bass_db : 0, 0.7);
@@ -466,7 +496,7 @@ eqc_engine *eqc_create(double fs) {
     if (!e) return nullptr;
     e->fs = fs > 0 ? fs : 48000;
     e->w = 0; e->r = 1; e->shared.store(2);
-    e->level = 0; e->profile_pre = 0; e->presence = 0; e->limType = EQC_LIM_SOFT; e->limThr = -0.5; e->bypass = 0; e->nparam = 0;
+    e->level = 0; e->profile_pre = 0; e->presence = 0; e->limType = EQC_LIM_SOFT; e->limThr = -0.5; e->bypass = 0; e->nparam = 0; e->nuser = 0;
     for (double &g : e->graphic) g = 0;
     for (double &g : e->gfilt) g = 0;
     for (double &q : e->gq) q = kGraphicQ;
@@ -564,6 +594,13 @@ void eqc_set_param(eqc_engine *e, const eqc_filter *f, int n, double pre) {
     e->nparam = n; e->profile_pre = pre;
     publish(e);
 }
+void eqc_set_user(eqc_engine *e, const eqc_ufilter *f, int n) {
+    if (n < 0 || !f) n = 0;
+    if (n > EQC_MAX_USER) n = EQC_MAX_USER;
+    for (int i = 0; i < n; i++) e->user[i] = f[i];
+    e->nuser = n;
+    publish(e);
+}
 void eqc_set_level(eqc_engine *e, double db) { e->level = std::fmax(-60, std::fmin(12, db)); publish(e); }
 void eqc_set_limiter(eqc_engine *e, int type, double thr) {
     e->limType = (type >= 0 && type <= 4) ? type : EQC_LIM_SOFT;
@@ -596,25 +633,27 @@ void eqc_set_graphic_q(eqc_engine *e, const double *q) {
 }
 void eqc_graphic_qs(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->qe[i]; }   // Q vere (con Bark adattate)
 
-void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
-    for (int k = 0; k < n; k++) {
-        double s = 0;
-        for (int i = 0; i < EQC_BANDS; i++)
-            s += mag_db(design(EQC_PEAK, e->fs, e->bf[i], e->gfilt[i], e->qe[i]), e->fs, freqs[k]);
+static double group_db(eqc_engine *e, int g, double f) {
+    const double fs = e->fs; const eqc_dsp &d = e->dsp;
+    double s = 0;
+    if (g == EQC_GROUP_EQ) {
+        for (int i = 0; i < EQC_BANDS; i++) s += mag_db(design(EQC_PEAK, fs, e->bf[i], e->gfilt[i], e->qe[i]), fs, f);
         for (int i = 0; i < e->nparam; i++)
-            if (e->param[i].enabled)
-                s += mag_db(design(e->param[i].type, e->fs, e->param[i].freq, e->param[i].gain, e->param[i].q), e->fs, freqs[k]);
-        s += mag_db(design(EQC_PEAK, e->fs, kPresenceF, e->presence, kPresenceQ), e->fs, freqs[k]);
-        if (e->dsp.bass_on) s += mag_db(design(EQC_LOWSHELF, e->fs, 80, e->dsp.bass_db, 0.7), e->fs, freqs[k]);
+            if (e->param[i].enabled) s += mag_db(design(e->param[i].type, fs, e->param[i].freq, e->param[i].gain, e->param[i].q), fs, f);
+    } else if (g == EQC_GROUP_DSP) {
+        s += mag_db(design(EQC_PEAK, fs, kPresenceF, e->presence, kPresenceQ), fs, f);
+        if (d.bass_on) s += mag_db(design(EQC_LOWSHELF, fs, 80, d.bass_db, 0.7), fs, f);
         double lb, lt; loudness(e, lb, lt);
-        s += mag_db(design(EQC_LOWSHELF, e->fs, 100, lb, 0.7), e->fs, freqs[k]) + mag_db(design(EQC_HIGHSHELF, e->fs, 10000, lt, 0.7), e->fs, freqs[k]);
-        const eqc_dsp &d = e->dsp; const double fs = e->fs, f = freqs[k];
+        s += mag_db(design(EQC_LOWSHELF, fs, 100, lb, 0.7), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 10000, lt, 0.7), fs, f);
         s += mag_db(design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7), fs, f)
            + mag_db(design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7), fs, f);
         if (d.treble_on) s += mag_db(design(EQC_HIGHSHELF, fs, 10000, d.treble_db, 0.7), fs, f);
         if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
+    } else if (g == EQC_GROUP_FILTERS) {
+        for (int i = 0; i < e->nuser; i++) { Coef uc[kUserSt]; int m = user_coefs(e->user[i], fs, uc); for (int k = 0; k < m; k++) s += mag_db(uc[k], fs, f); }
+    } else if (g == EQC_GROUP_SYSTEM) {
         if (d.spk_on) for (int i = 0; i < d.spk_n && i < 6; i++) if (d.spk[i].enabled) s += mag_db(design_any(d.spk[i].type, fs, d.spk[i].freq, d.spk[i].gain, d.spk[i].q), fs, f);
         if (d.elec_on) {
             double ek = std::fmax(0, std::fmin(2, d.elec_amount));
@@ -622,7 +661,17 @@ void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
             s += mag_db(design(EQC_LOWSHELF, fs, 70, d.elec_bass * ek, 0.7), fs, f) + mag_db(design(EQC_PEAK, fs, 1200, d.elec_bloom * ek, 0.8), fs, f)
                + mag_db(design(EQC_PEAK, fs, 3000, d.elec_pres * ek, 1.0), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7), fs, f);
         }
-        out[k] = s + e->profile_pre;
+    }
+    return s;
+}
+void eqc_group_response(eqc_engine *e, int g, const double *freqs, double *out, int n) {
+    for (int k = 0; k < n; k++) out[k] = group_db(e, g, freqs[k]);
+}
+void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
+    for (int k = 0; k < n; k++) {
+        double f = freqs[k];
+        out[k] = group_db(e, EQC_GROUP_EQ, f) + group_db(e, EQC_GROUP_DSP, f) + group_db(e, EQC_GROUP_FILTERS, f)
+               + group_db(e, EQC_GROUP_SYSTEM, f) + e->profile_pre;
     }
 }
 

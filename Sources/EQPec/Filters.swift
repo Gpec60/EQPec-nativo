@@ -1,0 +1,414 @@
+import AppKit
+import EQCore
+
+/// Un filtro della scheda Filtri (0.11.0). Sta in A, in B e nei preset, separato dal profilo cuffia.
+struct UserFilter: Codable, Equatable {
+    var type = 0             // 0 peaking, 1 low shelf, 2 high shelf, 3 passa-alto, 4 passa-basso, 5 notch (come eqc_type)
+    var freq = 1000.0
+    var gain = 0.0
+    var q = 1.0
+    var slope = 0.7          // scaffali: pendenza S (0.3 dolce .. 1 ripida)
+    var order = 12           // passa-alto / passa-basso: 12, 24, 48 dB/ottava
+    var enabled = true
+
+    static let typeNames = ["Peaking", "Low Shelf", "High Shelf", "Passa-alto", "Passa-basso", "Notch"]
+    static let typeHelp = ["campana: alza o abbassa una zona", "scaffale: alza o abbassa tutti i bassi", "scaffale: alza o abbassa tutti gli alti",
+                           "toglie sotto la frequenza", "toglie sopra la frequenza", "taglio stretto e profondo (risonanze, ronzii)"]
+    static let orders = [12, 24, 48]
+    static let slopes: [(String, Double)] = [("S 0.3 dolce", 0.3), ("S 0.5", 0.5), ("S 0.7", 0.7), ("S 1.0 ripida", 1.0)]
+
+    var hasGain: Bool { type <= 2 }
+    var hasQ: Bool { type == 0 || type == 5 || ((type == 3 || type == 4) && order == 12) }
+    var isPass: Bool { type == 3 || type == 4 }
+    var isShelf: Bool { type == 1 || type == 2 }
+
+    var c: eqc_ufilter {
+        eqc_ufilter(type: Int32(type), freq: freq, gain: gain, q: q, slope: isShelf ? slope : 0, order: Int32(order), enabled: enabled ? 1 : 0)
+    }
+    /// nuovo tipo: valori di partenza sensati, la frequenza resta
+    mutating func setType(_ t: Int) {
+        type = max(0, min(5, t))
+        switch type {
+        case 0: q = 1.0
+        case 1, 2: slope = 0.7; q = 0.7071
+        case 3: q = 0.7071; order = 24; if freq > 300 { freq = 30 }
+        case 4: q = 0.7071; order = 24; if freq < 2000 { freq = 16000 }
+        default: q = 10; gain = 0
+        }
+    }
+    var summary: String {
+        var s = "\(Self.typeNames[type]) \(DSPPanel.hz(freq))"
+        if hasGain { s += " " + DSPPanel.db(gain) }
+        if isPass { s += " \(order) dB/ott" }
+        if isShelf { s += String(format: " S %.1f", slope) }
+        if type == 0 || type == 5 { s += String(format: " Q %.1f", q) }
+        return s
+    }
+    /// righe Equalizer APO (24 e 48 dB/ott = piu' filtri Butterworth in serie)
+    var apo: [String] {
+        guard enabled, !(hasGain && abs(gain) < 0.05) else { return [] }
+        let fc = String(format: "Fc %.0f Hz", freq)
+        func qs(_ v: Double) -> String { String(format: "Q %.4f", v) }
+        switch type {
+        case 1, 2:
+            let A = pow(10, gain / 40), S = max(0.1, min(1, slope))
+            return ["ON \(type == 1 ? "LSC" : "HSC") \(fc) Gain \(String(format: "%.1f", gain)) dB \(qs(1 / sqrt((A + 1 / A) * (1 / S - 1) + 2)))"]
+        case 3, 4:
+            let k = type == 3 ? "HPQ" : "LPQ"
+            let list = order >= 48 ? [0.5098, 0.6013, 0.9000, 2.5629] : order >= 24 ? [0.5412, 1.3066] : [q]
+            return list.map { "ON \(k) \(fc) \(qs($0))" }
+        case 5: return ["ON NO \(fc) \(qs(q))"]
+        default: return ["ON PK \(fc) Gain \(String(format: "%.1f", gain)) dB \(qs(q))"]
+        }
+    }
+}
+
+/// Esegue una chiusura quando un controllo AppKit cambia.
+final class ActionBox: NSObject {
+    let f: (Any) -> Void
+    init(_ f: @escaping (Any) -> Void) { self.f = f }
+    @objc func fire(_ s: Any) { f(s) }
+}
+
+/// Miniatura della curva di un gruppo (DSP, Filtri, Impianto) accanto alle schede: clic = apre la scheda.
+final class GroupMini: FlippedView {
+    let title: String
+    let graph = MiniGraph()
+    var onClick: (() -> Void)?
+    var values: [Double] = [] { didSet { graph.kind = .freq(values); needsDisplay = true } }
+    init(_ title: String) {
+        self.title = title
+        super.init(frame: .zero)
+        addSubview(graph)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() { super.layout(); graph.frame = NSRect(x: 44, y: 2, width: bounds.width - 46, height: bounds.height - 4) }
+    var peak: Double { values.map { abs($0) }.max() ?? 0 }
+    override func draw(_ dirtyRect: NSRect) {
+        let active = peak > 0.05
+        Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        Theme.draw(title, at: NSPoint(x: 6, y: bounds.midY), size: 10, color: active ? Theme.text : Theme.dim, align: .left)
+        graph.alphaValue = active ? 1 : 0.35
+    }
+    override func mouseDown(with e: NSEvent) { onClick?() }
+}
+
+/// Consigliere: ascolta la musica che arriva (prima dell'EQ) e il genere del brano, propone filtri di partenza.
+/// Pensato per cuffie, IEM e Bluetooth (niente correzione della stanza, niente microfono).
+final class Advisor {
+    static let scenes = ["Scena: automatica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
+    struct Result {
+        var ready = false
+        var scene = ""
+        var why = ""
+        var targets: [UserFilter] = Advisor.slots()
+        var lines: [String] = []
+        var hints: [String] = []
+    }
+    struct Context {
+        var genre = ""
+        var choice = 0
+        var bassChainDb = 0.0     // quanto alzano gia' i bassi (70 Hz) bande, profilo, DSP e impianto
+        var hasProfile = false
+        var elecOn = false, elecAmount = 1.0, spkOn = false, dessOn = false
+    }
+    /// 5 posti fissi: passa-alto, scaffale bassi, campana medi-alti, scaffale alti, campana sibilanti.
+    /// Posti fissi = nel motore ogni filtro resta al suo posto e cambia piano (niente clic).
+    static func slots() -> [UserFilter] {
+        [UserFilter(type: 3, freq: 15, gain: 0, q: 0.7071, slope: 0.7, order: 24, enabled: false),
+         UserFilter(type: 1, freq: 100, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
+         UserFilter(type: 0, freq: 3000, gain: 0, q: 1.0, slope: 0.7, order: 12, enabled: true),
+         UserFilter(type: 2, freq: 8000, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
+         UserFilter(type: 0, freq: 7000, gain: 0, q: 2.0, slope: 0.7, order: 12, enabled: true)]
+    }
+
+    // livelli medi rispetto ai medi (300 Hz-3 kHz), media di ~15 s
+    private var rel: [String: Double] = [:]
+    private(set) var heard = 0.0     // secondi di musica ascoltati
+
+    func reset() { rel = [:]; heard = 0 }
+
+    func feed(_ b: [Double], dt: Double) {
+        guard b.count > 10 else { return }
+        func band(_ lo: Double, _ hi: Double) -> Double {
+            var s = 0.0, n = 0.0
+            for (i, v) in b.enumerated() { let f = 20 * pow(1000, (Double(i) + 0.5) / Double(b.count)); if f >= lo && f < hi { s += v; n += 1 } }
+            return n > 0 ? s / n : -120
+        }
+        let mid = band(300, 3000)
+        guard mid > -70 else { return }   // silenzio: non impara
+        let now: [String: Double] = ["sub": band(20, 35) - mid, "bass": band(40, 150) - mid, "pres": band(2000, 5000) - mid,
+                                     "sib": band(5000, 9000) - mid, "air": band(10000, 16000) - mid]
+        let k = min(1, dt / 15)
+        for (key, v) in now { rel[key] = rel[key].map { $0 + (v - $0) * k } ?? v }
+        heard += dt
+    }
+
+    static func sceneOf(genre g: String) -> Int? {
+        let s = g.lowercased()
+        if s.isEmpty || s == "?" { return nil }
+        if ["classic", "classica", "jazz", "opera", "blues", "acoustic", "acustic", "chamber", "baroque", "folk"].contains(where: { s.contains($0) }) { return 2 }
+        if ["spoken", "podcast", "audiobook", "audiolibr", "parlato", "talk", "comedy", "news", "audiolivre"].contains(where: { s.contains($0) }) { return 3 }
+        if ["soundtrack", "colonna sonora", "film", "movie", "score", "cinema"].contains(where: { s.contains($0) }) { return 4 }
+        return 1   // rock, pop, dance, elettronica, hip hop, r&b, metal, italiana...
+    }
+
+    func analyse(_ c: Context) -> Result {
+        var r = Result()
+        guard heard >= 6 else { r.why = heard > 0 ? "sto ascoltando la musica…" : "fai partire un brano: il Consigliere ascolta e propone"; return r }
+        r.ready = true
+        let bass = rel["bass"] ?? 14, pres = rel["pres"] ?? -7, sib = rel["sib"] ?? -12, air = rel["air"] ?? -20
+        let byGenre = Self.sceneOf(genre: c.genre)
+        var sc = c.choice > 0 ? c.choice : (byGenre ?? 0)
+        if c.choice == 0 && byGenre == nil && bass < 6 && sib < -16 { sc = 3 }   // pochi bassi e niente sibilanti: parlato
+        let names = ["Musica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
+        r.scene = names[sc]
+        r.why = c.choice > 0 ? "scelta da te" : byGenre != nil ? "dal genere del brano (\(c.genre))" : sc == 3 ? "dal suono (parlato)" : "dal suono (genere non noto)"
+        var t = Self.slots()
+        func hp(_ f: Double) { t[0].enabled = true; t[0].freq = f }
+        switch sc {
+        case 1: hp(30); t[1].freq = 100; t[1].gain = 2
+        case 2: hp(20)
+        case 3: hp(80); t[2].gain = 2
+        case 4: hp(25); t[1].freq = 80; t[1].gain = 3; t[3].gain = 1.5
+        default: hp(25)
+        }
+        var notes: [String] = []
+        // bassi gonfi: dalla musica o da quanto la catena li alza gia'
+        let bassExcess = bass - 18
+        if bassExcess > 0 || c.bassChainDb > 4 {
+            t[1].freq = 100
+            t[1].gain = (bassExcess > 3 || c.bassChainDb > 7) ? -3 : -2
+            notes.append(c.bassChainDb > 4 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi gonfi")
+        }
+        if sc != 3 && pres > -3 { t[2].gain = -2; t[2].freq = 3000; notes.append("medi-alti aggressivi") }
+        if sib > -7 { t[4].gain = -2; notes.append("sibilanti") }
+        if sc != 3 && sc != 4 && air < -28 && sib < -14 { t[3].gain = 1.5; notes.append("alti spenti") }
+        for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
+        if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
+        r.targets = t
+        r.lines = t.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { f -> String in
+            let why: String
+            switch (f.type, f.freq) {
+            case (3, _): why = "toglie il rombo sotto i bassi, il basso resta pulito"
+            case (1, _): why = f.gain > 0 ? "più corpo ai bassi" : "sgonfia i bassi, più dettaglio"
+            case (0, let fr) where fr < 5000: why = f.gain > 0 ? "voci più chiare e vicine" : "meno durezza e fatica d'ascolto"
+            case (2, _): why = f.gain > 0 ? "più aria e dettaglio" : "alti più morbidi"
+            default: why = "S e T meno taglienti"
+            }
+            return "\(f.summary)   ·   \(why)"
+        }
+        if r.lines.isEmpty { r.lines = ["Niente da cambiare: suona già equilibrato."] }
+        // consigli sugli altri gruppi (solo testo, non cambia niente da solo)
+        if !c.hasProfile { r.hints.append("Cuffia: scegli il profilo della tua cuffia (cerca in basso a destra), è la correzione più importante.") }
+        if c.bassChainDb > 4 { r.hints.append(String(format: "Bande/Impianto: i bassi sono già +%.0f dB, meglio abbassarli lì che aggiungere filtri.", c.bassChainDb)) }
+        if sib > -7 && !c.dessOn { r.hints.append("DSP: il De-esser aiuta con le S taglienti.") }
+        if c.elecOn && c.elecAmount > 1.2 && (sc == 2 || sc == 3) { r.hints.append("Impianto: con \(sc == 2 ? "classica e jazz" : "le voci") l'elettronica forte colora troppo, prova intensità 100%.") }
+        if c.spkOn && sc == 3 { r.hints.append("Impianto: per il parlato le Casse in cuffia con meno stanza sono più chiare.") }
+        return r
+    }
+
+    /// Automatico: un passo piccolo verso i valori proposti (0,2 dB/s, frequenze al massimo 2% ogni mezzo secondo).
+    static func step(_ cur: [UserFilter], toward t: [UserFilter], dt: Double) -> [UserFilter] {
+        var c = cur.count == t.count ? cur : slots()
+        let gStep = 0.2 * dt
+        for i in 0..<c.count {
+            if c[i].isPass {
+                let want = t[i].enabled ? t[i].freq : 15
+                if !c[i].enabled && t[i].enabled { c[i].enabled = true; c[i].freq = 15 }
+                let r = want / c[i].freq
+                c[i].freq *= max(1 / 1.02, min(1.02, r))
+                if abs(log(want / c[i].freq)) < 0.005 { c[i].freq = want }
+                if !t[i].enabled && c[i].freq <= 15.01 { c[i].enabled = false }
+            } else {
+                // la frequenza si sposta solo quando il guadagno e' quasi zero o va nella stessa zona
+                let r = t[i].freq / c[i].freq
+                if abs(c[i].gain) < 0.3 || abs(log(r)) < 0.5 { c[i].freq *= max(1 / 1.02, min(1.02, r)); if abs(log(t[i].freq / c[i].freq)) < 0.005 { c[i].freq = t[i].freq } }
+                let d = t[i].gain - c[i].gain
+                c[i].gain += max(-gStep, min(gStep, d))
+                if abs(c[i].gain - t[i].gain) < 0.01 { c[i].gain = t[i].gain }
+                c[i].gain = max(-3, min(3, c[i].gain))
+            }
+        }
+        return c
+    }
+}
+
+/// Scheda Filtri: i miei filtri (fino a 7) e il Consigliere.
+final class FiltersPanel: FlippedView {
+    static let maxMine = 7
+    var filters: [UserFilter] = [] { didSet { if !updating && filters != oldValue { reload() } } }
+    var onChange: (([UserFilter], Bool) -> Void)?
+    var onAccept: (() -> Void)?
+    var onClearAdvisor: (() -> Void)?
+    var onAuto: ((Bool) -> Void)?
+    var onScene: ((Int) -> Void)?
+    let graph = GraphView()
+    private var updating = false
+    private var fixedBoxes = 0
+    private var retiredViews: [NSView] = [], retiredBoxes: [ActionBox] = []
+    private var rowViews: [NSView] = []
+    private var boxes: [ActionBox] = []
+    private var valueLabels: [(NSTextField, NSTextField, NSTextField)] = []
+    private let emptyLabel = label("Nessun filtro. «Aggiungi filtro» per crearne uno, oppure lascia fare al Consigliere qui sotto.", 11)
+    // Consigliere
+    let advBox = PanelView()
+    let advScene = label("", 11, Theme.text)
+    let advLines = label("", 11, Theme.text)
+    let advHints = label("", 10, Theme.dim)
+    let advInUse = label("", 10, Theme.dim)
+    let scenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let autoCheck = NSButton(checkboxWithTitle: "Automatico", target: nil, action: nil)
+    let acceptButton = NSButton(title: "Accetta", target: nil, action: nil)
+    let clearButton = NSButton(title: "Togli", target: nil, action: nil)
+
+    private func box(_ f: @escaping (Any) -> Void) -> ActionBox { let b = ActionBox(f); boxes.append(b); return b }
+    private func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in p: NSView? = nil) { v.frame = NSRect(x: x, y: y, width: w, height: h); (p ?? self).addSubview(v) }
+
+    func build() {
+        put(graph, 0, 0, 768, 116)
+        let t = label("", 10, Theme.dim)
+        t.attributedStringValue = NSAttributedString(string: "I MIEI FILTRI", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
+        put(t, 4, 126, 140, 14)
+        put(label("fino a 7 · separati da bande, profilo cuffia e preset", 10), 130, 126, 300, 14)
+        let actions: [(String, () -> Void)] = [("Aggiungi filtro", { [weak self] in self?.add() }), ("Spegni tutti", { [weak self] in self?.allOff() }),
+                                               ("Togli tutti", { [weak self] in self?.removeAll() })]
+        for (i, a) in actions.enumerated() {
+            let f = a.1
+            let b = box { _ in f() }
+            let btn = textButton(a.0, Theme.accent, b, #selector(ActionBox.fire(_:)))
+            put(btn, 470 + CGFloat(i) * 100, 123, 96, 20)
+        }
+        emptyLabel.lineBreakMode = .byWordWrapping
+        put(emptyLabel, 8, 156, 740, 16)
+        // Consigliere
+        advBox.radius = 10
+        put(advBox, 0, 338, 768, 142)
+        let at = label("", 10, Theme.dim)
+        at.attributedStringValue = NSAttributedString(string: "CONSIGLIERE", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
+        put(at, 12, 8, 120, 14, in: advBox)
+        advScene.lineBreakMode = .byTruncatingTail
+        put(advScene, 130, 6, 470, 18, in: advBox)
+        scenePopup.addItems(withTitles: Advisor.scenes); scenePopup.controlSize = .small; scenePopup.font = Theme.font(11, .regular)
+        let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
+        scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
+        put(scenePopup, 606, 4, 154, 22, in: advBox)
+        advLines.maximumNumberOfLines = 5; advLines.lineBreakMode = .byTruncatingTail
+        put(advLines, 12, 28, 744, 62, in: advBox)
+        advHints.maximumNumberOfLines = 2; advHints.lineBreakMode = .byTruncatingTail
+        put(advHints, 12, 90, 744, 26, in: advBox)
+        acceptButton.bezelStyle = .rounded; acceptButton.controlSize = .small
+        let ab = box { [weak self] _ in self?.onAccept?() }
+        acceptButton.target = ab; acceptButton.action = #selector(ActionBox.fire(_:))
+        acceptButton.toolTip = "Mette i filtri proposti (puoi tornare indietro con Annulla nella scheda Bande o con Togli)"
+        put(acceptButton, 8, 116, 80, 22, in: advBox)
+        autoCheck.font = Theme.font(11, .regular)
+        let cb = box { [weak self] s in self?.onAuto?((s as? NSButton)?.state == .on) }
+        autoCheck.target = cb; autoCheck.action = #selector(ActionBox.fire(_:))
+        autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,2 dB al secondo, al massimo ±3 dB): niente clic"
+        put(autoCheck, 96, 118, 100, 18, in: advBox)
+        clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
+        let cl = box { [weak self] _ in self?.onClearAdvisor?() }
+        clearButton.target = cl; clearButton.action = #selector(ActionBox.fire(_:))
+        put(clearButton, 200, 116, 64, 22, in: advBox)
+        advInUse.lineBreakMode = .byTruncatingTail
+        put(advInUse, 272, 120, 484, 14, in: advBox)
+        fixedBoxes = boxes.count
+        reload()
+    }
+
+    func showAdvisor(_ r: Advisor.Result, inUse: [UserFilter], auto: Bool, scene: Int) {
+        advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
+        advLines.stringValue = r.ready ? r.lines.map { "•  " + $0 }.joined(separator: "\n") : ""
+        advHints.stringValue = r.hints.prefix(2).joined(separator: "\n")
+        let used = inUse.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
+        advInUse.stringValue = used.isEmpty ? (auto ? "Automatico: aspetta la musica…" : "Nessun filtro del Consigliere in uso")
+            : "In uso: " + used.map { $0.summary }.joined(separator: " · ")
+        advInUse.toolTip = advInUse.stringValue
+        autoCheck.state = auto ? .on : .off
+        acceptButton.isEnabled = r.ready && !auto
+        clearButton.isEnabled = !inUse.isEmpty
+        if scenePopup.indexOfSelectedItem != scene { scenePopup.selectItem(at: scene) }
+    }
+
+    private func changed(_ end: Bool) { updating = true; onChange?(filters, end); updating = false }
+    /// modifica dall'interno di una riga: senza ricostruire le righe (il cursore trascinato resta vivo), poi avvisa
+    private func mutate(_ i: Int, rebuild: Bool = false, end: Bool = true, _ f: (inout UserFilter) -> Void) {
+        guard i < filters.count else { return }
+        updating = true; f(&filters[i]); updating = false
+        if rebuild { reload() }
+        changed(end)
+    }
+    private func add() {
+        guard filters.count < Self.maxMine else { return }
+        filters.append(UserFilter())   // didSet -> reload
+        changed(true)
+    }
+    private func allOff() { for i in filters.indices { filters[i].enabled = false }; changed(true) }
+    private func removeAll() { filters = []; changed(true) }
+
+    // frequenza: cursore 0..1 su scala logaritmica 20 Hz - 20 kHz; Q: 0.3..20 logaritmica
+    static func f2s(_ f: Double) -> Double { log10(max(20, min(20000, f)) / 20) / 3 }
+    static func s2f(_ s: Double) -> Double { let f = 20 * pow(1000, s); return f < 100 ? f.rounded() : f < 1000 ? (f / 5).rounded() * 5 : (f / 50).rounded() * 50 }
+    static func q2s(_ q: Double) -> Double { log(max(0.3, min(20, q)) / 0.3) / log(20 / 0.3) }
+    static func s2q(_ s: Double) -> Double { ((0.3 * pow(20 / 0.3, s)) * 10).rounded() / 10 }
+
+    func reload() {
+        // le righe vecchie restano vive fino alla ricostruzione dopo: un controllo puo' essere proprio quello che ha chiamato
+        for v in rowViews { v.removeFromSuperview() }
+        retiredViews = rowViews; retiredBoxes = Array(boxes.dropFirst(fixedBoxes))
+        rowViews = []; valueLabels = []
+        boxes = Array(boxes.prefix(fixedBoxes))   // i primi sono dei pulsanti fissi
+        emptyLabel.isHidden = !filters.isEmpty
+        for (i, f) in filters.enumerated() {
+            let y = 150 + CGFloat(i) * 26
+            func add(_ v: NSView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat = 20) { put(v, x, y, w, h); rowViews.append(v) }
+            let on = NSButton(checkboxWithTitle: "", target: nil, action: nil); on.state = f.enabled ? .on : .off
+            let ob = box { [weak self] s in self?.mutate(i) { $0.enabled = (s as? NSButton)?.state == .on } }
+            on.target = ob; on.action = #selector(ActionBox.fire(_:)); on.toolTip = "acceso / spento"
+            add(on, 6, 20)
+            let tp = NSPopUpButton(frame: .zero, pullsDown: false); tp.addItems(withTitles: UserFilter.typeNames); tp.selectItem(at: f.type)
+            tp.controlSize = .small; tp.font = Theme.font(11, .regular); tp.toolTip = UserFilter.typeHelp[f.type]
+            let tb = box { [weak self] s in guard let p = s as? NSPopUpButton else { return }; self?.mutate(i, rebuild: true) { $0.setType(p.indexOfSelectedItem) } }
+            tp.target = tb; tp.action = #selector(ActionBox.fire(_:))
+            add(tp, 28, 118, 22)
+            let fl = label(DSPPanel.hz(f.freq), 11, Theme.text), gl = label(DSPPanel.db(f.gain), 11, Theme.text), ql = label(String(format: "Q %.1f", f.q), 11, Theme.text)
+            func slider(_ v: Double, _ lo: Double, _ hi: Double, _ x: CGFloat, _ w: CGFloat, enabled: Bool, _ set: @escaping (inout UserFilter, Double) -> Void) {
+                let s = NSSlider(value: v, minValue: lo, maxValue: hi, target: nil, action: nil)
+                s.controlSize = .small; s.isContinuous = true; s.isEnabled = enabled
+                let b = box { [weak self] x in
+                    guard let self = self, i < self.filters.count, let s = x as? NSSlider else { return }
+                    let end = NSApp.currentEvent?.type == .leftMouseUp
+                    self.mutate(i, end: end) { set(&$0, s.doubleValue) }
+                    let f = self.filters[i]
+                    if i < self.valueLabels.count { self.valueLabels[i].0.stringValue = DSPPanel.hz(f.freq); self.valueLabels[i].1.stringValue = DSPPanel.db(f.gain); self.valueLabels[i].2.stringValue = String(format: "Q %.1f", f.q) }
+                }
+                s.target = b; s.action = #selector(ActionBox.fire(_:))
+                add(s, x, w)
+            }
+            slider(Self.f2s(f.freq), 0, 1, 152, 130, enabled: true) { $0.freq = Self.s2f($1) }
+            add(fl, 284, 62)
+            slider(f.gain, -12, 12, 348, 96, enabled: f.hasGain) { $0.gain = ($1 * 2).rounded() / 2 }
+            gl.textColor = f.hasGain ? Theme.text : Theme.dim
+            add(gl, 446, 54)
+            slider(Self.q2s(f.q), 0, 1, 502, 80, enabled: f.hasQ) { $0.q = Self.s2q($1) }
+            ql.textColor = f.hasQ ? Theme.text : Theme.dim
+            add(ql, 584, 44)
+            valueLabels.append((fl, gl, ql))
+            if f.isPass || f.isShelf {
+                let sp = NSPopUpButton(frame: .zero, pullsDown: false); sp.controlSize = .small; sp.font = Theme.font(11, .regular)
+                if f.isPass { sp.addItems(withTitles: UserFilter.orders.map { "\($0) dB/ott" }); sp.selectItem(at: UserFilter.orders.firstIndex(of: f.order) ?? 0) }
+                else { sp.addItems(withTitles: UserFilter.slopes.map { $0.0 }); sp.selectItem(at: UserFilter.slopes.firstIndex { abs($0.1 - f.slope) < 0.01 } ?? 2) }
+                sp.toolTip = f.isPass ? "pendenza: 12 dolce, 48 taglio netto" : "pendenza dello scaffale"
+                let pb = box { [weak self] s in guard let p = s as? NSPopUpButton else { return }
+                    let k = p.indexOfSelectedItem
+                    self?.mutate(i, rebuild: true) { if $0.isPass { $0.order = UserFilter.orders[k] } else { $0.slope = UserFilter.slopes[k].1 } } }
+                sp.target = pb; sp.action = #selector(ActionBox.fire(_:))
+                add(sp, 632, 104, 22)
+            }
+            let rm = box { [weak self] _ in guard let self = self, i < self.filters.count else { return }; self.filters.remove(at: i); self.changed(true) }
+            let x = textButton("✕", Theme.dim, rm, #selector(ActionBox.fire(_:))); x.toolTip = "togli questo filtro"
+            add(x, 742, 22)
+        }
+    }
+}

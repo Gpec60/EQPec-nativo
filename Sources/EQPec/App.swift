@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.10.1"
+let appVersion = "0.11.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -57,7 +57,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Impianto"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto"], trackingMode: .selectOne, target: nil, action: nil)
+    let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    let miniDSP = GroupMini("DSP"), miniFilt = GroupMini("Filtri"), miniSys = GroupMini("Impianto")
+    let advisor = Advisor()
+    var advResult = Advisor.Result()
+    var advAuto = UserDefaults.standard.bool(forKey: "advisorAuto")
+    var advScene = UserDefaults.standard.integer(forKey: "advisorScene")
+    var advSaveTicks = 0
+    var lastGenre = ""
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -380,6 +388,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
         eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
         applyDSP()
+        applyFilters()
         sliders.bandQ = cur.bandQ
         limPopup.selectItem(at: max(0, min(4, cur.limType)))
         thrSlider.doubleValue = cur.limThr
@@ -409,6 +418,97 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var out = [Double](repeating: 0, count: graph.freqs.count)
         eqc_response(audio.dsp, graph.freqs, &out, Int32(out.count))
         graph.response = out
+        // miniature: la forma di ogni gruppo
+        let mf: [Double] = (0..<48).map { 20 * pow(1000, Double($0) / 47) }
+        for (m, g) in [(miniDSP, EQC_GROUP_DSP), (miniFilt, EQC_GROUP_FILTERS), (miniSys, EQC_GROUP_SYSTEM)] {
+            var o = [Double](repeating: 0, count: mf.count)
+            eqc_group_response(audio.dsp, Int32(g), mf, &o, Int32(o.count))
+            m.values = o
+            m.toolTip = m.peak > 0.05 ? String(format: "%@: curva da %+.1f a %+.1f dB (clic per aprire)", m.title, o.min() ?? 0, o.max() ?? 0) : "\(m.title): niente cambia la curva"
+        }
+        var fo = [Double](repeating: 0, count: filtersPanel.graph.freqs.count)
+        eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), filtersPanel.graph.freqs, &fo, Int32(fo.count))
+        filtersPanel.graph.response = fo
+    }
+
+    /// Scheda Filtri: i miei filtri ai posti 0-6, il Consigliere ai posti fissi 7-11.
+    func applyFilters() {
+        var a = Array(cur.filters.prefix(FiltersPanel.maxMine))
+        while a.count < FiltersPanel.maxMine { var off = UserFilter(); off.enabled = false; a.append(off) }
+        a += cur.advisor.prefix(5)
+        var c = a.map { $0.c }
+        eqc_set_user(audio.dsp, &c, Int32(c.count))
+        if filtersPanel.filters != cur.filters { filtersPanel.filters = cur.filters }
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
+    }
+
+    func filtersChanged(_ f: [UserFilter], _ end: Bool) {
+        if !dspGesture { pushUndo(); dspGesture = true }
+        if end { dspGesture = false }
+        cur.filters = f
+        applyFilters(); refreshCurve()
+        if end { saveState() }
+    }
+
+    func advisorContext() -> Advisor.Context {
+        var c = Advisor.Context()
+        c.genre = lastGenre; c.choice = advScene
+        var f = [70.0], o = [0.0], sum = 0.0
+        for g in [EQC_GROUP_EQ, EQC_GROUP_DSP, EQC_GROUP_SYSTEM] { eqc_group_response(audio.dsp, Int32(g), &f, &o, 1); sum += o[0] }
+        c.bassChainDb = sum
+        c.hasProfile = !cur.profile.filters.isEmpty
+        c.elecOn = cur.dsp.elecOn; c.elecAmount = cur.dsp.elecAmount; c.spkOn = cur.dsp.spkOn; c.dessOn = cur.dsp.dessOn
+        return c
+    }
+
+    /// Consigliere: ascolta ogni mezzo secondo (solo con la scheda Filtri aperta o con Automatico acceso).
+    func tickAdvisor() {
+        let visible = tabSeg.selectedSegment == 2 && window.isVisible
+        guard visible || advAuto else { return }
+        if audio.running && !bypass && powered {
+            advisor.feed(fft.bands(audio.recentIn(Spectrum.n), rate: audio.sampleRate, count: 160), dt: 0.5)
+        }
+        let r = advisor.analyse(advisorContext())
+        if r.scene != advResult.scene && r.ready { Log.write("consigliere: \(r.scene) · \(r.why)") }
+        advResult = r
+        if advAuto && r.ready && audio.running && !bypass {
+            let n = Advisor.step(cur.advisor, toward: r.targets, dt: 0.5)
+            if n != cur.advisor {
+                cur.advisor = n
+                applyFilters(); refreshCurve()
+                advSaveTicks += 1
+                if advSaveTicks % 20 == 0 { saveState() }
+            }
+        }
+        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene) }
+    }
+
+    func advisorAccept() {
+        guard advResult.ready else { return }
+        pushUndo()
+        cur.advisor = advResult.targets
+        Log.write("consigliere accettato: " + cur.advisor.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { $0.summary }.joined(separator: ", "))
+        applyFilters(); refreshCurve(); saveState()
+        flash("Consigliere: filtri messi")
+    }
+    func advisorClear() {
+        pushUndo()
+        cur.advisor = []
+        if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
+        applyFilters(); refreshCurve(); saveState()
+        flash("Consigliere: filtri tolti")
+    }
+    func advisorSetAuto(_ on: Bool) {
+        advAuto = on; d.set(on, forKey: "advisorAuto")
+        Log.write("consigliere automatico: \(on ? "acceso" : "spento")")
+        if on && cur.advisor.count != 5 { cur.advisor = Advisor.slots(); applyFilters() }
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
+        flash(on ? "Consigliere automatico: cambia piano, al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
+    }
+    func advisorScene(_ k: Int) {
+        advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene")
+        advResult = advisor.analyse(advisorContext())
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
     }
 
     static func dbText(_ v: Double) -> String {
@@ -521,6 +621,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 nowPlaying = now
                 g = parts.count >= 3 ? parts[2] : ""
             }
+            if g != lastGenre { lastGenre = g; if !g.isEmpty { advisor.reset() } }   // brano di genere nuovo: il Consigliere riascolta
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
             if cur.dsp.followOn {
                 let gg = musicErr ? "?" : g
@@ -556,6 +657,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ln["Tetto volume"] = hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
+        tickAdvisor()
     }
 
     /// Convoluzione: carica il file alla frequenza attuale (anche dopo un cambio di frequenza).
@@ -657,8 +759,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for v in bandViews { v.isHidden = k != 0 }
         graph.isHidden = k != 0
         dspScroll.isHidden = k != 1
-        spkPanel.isHidden = k != 2
-        d.set(k, forKey: "tab")
+        filtersPanel.isHidden = k != 2
+        spkPanel.isHidden = k != 3
+        d.set(k, forKey: "tab4")
     }
     @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
 
@@ -1690,9 +1793,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        put(tabSeg, 32, 102, 220, 22)
+        put(tabSeg, 32, 102, 286, 22)
+        for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
+            m.onClick = { [weak self] in self?.showTab(tab) }
+            put(m, 330 + CGFloat(i) * 100, 102, 94, 22)
+        }
         trackLabel.lineBreakMode = .byTruncatingTail
-        put(trackLabel, 272, 105, 520, 18)
+        put(trackLabel, 636, 105, 164, 18)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 32, 374, 96, 24)
@@ -1734,7 +1841,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(dspScroll, 32, 138, 768, 480)
         spkPanel.build()
         put(spkPanel, 32, 138, 768, 480)
-        showTab(max(0, min(2, d.integer(forKey: "tab"))))
+        filtersPanel.onChange = { [weak self] f, end in self?.filtersChanged(f, end) }
+        filtersPanel.onAccept = { [weak self] in self?.advisorAccept() }
+        filtersPanel.onClearAdvisor = { [weak self] in self?.advisorClear() }
+        filtersPanel.onAuto = { [weak self] on in self?.advisorSetAuto(on) }
+        filtersPanel.onScene = { [weak self] k in self?.advisorScene(k) }
+        filtersPanel.build()
+        put(filtersPanel, 32, 138, 768, 480)
+        // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)
+        let savedTab = d.object(forKey: "tab4") != nil ? d.integer(forKey: "tab4") : { let t = d.integer(forKey: "tab"); return t == 2 ? 3 : t }()
+        showTab(max(0, min(3, savedTab)))
 
         // livello
         section("Livello", 830, 110)
