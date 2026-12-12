@@ -159,8 +159,8 @@ final class Advisor {
         for (key, v) in now { rel[key] = rel[key].map { $0 + (v - $0) * k } ?? v }
         heard += dt
         // parlato solo con tutte le prove insieme, per almeno 12 s di fila; torna a Musica appena le prove mancano
-        let cand = (rel["bass"] ?? 14) < 6 && (rel["sib"] ?? -12) < -16 && (rel["pres"] ?? -7) > -12 && dipChanges >= 8
-        voiceRun = cand ? min(30, voiceRun + dt) : max(0, voiceRun - 2 * dt)
+        let voiceCand = (rel["bass"] ?? 14) < 6 && (rel["sib"] ?? -12) < -16 && (rel["pres"] ?? -7) > -12 && dipChanges >= 8
+        voiceRun = voiceCand ? min(30, voiceRun + dt) : max(0, voiceRun - 2 * dt)
         if voiceRun >= 12 { voice = true } else if voiceRun <= 4 { voice = false }
         // stima del genere dal suono (senza tag): cambia solo se la nuova stima resta uguale per 6 s
         let bs = rel["bass"] ?? 14, ps = rel["pres"] ?? -7, sb = rel["sib"] ?? -12, ar = rel["air"] ?? -20
