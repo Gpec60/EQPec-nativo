@@ -215,6 +215,19 @@ int main() {
         CHECK(pct >= 0 && pct < 0.01, "diagnosi in Bypass (curva cuffia caricata, volume 25%%): %.4f%% (ritardo %d)", pct, lag);
         eqc_destroy(e); eqc_destroy(sc);
     }
+    {   // 0.13.1 Respiro: Aria e Corpo, curva = suono misurato, nel gruppo DSP, il tetto impedisce il clip
+        eqc_engine *e = eqc_create(FS);
+        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 0;
+        d.resp_air_db = 4; d.resp_body_db = 4; eqc_set_dsp(e, &d); eqc_set_limiter(e, EQC_LIM_OFF, 0);
+        double c18 = resp(e, 18000, EQC_GROUP_DSP), m18 = measure(e, 18000), c60 = resp(e, 60, EQC_GROUP_DSP), m60 = measure(e, 60);
+        double c1k = resp(e, 1000), c12 = resp(e, 12, EQC_GROUP_DSP);
+        double hr = eqc_headroom_db(e);
+        CHECK(c18 > 3 && c60 > 2.5 && fabs(c1k) < 0.3, "Respiro: aria a 18 kHz %+.2f dB, corpo a 60 Hz %+.2f dB, 1 kHz %+.2f (tetto %+.2f)", c18, c60, c1k, hr);
+        CHECK(fabs(m18 - (c18 + hr)) < 0.1 && fabs(m60 - (c60 + hr)) < 0.1, "Respiro: suono misurato uguale alla curva (18 kHz %+.2f, 60 Hz %+.2f)", m18, m60);
+        CHECK(c12 < c60 - 3, "Respiro: sotto 22 Hz niente rombo (12 Hz %+.2f dB)", c12);
+        CHECK(hr <= -3.5, "Respiro col tetto a 0 dB: il motore abbassa di %.2f dB, niente clip", hr);
+        eqc_destroy(e);
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }

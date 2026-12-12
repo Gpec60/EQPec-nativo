@@ -100,6 +100,7 @@ typedef struct {
     int dither_bits; int dither_shape;     // 0 spento, 16 o 24 bit; noise shaping 0/1
     int bark_on;                           // 31 bande su scala di Bark (dell'udito) invece di 1/3 d'ottava
     double ceiling_db;                     // 0.10.1 tetto: il guadagno totale (curva + Livello) non supera mai questo valore (0, -3, -6...)
+    double resp_air_db, resp_body_db;      // 0.13.1 Respiro: Aria (scaffale 12 kHz) e Corpo (scaffale 90 Hz + passa-alto 22 Hz), 0..4 dB
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura

@@ -23,7 +23,7 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 // Q delle bande: piu' larga del classico 1/3 d'ottava (4.3) per non avere ondulazioni fra le bande;
 // i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
 const double kGraphicQ = 2.0;
-const int kExtra = 23;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
+const int kExtra = 26;   // + Respiro x3 (Aria, Corpo, passa-alto del Corpo); Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
 const int kUserSt = 4;   // stadi per ogni filtro della scheda Filtri (48 dB/ott = 4 biquad)
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + EQC_MAX_USER * kUserSt + kExtra;
 const int kAmbN = 16384;
@@ -332,6 +332,12 @@ static void publish(eqc_engine *e) {
     p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7);
     p.c[n++] = design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7);
     p.c[n++] = design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7);
+    {   // Respiro: aria sopra 12 kHz, corpo sotto 90 Hz; col corpo un passa-alto a 22 Hz (niente rombo)
+        double ra = std::fmax(0, std::fmin(4, d.resp_air_db)), rb = std::fmax(0, std::fmin(4, d.resp_body_db));
+        p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, ra, 0.7);
+        p.c[n++] = design(EQC_LOWSHELF, fs, 90, rb, 0.7);
+        p.c[n++] = rb > 0 ? design_pass(EQC_HIGHPASS, fs, 22, 0.7071) : identity();
+    }
     for (int c = 0; c < 2; c++) p.dlyN[c] = std::max(0, std::min(kChN - 1, (int)std::lround(std::fmax(0, std::fmin(20, c ? d.delay_r_ms : d.delay_l_ms)) * fs / 1000)));
     p.swap = d.swap_lr ? 1 : 0;
     p.agc = d.agc_on; p.agcAmt = std::fmax(0, std::fmin(1, d.agc_amount)); p.agcCeilDb = e->limThr;
@@ -648,6 +654,9 @@ static double group_db(eqc_engine *e, int g, double f) {
         s += mag_db(design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7), fs, f)
            + mag_db(design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7), fs, f);
         if (d.treble_on) s += mag_db(design(EQC_HIGHSHELF, fs, 10000, d.treble_db, 0.7), fs, f);
+        { double ra = std::fmax(0, std::fmin(4, d.resp_air_db)), rb = std::fmax(0, std::fmin(4, d.resp_body_db));
+          s += mag_db(design(EQC_HIGHSHELF, fs, 12000, ra, 0.7), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 90, rb, 0.7), fs, f);
+          if (rb > 0) s += mag_db(design_pass(EQC_HIGHPASS, fs, 22, 0.7071), fs, f); }
         if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);

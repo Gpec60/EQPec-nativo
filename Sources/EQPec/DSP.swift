@@ -40,6 +40,7 @@ struct DSPSetup: Codable, Equatable {
     var limComp = false
     var ditherOn = false, ditherMode = 1    // 0 24 bit, 1 24 + noise shaping, 2 16, 3 16 + noise shaping
     var barkOn = false
+    var respOn = false, respSize = 0.5, respAir = 0.5, respBody = 0.5, respWidth = 0.5, respSpace = 0.5   // 0.13.1 Respiro
     var slComp = false                      // 0.12.2 Suona come: volume percepito uguale (entro il Tetto)
     var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
@@ -65,6 +66,7 @@ struct DSPSetup: Codable, Equatable {
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
         g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn); g(.slComp, &slComp)
+        g(.respOn, &respOn); g(.respSize, &respSize); g(.respAir, &respAir); g(.respBody, &respBody); g(.respWidth, &respWidth); g(.respSpace, &respSpace)
     }
 
     /// nomi delle funzioni accese (per l'avviso e il registro)
@@ -75,20 +77,20 @@ struct DSPSetup: Codable, Equatable {
             (dessOn, "De-esser"), (warmOn, "Calore"), (excOn, "Brillantezza"), (bplusOn, "Bassi+"), (elecOn, "Elettronica"),
             (spkOn, "Casse"), (slOn, "Suona come"), (convOn, "Convoluzione"), (agcOn, "Livello intelligente"), (autoOn, "Auto-tono"),
             (followOn, "Segui la musica"), (linOn, "Preciso"), (dynOn, "EQ dinamico"), (alignOn, "Allinea canali"), (msOn, "Mid/Side"),
-            (limComp, "Compensa livello"), (ditherOn, "Dithering")]
+            (limComp, "Compensa livello"), (ditherOn, "Dithering"), (respOn, "Respiro")]
         return l.filter { $0.0 }.map { $0.1 }
     }
     var anyOn: Bool {
         presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
             || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn || agcOn || autoOn || followOn
-            || linOn || dynOn || alignOn || msOn || limComp || ditherOn
+            || linOn || dynOn || alignOn || msOn || limComp || ditherOn || respOn
     }
     mutating func allOff() {
         presOn = false; bassOn = false; trebleOn = false; loudOn = false; voiceOn = false; hpOn = false; lpOn = false; humOn = false
         xfeedOn = false; widthOn = false; bmonoOn = false; ambOn = false; balOn = false; compOn = false; punchOn = false; dessOn = false
         warmOn = false; excOn = false; bplusOn = false; elecOn = false; spkOn = false; slOn = false; convOn = false
         agcOn = false; autoOn = false; followOn = false
-        linOn = false; dynOn = false; alignOn = false; msOn = false; limComp = false; ditherOn = false
+        linOn = false; dynOn = false; alignOn = false; msOn = false; limComp = false; ditherOn = false; respOn = false
     }
 }
 
@@ -167,6 +169,14 @@ enum DSPData {
         d.bplus_on = s.bplusOn ? 1 : 0; d.bplus = s.bplus
         d.voice_on = s.voiceOn ? 1 : 0; d.voice_db = s.voiceDb
         d.amb_on = s.ambOn ? 1 : 0; d.amb = s.amb
+        if s.respOn {   // Respiro: Grandezza muove tutte e quattro insieme (a meta' = valori scelti)
+            func k(_ x: Double) -> Double { max(0, min(1, 2 * s.respSize * x)) }
+            d.resp_air_db = 4 * k(s.respAir); d.resp_body_db = 4 * k(s.respBody)
+            let w = 1 + 0.4 * k(s.respWidth)
+            if s.widthOn { d.width = min(2, s.width * w) } else { d.width_on = 1; d.width = w }
+            let a = 0.25 * k(s.respSpace)
+            if s.ambOn { d.amb = min(1, s.amb + a) } else if a > 0 { d.amb_on = 1; d.amb = a }
+        }
         d.dess_on = s.dessOn ? 1 : 0; d.dess = s.dess
         d.warm_on = s.warmOn ? 1 : 0; d.warm_db = s.warmDb
         d.exc_on = s.excOn ? 1 : 0; d.exc = s.exc
@@ -374,6 +384,14 @@ final class DSPPanel: FlippedView {
                     get: { st in (st.ceilingOn, Double(Self.ceilings.firstIndex { abs($0.1 - st.ceilingDb) < 0.01 } ?? 0)) },
                     set: { s, on, v in if let on = on { s.ceilingOn = on } else { s.ceilingDb = Self.ceilings[max(0, min(Self.ceilings.count - 1, Int(v)))].1 } }),
             ]),
+            ("Respiro", [
+                Row(title: "Respiro", help: "grandezza", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.respOn, $0.respSize) }, set: { s, on, v in if let on = on { s.respOn = on } else { s.respSize = v } }),
+                Row(title: "", help: "aria", kind: .slider(0, 1, Self.pct), get: { (false, $0.respAir) }, set: { s, _, v in s.respAir = v }),
+                Row(title: "", help: "corpo", kind: .slider(0, 1, Self.pct), get: { (false, $0.respBody) }, set: { s, _, v in s.respBody = v }),
+                Row(title: "", help: "ampiezza", kind: .slider(0, 1, Self.pct), get: { (false, $0.respWidth) }, set: { s, _, v in s.respWidth = v }),
+                Row(title: "", help: "spazio", kind: .slider(0, 1, Self.pct), get: { (false, $0.respSpace) }, set: { s, _, v in s.respSpace = v }),
+            ]),
             ("Convoluzione", [
                 Row(title: "Convoluzione", help: "file .wav", kind: .irButton,
                     get: { ($0.convOn, 0) }, set: { s, on, _ in if let on = on { s.convOn = on } }),
@@ -420,10 +438,11 @@ final class DSPPanel: FlippedView {
         "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
         "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
         "Tetto volume": "Acceso: tutte le funzioni insieme restano sotto il tetto. Spento: protegge solo il limitatore.",
+        "Respiro": "Suono più grande e aperto: aria sopra 12 kHz, corpo nei bassi (senza rombo), più largo, un filo di spazio.",
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
     static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",
-                                         "Elettronica", "Casse in cuffia", "EQ dinamico"]
+                                         "Elettronica", "Casse in cuffia", "EQ dinamico", "Respiro"]
     static let dynGraph: [String: MiniGraph.Kind] = ["Compressore": .dyn(0.5), "De-esser": .dyn(0.3), "Punch": .dyn(-0.4),
         "Livello intelligente": .dyn(0.8), "Compensa livello": .dyn(0.2), "Calore": .dyn(0.25), "Tetto volume": .dyn(0.0),
         "Crossfeed": .space(0.55), "Ampiezza": .space(1.0), "Bassi mono": .space(0.35), "Ambiente": .space(1.3),
@@ -449,7 +468,7 @@ final class DSPPanel: FlippedView {
         let groups = spec()
         // gruppi a sinistra: Tono, Dinamica, Convoluzione; a destra: Spazio, Colore, Casse
         // Tono, Casse e cuffie, Dinamica, Spazio, Colore, Automatici, Studio, Convoluzione
-        let place = [0, 1, 0, 1, 1, 1, 0, 1]
+        let place = [0, 1, 0, 1, 1, 1, 0, 1, 1]
         for (gi, (title, rs)) in groups.enumerated() {
             col = place[gi]
             let x0 = CGFloat(col) * (colW + 24)

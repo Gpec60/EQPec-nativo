@@ -805,7 +805,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Possibili cause: " + causes.joined(separator: ", ") + "."))
         let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
                       (dsp.compOn, "Compressore"), (dsp.agcOn, "Livello intelligente"), (dsp.balOn, "Bilanciamento"), (dsp.voiceOn, "Voce"),
-                      (dsp.msOn, "Mid/Side"), (dsp.delayL > 0 || dsp.delayR > 0 || dsp.swapLR, "casse vere")].filter { $0.0 }.map { $0.1 }
+                      (dsp.msOn, "Mid/Side"), (dsp.respOn, "Respiro"), (dsp.delayL > 0 || dsp.delayR > 0 || dsp.swapLR, "casse vere")].filter { $0.0 }.map { $0.1 }
         if !mixers.isEmpty { lines.append("Con " + mixers.joined(separator: ", ") + " accesi la misura è solo indicativa: mescolano i canali o cambiano il volume da soli.") }
         if m < 0 { lines.append("Misura in attesa: serve musica (adesso c'è silenzio).") }
         comparePanel.diagText.stringValue = lines.joined(separator: "\n")
