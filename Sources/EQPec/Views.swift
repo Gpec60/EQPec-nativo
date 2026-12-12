@@ -115,6 +115,7 @@ final class GraphView: FlippedView {
     var range = 12.0 { didSet { needsDisplay = true } }
     var caption = "somma di tutto"
     var dimmed = false { didSet { needsDisplay = true } }
+    var softSpectrum = false
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
     var specLabel = (UserDefaults.standard.object(forKey: "specFraction") as? Int ?? 12) == 3 ? "1/3 ott" : "1/12 ott"
@@ -137,7 +138,24 @@ final class GraphView: FlippedView {
             let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: 10)); p.line(to: NSPoint(x: x(f), y: bounds.height - 10)); p.stroke()
             Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 16), size: 9)
         }
-        if spectrum.count > 1 {
+        if spectrum.count > 1 && softSpectrum {   // scheda Filtri: area morbida bassa e trasparente, la curva dei filtri resta in primo piano
+            let n = spectrum.count, base = bounds.height - 22, maxH = (bounds.height - 40) * 0.5
+            let pts = (0..<n).map { i -> NSPoint in
+                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
+                return NSPoint(x: x(f), y: base - CGFloat(max(0, min(1, (spectrum[i] + 84) / 78))) * maxH)
+            }
+            let p = NSBezierPath(); p.move(to: NSPoint(x: pts[0].x, y: base)); p.line(to: pts[0])
+            for i in 0..<(n - 1) {
+                let p0 = pts[max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(n - 1, i + 2)]
+                let lo = min(p1.y, p2.y), hi = max(p1.y, p2.y)
+                let c1 = NSPoint(x: p1.x + (p2.x - p0.x) / 6, y: max(lo, min(hi, p1.y + (p2.y - p0.y) / 6)))
+                let c2 = NSPoint(x: p2.x - (p3.x - p1.x) / 6, y: max(lo, min(hi, p2.y - (p3.y - p1.y) / 6)))
+                p.curve(to: p2, controlPoint1: c1, controlPoint2: c2)
+            }
+            p.line(to: NSPoint(x: pts[n - 1].x, y: base)); p.close()
+            (Theme.dark ? Theme.c(120, 128, 140) : Theme.c(120, 115, 105)).withAlphaComponent(0.18).setFill(); p.fill()
+            Theme.draw("spettro in tempo reale · \(specLabel)", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
+        } else if spectrum.count > 1 {
             let n = spectrum.count
             let bw = max(1.5, (bounds.width - 40) / CGFloat(n) - (n > 60 ? 1 : 2))
             (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
@@ -531,7 +549,7 @@ func cutTexts(in v: NSView, _ out: inout [String]) {
             if t.toolTip == nil { t.toolTip = t.stringValue }
         }
     } else if let b = v as? NSPopUpButton, let c = b.cell {
-        let need = c.cellSize.width
+        let need = ((b.titleOfSelectedItem ?? "") as NSString).size(withAttributes: [.font: b.font ?? NSFont.systemFont(ofSize: 11)]).width + (c.controlSize == .small ? 30 : 36)
         if need > b.frame.width + 1 { out.append("menu «\(b.titleOfSelectedItem ?? "")» \(Int(b.frame.width)) < \(Int(need))") }
         b.toolTip = b.titleOfSelectedItem
     } else if let b = v as? NSButton, let c = b.cell, !b.title.isEmpty {

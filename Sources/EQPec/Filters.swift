@@ -105,6 +105,8 @@ final class Advisor {
         var targets: [UserFilter] = Advisor.slots()
         var lines: [String] = []
         var hints: [String] = []
+        var measure = ""          // i numeri: perche' propone poco o molto
+        var balanced = false
     }
     struct Context {
         var genre = ""
@@ -208,6 +210,22 @@ final class Advisor {
         return 2   // pop, italiana, latin e ogni altro genere: Pop (valori leggeri)
     }
 
+    /// equilibrio tipico di una scena (livelli rispetto ai medi 300 Hz-3 kHz) e quanto si tollera sui bassi
+    struct Ref { var bass, pres, sib, air, bassDead: Double }
+    static func reference(_ sc: Int) -> Ref {
+        switch sc {
+        case 1: return Ref(bass: 13, pres: -5, sib: -11, air: -20, bassDead: 2.5)    // Rock
+        case 3: return Ref(bass: 12, pres: -4, sib: -10, air: -19, bassDead: 2.5)    // Metal
+        case 4, 5: return Ref(bass: 17, pres: -7, sib: -12, air: -19, bassDead: 3)   // Hip-hop, Elettronica
+        case 6: return Ref(bass: 14, pres: -7, sib: -13, air: -21, bassDead: 3)      // Jazz
+        case 7: return Ref(bass: 16, pres: -9, sib: -15, air: -24, bassDead: 5)      // Classica: tollera molti piu' bassi (piano, archi, organo)
+        case 8: return Ref(bass: 12, pres: -7, sib: -13, air: -21, bassDead: 3)      // Acustica
+        case 9: return Ref(bass: 6, pres: -4, sib: -14, air: -24, bassDead: 3)       // Voce
+        case 10: return Ref(bass: 16, pres: -7, sib: -13, air: -21, bassDead: 4)     // Cinema
+        default: return Ref(bass: 14, pres: -7, sib: -12, air: -20, bassDead: 3)     // Pop, Musica
+        }
+    }
+
     /// valori di partenza prudenti di una scena (anche per i preset rapidi): passa-alto, scaffale bassi, campana 3 kHz, scaffale alti
     static func sceneTargets(_ sc: Int) -> [UserFilter] {
         var t = slots()
@@ -253,22 +271,36 @@ final class Advisor {
         if !r.confident { r.why += " · sto ancora ascoltando, Automatico aspetta" }
         var t = Self.sceneTargets(sc)
         var notes: [String] = []
-        // bassi gonfi: dalla musica o da quanto la catena li alza gia'
-        let bassExcess = bass - 18
-        if bassExcess > 0 || c.bassChainDb > 4 {
-            t[1].freq = 100
-            t[1].gain = (bassExcess > 3 || c.bassChainDb > 7) ? -3 : -2
-            notes.append(c.bassChainDb > 4 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi gonfi")
+        // misure contro il tipico della scena (media lunga, ~15 s). I bassi contano anche quanto li alzano gia'
+        // bande, DSP e impianto (il profilo cuffia no: corregge la cuffia, non la musica).
+        let ref = Self.reference(sc)
+        let dB = bass + c.bassChainDb - ref.bass, dP = pres - ref.pres, dS = sib - ref.sib, dA = air - ref.air
+        func corr(_ d: Double, _ dead: Double, _ k: Double) -> Double {   // proporzionale, fuori dalla zona morta, a mezzi dB
+            let x = abs(d) <= dead ? 0 : -(d - (d > 0 ? dead : -dead)) * k
+            return (x * 2).rounded() / 2
         }
-        if sc != 9 && pres > -3 {   // durezza: piu' forte = campana piu' stretta, piu' mirata
-            t[2].gain = pres > 0 ? -3 : -2; t[2].freq = 3000; t[2].q = pres > 0 ? 1.8 : 1.4; notes.append("medi-alti aggressivi")
+        let cb = corr(dB, ref.bassDead, 0.6)
+        if cb != 0 {
+            t[1].freq = cb < 0 ? 100 : t[1].freq
+            t[1].gain = max(-3, min(3, t[1].gain + cb))
+            notes.append(cb < 0 ? (c.bassChainDb > 3 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi sopra il tipico") : "bassi sotto il tipico")
         }
-        if sib > -7 {               // sibilanti: taglio stretto (Q 3) se forti, piu' largo se leggere
-            t[4].gain = sib > -4 ? -3 : -2; t[4].q = sib > -4 ? 3.0 : 2.0; t[4].freq = sib > -4 ? 7500 : 7000; notes.append("sibilanti")
+        if sc != 9 {
+            let cp = min(0, corr(dP, 2, 0.6))   // medi-alti: solo togliere durezza; piu' forte = campana piu' stretta
+            if cp < 0 { t[2].freq = 3000; t[2].gain = max(-3, t[2].gain + cp); t[2].q = cp <= -2 ? 1.8 : 1.4; notes.append("medi-alti aggressivi") }
+        }
+        let cs = min(0, corr(dS, 2.5, 0.6))     // sibilanti: taglio stretto se forti
+        if cs < 0 { t[4].gain = max(-3, cs); t[4].q = cs <= -2 ? 3.0 : 2.0; t[4].freq = cs <= -2 ? 7500 : 7000; notes.append("sibilanti") }
+        if ![9].contains(sc) {
+            let ca = max(-1.5, corr(dA, 3, 0.5))  // alti: un tocco d'aria se spenti, poco meno se molto brillanti
+            if ca != 0 { t[3].gain = max(-3, min(3, t[3].gain + ca)); notes.append(ca > 0 ? "alti spenti" : "alti molto brillanti") }
         }
         for i in [2, 4] where t[i].gain > 0 { t[i].q = min(t[i].q, 0.9) }   // le aggiunte sempre larghe e dolci
-        if ![7, 9, 10].contains(sc) && air < -28 && sib < -14 { t[3].gain = 1.5; notes.append("alti spenti") }
         for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
+        func sg(_ x: Double) -> String { (abs(x) < 0.5 ? "0" : String(format: "%+.0f", x)).replacingOccurrences(of: "-", with: "−") }
+        r.measure = "Misura (media 15 s) rispetto al tipico di \(Self.sceneNames[sc]): bassi \(sg(dB)) dB · medi-alti \(sg(dP)) · sibilanti \(sg(dS)) · aria \(sg(dA))"
+            + (abs(c.bassChainDb) >= 1 ? String(format: " · bassi già cambiati da bande/DSP/impianto: %+.0f dB", c.bassChainDb).replacingOccurrences(of: "-", with: "−") : "")
+        r.balanced = cb == 0 && dP <= 2 && dS <= 2.5 && abs(dA) <= 3
         if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
         r.targets = t
         r.lines = t.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { f -> String in
@@ -283,7 +315,7 @@ final class Advisor {
             return "\(f.summary)   ·   \(why)"
         }
         if r.lines.isEmpty { r.lines = ["Niente da cambiare: suona già equilibrato."] }
-        else if t.dropFirst().allSatisfy({ abs($0.gain) <= 2 }) { r.lines.append("Curva quasi piatta: la musica è già equilibrata, il Consigliere cambia poco (al massimo ±3 dB) per non snaturarla.") }
+        if r.balanced { r.lines.append("Musica equilibrata per questa scena: tutte le misure sono vicine al tipico, quindi cambia solo i valori di partenza della scena.") }
         // consigli sugli altri gruppi (solo testo, non cambia niente da solo)
         if !c.hasProfile { r.hints.append("Cuffia: scegli il profilo della tua cuffia (cerca in basso a destra), è la correzione più importante.") }
         if c.bassChainDb > 4 { r.hints.append(String(format: "Bande/Impianto: i bassi sono già +%.0f dB, meglio abbassarli lì che aggiungere filtri.", c.bassChainDb)) }
@@ -349,6 +381,7 @@ final class FiltersPanel: FlippedView {
     let advScene = label("", 11, Theme.text)
     let advLines = label("", 11, Theme.text)
     let advHints = label("", 10, Theme.dim)
+    let advMeasure = label("", 10, Theme.accent)
     let advInUse = label("", 10, Theme.dim)
     let scenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let autoCheck = NSButton(checkboxWithTitle: "Automatico", target: nil, action: nil)
@@ -359,7 +392,7 @@ final class FiltersPanel: FlippedView {
     private func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in p: NSView? = nil) { v.frame = NSRect(x: x, y: y, width: w, height: h); (p ?? self).addSubview(v) }
 
     func build() {
-        graph.caption = "solo filtri"
+        graph.caption = "solo filtri"; graph.softSpectrum = true
         put(graph, 0, 0, 768, 116)
         let t = label("", 10, Theme.dim)
         t.attributedStringValue = NSAttributedString(string: "I MIEI FILTRI", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
@@ -396,41 +429,42 @@ final class FiltersPanel: FlippedView {
         put(emptyLabel, 8, 156, 740, 16)
         // Consigliere
         advBox.radius = 10
-        put(advBox, 0, 338, 768, 142)
+        put(advBox, 0, 338, 768, 158)
         let at = label("", 10, Theme.dim)
         at.attributedStringValue = NSAttributedString(string: "CONSIGLIERE", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
         put(at, 12, 8, 120, 14, in: advBox)
         advScene.lineBreakMode = .byTruncatingTail
-        put(advScene, 130, 6, 470, 18, in: advBox)
+        put(advScene, 130, 6, 448, 18, in: advBox)
         scenePopup.addItems(withTitles: Advisor.scenes); scenePopup.controlSize = .small; scenePopup.font = Theme.font(11, .regular)
         let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
-        put(scenePopup, 606, 4, 154, 22, in: advBox)
+        put(scenePopup, 584, 4, 176, 22, in: advBox)
         advLines.maximumNumberOfLines = 4; advLines.lineBreakMode = .byTruncatingTail
-        put(advLines, 12, 28, 744, 58, in: advBox)
+        put(advMeasure, 12, 27, 744, 14, in: advBox)
+        put(advLines, 12, 43, 744, 56, in: advBox)
         advHints.maximumNumberOfLines = 1; advHints.lineBreakMode = .byTruncatingTail
-        put(advHints, 12, 87, 744, 14, in: advBox)
+        put(advHints, 12, 101, 744, 14, in: advBox)
         acceptButton.bezelStyle = .rounded; acceptButton.controlSize = .small
         let ab = box { [weak self] _ in self?.onAccept?() }
         acceptButton.target = ab; acceptButton.action = #selector(ActionBox.fire(_:))
         acceptButton.toolTip = "Mette i filtri proposti (puoi tornare indietro con Annulla nella scheda Bande o con Togli)"
-        put(acceptButton, 8, 116, 80, 22, in: advBox)
+        put(acceptButton, 8, 132, 80, 22, in: advBox)
         autoCheck.font = Theme.font(11, .regular)
         let cb = box { [weak self] s in self?.onAuto?((s as? NSButton)?.state == .on) }
         autoCheck.target = cb; autoCheck.action = #selector(ActionBox.fire(_:))
         autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB): niente clic"
-        put(autoCheck, 96, 118, 100, 18, in: advBox)
+        put(autoCheck, 96, 134, 100, 18, in: advBox)
         clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
         let cl = box { [weak self] _ in self?.onClearAdvisor?() }
         clearButton.target = cl; clearButton.action = #selector(ActionBox.fire(_:))
-        put(clearButton, 200, 116, 64, 22, in: advBox)
+        put(clearButton, 200, 132, 64, 22, in: advBox)
         advInUse.lineBreakMode = .byTruncatingTail
-        put(advInUse, 12, 102, 744, 14, in: advBox)
-        for (b, x, w, f) in [(copyButton, 272.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 428.0, 140.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
+        put(advInUse, 12, 116, 744, 14, in: advBox)
+        for (b, x, w, f) in [(copyButton, 272.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 428.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
             b.bezelStyle = .rounded; b.controlSize = .small
             let bx = box { _ in f() }
             b.target = bx; b.action = #selector(ActionBox.fire(_:))
-            put(b, x, 116, w, 22, in: advBox)
+            put(b, x, 132, w, 22, in: advBox)
         }
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
@@ -442,6 +476,7 @@ final class FiltersPanel: FlippedView {
         advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
         advLines.stringValue = r.ready ? r.lines.map { "•  " + $0 }.joined(separator: "\n") : ""
         advHints.stringValue = r.hints.prefix(2).joined(separator: "\n")
+        advMeasure.stringValue = r.ready ? r.measure : ""; advMeasure.toolTip = "Livelli del brano (prima dell'EQ) rispetto ai medi, confrontati con l'equilibrio tipico della scena. Zona tranquilla: bassi ±\(Int(Advisor.reference(scene).bassDead)) dB, il resto ±2-3 dB."
         let used = inUse.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
         advInUse.stringValue = used.isEmpty ? (auto ? "Automatico: aspetta la musica…" : "Nessun filtro del Consigliere in uso")
             : "In uso: " + used.map { $0.summary }.joined(separator: " · ")
@@ -490,7 +525,7 @@ final class FiltersPanel: FlippedView {
         emptyLabel.isHidden = !filters.isEmpty
         // niente buchi: il grafico prende lo spazio libero, i filtri subito sotto, il Consigliere attaccato
         let rowH: CGFloat = 28, rowsH = CGFloat(max(1, filters.count)) * rowH
-        let advH: CGFloat = 142, H = bounds.height
+        let advH: CGFloat = 158, H = bounds.height
         let gh = max(96, H - advH - 8 - 50 - rowsH - 6)
         graph.frame = NSRect(x: 0, y: 0, width: bounds.width, height: gh)
         for v in headerViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 10 - (v is NSButton ? 3 : 0))) }

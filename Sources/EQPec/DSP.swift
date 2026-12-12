@@ -306,7 +306,7 @@ final class DSPPanel: FlippedView {
                     get: { (false, $0.spkAmount) }, set: { s, _, v in s.spkAmount = v }),
                 Row(title: "Suona come", help: "la tua cuffia verso", kind: .popup(["Scegli…"] + DSPData.highEnd),
                     get: { ($0.slOn, Double($0.slTarget + 1)) }, set: { s, on, v in if let on = on { s.slOn = on } else { s.slTarget = Int(v) - 1 } }),
-                Row(title: "Compensa il volume", help: "Suona come: stesso volume percepito", kind: .none,
+                Row(title: "Compensa volume", help: "Suona come: stesso volume percepito", kind: .none,
                     get: { ($0.slComp, 0) }, set: { s, on, _ in if let on = on { s.slComp = on } }),
             ]),
             ("Dinamica", [
@@ -322,7 +322,7 @@ final class DSPPanel: FlippedView {
                     get: { ($0.xfeedOn, Double($0.xfeedLevel)) }, set: { s, on, v in if let on = on { s.xfeedOn = on } else { s.xfeedLevel = Int(v) } }),
                 Row(title: "Ampiezza", help: "0% mono · 100% normale · 200% largo", kind: .slider(0, 2, Self.pct),
                     get: { ($0.widthOn, $0.width) }, set: { s, on, v in if let on = on { s.widthOn = on } else { s.width = (v * 20).rounded() / 20 } }),
-                Row(title: "Bassi mono", help: "bassi compatti e centrati (sotto 120 Hz)", kind: .none,
+                Row(title: "Bassi mono", help: "bassi al centro (sotto 120 Hz)", kind: .none,
                     get: { ($0.bmonoOn, 0) }, set: { s, on, _ in if let on = on { s.bmonoOn = on } }),
                 Row(title: "Ambiente", help: "una stanza piccola, senza eco", kind: .slider(0, 1, Self.pct),
                     get: { ($0.ambOn, $0.amb) }, set: { s, on, v in if let on = on { s.ambOn = on } else { s.amb = v } }),
@@ -419,7 +419,7 @@ final class DSPPanel: FlippedView {
         "Compensa livello": "Con il limitatore acceso il volume percepito non scende.",
         "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
         "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
-        "Tetto volume": "Acceso: la somma di tutte le funzioni non supera mai il tetto. Spento: la manopola Livello può alzare oltre 0 dB (protegge solo il limitatore).",
+        "Tetto volume": "Acceso: la somma delle funzioni non supera il tetto. Spento: il Livello può andare oltre 0 dB (protegge il limitatore).",
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
     static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",
@@ -428,6 +428,7 @@ final class DSPPanel: FlippedView {
         "Livello intelligente": .dyn(0.8), "Compensa livello": .dyn(0.2), "Calore": .dyn(0.25), "Tetto volume": .dyn(0.0),
         "Crossfeed": .space(0.55), "Ampiezza": .space(1.0), "Bassi mono": .space(0.35), "Ambiente": .space(1.3),
         "Bilanciamento": .space(0.8), "Allinea canali": .space(0.9), "Mid/Side": .space(0.6)]
+    static let liveNames: Set<String> = ["EQ dinamico", "Tetto volume", "Livello intelligente", "Auto-tono", "Segui la musica"]
     var liveNote: [String: String] = [:]   // valori che cambiano da soli, davanti alla frase (es. EQ dinamico)
     private var notesV: [Int: NSTextField] = [:]
     private var graphsV: [Int: MiniGraph] = [:]
@@ -460,10 +461,13 @@ final class DSPPanel: FlippedView {
             func flushNote() {
                 guard let k = pending else { return }
                 pending = nil
-                let n = label("", 10, Theme.dim); n.frame = NSRect(x: x0 + 76, y: y[col] - 1, width: colW - 76, height: 14)
-                n.lineBreakMode = .byTruncatingTail; addSubview(n); notesV[k] = n
+                // frase lunga (o con valori che cambiano davanti): due righe, cosi' non si taglia
+                let phrase = (Self.notes[rows[k].title] ?? "") + (Self.liveNames.contains(rows[k].title) ? " · adesso abbassa −10,0 dB" : "")
+                let two = (phrase as NSString).size(withAttributes: [.font: Theme.font(10, .regular)]).width > colW - 82
+                let n = label("", 10, Theme.dim); n.frame = NSRect(x: x0 + 76, y: y[col] - 1, width: colW - 76, height: two ? 27 : 14)
+                addSubview(n); notesV[k] = n
                 let g = MiniGraph(frame: NSRect(x: x0 + 20, y: y[col] - 1, width: 50, height: 14)); addSubview(g); graphsV[k] = g
-                y[col] += 15
+                y[col] += two ? 28 : 15
             }
             for r in rs {
                 let idx = rows.count

@@ -77,6 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var slNote = ""
     var lastPre = 0.0
     var tickCount2 = 0
+    var paramProbe: OpaquePointer?
     let levelTotal = label("", 10, Theme.dim, align: .center)
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
@@ -184,6 +185,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
             }
+            // spettro finto (musica tipica) solo per la foto
+            let fake = (0..<160).map { i -> Double in let f = 20 * pow(1000, (Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
+            graph.spectrum = fake; filtersPanel.graph.spectrum = fake
             for k in 0..<names.count {
                 showTab(k)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -509,6 +513,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             nowPlaying.isEmpty ? "nessun brano in Musica" : lastGenre.isEmpty ? "il brano non ha genere nei dati di Musica" : ""
         var f = [70.0], o = [0.0], sum = 0.0
         for g in [EQC_GROUP_EQ, EQC_GROUP_DSP, EQC_GROUP_SYSTEM] { eqc_group_response(audio.dsp, Int32(g), &f, &o, 1); sum += o[0] }
+        if let pp = paramProbe { var po = [0.0]; eqc_group_response(pp, Int32(EQC_GROUP_EQ), &f, &po, 1); sum -= po[0] }
         c.bassChainDb = sum
         c.hasProfile = !cur.profile.filters.isEmpty
         c.elecOn = cur.dsp.elecOn; c.elecAmount = cur.dsp.elecAmount; c.spkOn = cur.dsp.spkOn; c.dessOn = cur.dsp.dessOn
@@ -722,6 +727,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var cf = filters.map { $0.c }
         eqc_set_param(audio.dsp, &cf, Int32(cf.count), pre)
         lastPre = pre
+        if paramProbe == nil { paramProbe = eqc_create(48000) }   // solo profilo cuffia (+ Suona come): il Consigliere non lo conta nei bassi
+        eqc_set_param(paramProbe, &cf, Int32(cf.count), 0)
     }
 
     func loadSoundLike(_ t: Int) {
@@ -1716,7 +1723,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
         let bt = audio.output?.isBluetooth ?? false
         latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
-        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) : String(format: "EQPec %.0f · uscita %.0f", lp.ours, lp.device)) : ""
+        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) : String(format: "EQPec %.0f + uscita %.0f", lp.ours, lp.device)) : ""
         latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, anticipo del limitatore) e' misurato. Quello dell'uscita e' il valore che il Mac dichiara: "
             + "con il Bluetooth e' una stima prudente del Mac, non un ritardo misurato, e di solito nella pratica e' molto piu' basso. Qui si mostra solo la parte di EQPec."
         let hard = UInt(eqc_hard_clips(audio.dsp))
@@ -2037,7 +2044,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         smooth.toolTip = "Ammorbidisce picchi e valli della curva"
         let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 428, 376, 58, 20)
         let redoB = textButton("Ripeti", Theme.accent, self, #selector(redoEQ)); put(redoB, 488, 376, 50, 20)
-        let help = label("clic sul numero = Q di quella banda · ⌥ = un cursore solo", 10)
+        let help = label("clic sul numero: Q · ⌥: un cursore solo", 10)
         put(help, 544, 380, 196, 14)
         let reset = textButton("Reset", Theme.accent, self, #selector(resetBands))
         put(reset, 740, 376, 60, 20)
