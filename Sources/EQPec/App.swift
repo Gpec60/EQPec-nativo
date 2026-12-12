@@ -53,7 +53,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let ratePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     static let fixedRates: [Double] = [44100, 48000, 88200, 96000, 176400, 192000]
     static let rateChoices = ["Frequenza: come l'uscita", "Frequenza: nativa"] + fixedRates.map { "Frequenza: " + khzText($0) }
-    var rateMode: Int { max(0, min(rateChoices.count - 1, d.integer(forKey: "rateMode"))) }
+    var rateMode: Int { max(0, min(Self.rateChoices.count - 1, d.integer(forKey: "rateMode"))) }
     var trackRate = 0.0, lastNativeWant: Double?
     static func khzText(_ r: Double) -> String {
         let k = r / 1000
