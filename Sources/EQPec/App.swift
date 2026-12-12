@@ -65,6 +65,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let cmp = CompareMeter()
     var cmpTicks = 0, lastHardDiag: UInt = 0
     var diagOn = false
+    var diagEngine: OpaquePointer?
+    var diagHist: [Double] = []
     var advResult = Advisor.Result()
     var advAuto = UserDefaults.standard.bool(forKey: "advisorAuto")
     var advScene = UserDefaults.standard.integer(forKey: "advisorScene2")
@@ -568,13 +570,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for x in raw { if abs(x) >= 0.995 { run += 1; if run == 3 { clipsIn += 1 } } else { run = 0 } }
         lines.append(clipsIn > 0 ? "Nel brano: \(clipsIn) picchi già tagliati (clip) nella registrazione: questa distorsione non dipende da EQPec."
                                  : "Nel brano: nessun picco tagliato nella registrazione.")
-        let dg = cmp.diagnose(expected: ex)
+        // misura vera: uscita meno ingresso passato per la stessa catena lineare (ritardo allineato, guadagno stimato)
+        let out = audio.recent(n)
+        if diagEngine == nil { diagEngine = eqc_create(max(8000, rate)) }
+        var lag: Int32 = 0
+        let m = raw.withUnsafeBufferPointer { ip in out.withUnsafeBufferPointer { op in
+            eqc_distortion(diagEngine, audio.dsp, ip.baseAddress, op.baseAddress, Int32(n), &lag) } }
+        if m >= 0 { diagHist.append(m); if diagHist.count > 5 { diagHist.removeFirst() } }
+        let added = diagHist.isEmpty ? 0 : diagHist.sorted()[diagHist.count / 2]   // mediana degli ultimi 5 secondi
         let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardDiag; lastHardDiag = hard
-        let pct = String(format: "%.1f", dg.addedPct).replacingOccurrences(of: ".", with: ",")
-        let judge = dg.addedPct < 0.5 ? "inaudibile" : dg.addedPct < 2 ? "leggera" : "udibile"
+        let pct = String(format: added < 0.1 ? "%.2f" : "%.1f", added).replacingOccurrences(of: ".", with: ",")
+        let judge = added < 0.3 ? "inaudibile" : added < 1.5 ? "leggera" : "udibile"
         var causes: [String] = []
         if newHard > 0 { causes.append("clip in uscita (\(newHard) campioni oltre 0 dB: abbassa il Livello)") }
-        if limRed > 1 { causes.append(String(format: "limitatore che lavora (−%.1f dB)", limRed)) }
+        if limRed > 0.3 { causes.append(String(format: "limitatore che lavora (−%.1f dB)", limRed)) }
         let dsp = cur.dsp
         if dsp.warmOn { causes.append("Calore") }
         if dsp.elecOn && (dsp.elecPre >= 0 || dsp.elecFin >= 0) { causes.append("Elettronica (armoniche volute)") }
@@ -583,9 +592,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if dsp.punchOn { causes.append("Punch") }
         if cur.limType == 3 || cur.limType == 4 { causes.append(cur.limType == 3 ? "limitatore Valvolare" : "limitatore Nastro") }
         lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Possibili cause: " + causes.joined(separator: ", ") + "."))
-        if dsp.compOn || dsp.agcOn || dsp.dynOn { lines.append("Con Compressore, Livello intelligente o EQ dinamico accesi la stima è solo indicativa (cambiano il volume da soli).") }
+        let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
+                      (dsp.compOn, "Compressore"), (dsp.agcOn, "Livello intelligente"), (dsp.balOn, "Bilanciamento"), (dsp.voiceOn, "Voce"),
+                      (dsp.msOn, "Mid/Side"), (dsp.delayL > 0 || dsp.delayR > 0 || dsp.swapLR, "casse vere")].filter { $0.0 }.map { $0.1 }
+        if !mixers.isEmpty { lines.append("Con " + mixers.joined(separator: ", ") + " accesi la misura è solo indicativa: mescolano i canali o cambiano il volume da soli.") }
+        if m < 0 { lines.append("Misura in attesa: serve musica (adesso c'è silenzio).") }
         comparePanel.diagText.stringValue = lines.joined(separator: "\n")
-        if dg.addedPct >= 2 || newHard > 0 { Log.write("diagnosi: aggiunta \(pct)% · " + causes.joined(separator: ", ")) }
+        if added >= 1.5 || newHard > 0 { Log.write("diagnosi: aggiunta \(pct)% · " + causes.joined(separator: ", ")) }
     }
 
     /// I filtri del Consigliere diventano "miei" (stessi valori = stessa curva e stesso suono), Automatico si spegne.

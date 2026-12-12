@@ -1188,3 +1188,41 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
 }
 
 }  // extern "C"
+
+double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const float *out, int n, int *lag_out) {
+    if (!sc || !src || n < 2048) return -1;
+    // copia dello stato lineare (solo thread interfaccia): moduli non lineari, dinamica e limitatore spenti
+    sc->fs = src->fs;
+    std::memcpy(sc->graphic, src->graphic, sizeof(sc->graphic)); std::memcpy(sc->gq, src->gq, sizeof(sc->gq));
+    std::memcpy(sc->param, src->param, sizeof(sc->param)); sc->nparam = src->nparam;
+    std::memcpy(sc->user, src->user, sizeof(sc->user)); sc->nuser = src->nuser;
+    sc->presence = src->presence; sc->profile_pre = 0; sc->level = 0; sc->bypass = 0;
+    sc->dsp = src->dsp;
+    eqc_dsp &d = sc->dsp;
+    d.elec_h2 = d.elec_h3 = 0; d.voice_on = 0; d.bmono_on = 0; d.bplus_on = 0; d.amb_on = 0; d.dess_on = 0; d.warm_on = 0;
+    d.exc_on = 0; d.punch_on = 0; d.conv_on = 0; d.comp_on = 0; d.agc_on = 0; d.xfeed_on = 0; d.width_on = 0; d.bal_on = 0;
+    d.lin_on = 0; d.dyn_n = 0; d.align_on = 0; d.ms_mode = 0; d.lim_comp = 0; d.dither_bits = 0; d.ceiling_db = 99;
+    d.delay_l_ms = d.delay_r_ms = 0; d.swap_lr = 0;
+    sc->limType = EQC_LIM_OFF;
+    set_scale(sc); compensate(sc); publish(sc);
+    reset_state(sc);
+    std::vector<float> y(in, in + n), y2(in, in + n);
+    for (int i = 0; i < n; i += 256) { int m = std::min(256, n - i); eqc_process(sc, &y[i], &y2[i], &y[i], &y2[i], m); }
+    reset_state(sc);
+    // allineamento: il ritardo con la correlazione piu' alta (0..1024), sulla seconda meta' (i filtri si sono assestati)
+    const int a = (n * 3) / 4, maxLag = std::min(1024, a - 1);
+    double best = -1, bestG = 0; int bestL = 0;
+    double sOut = 0; for (int k = a; k < n; k++) sOut += (double)out[k] * out[k];
+    if (sOut < 1e-9 * (n - a)) return -1;   // silenzio
+    for (int L = 0; L <= maxLag; L++) {
+        double xy = 0, yy = 0;
+        for (int k = a; k < n; k++) { double v = y[k - L]; xy += out[k] * v; yy += v * v; }
+        if (yy <= 0) continue;
+        double c = xy * xy / yy;   // energia spiegata
+        if (c > best) { best = c; bestG = xy / yy; bestL = L; }
+    }
+    double r = 0;
+    for (int k = a; k < n; k++) { double e = out[k] - bestG * y[k - bestL]; r += e * e; }
+    if (lag_out) *lag_out = bestL;
+    return 100.0 * std::sqrt(r / sOut);
+}

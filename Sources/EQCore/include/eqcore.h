@@ -133,6 +133,10 @@ void eqc_set_user(eqc_engine *e, const eqc_ufilter *filters, int count);
 // Risposta (dB) di un solo gruppo, per le miniature: 0 bande + profilo, 1 DSP, 2 Filtri, 3 Impianto (casse + elettronica)
 enum { EQC_GROUP_EQ = 0, EQC_GROUP_DSP = 1, EQC_GROUP_FILTERS = 2, EQC_GROUP_SYSTEM = 3 };
 void eqc_group_response(eqc_engine *e, int group, const double *freqs, double *out_db, int n);
+// Diagnosi (0.12.1): distorsione aggiunta = uscita meno ingresso passato per la STESSA catena lineare (filtri, curva,
+// guadagno stimato, ritardo allineato). scratch: un motore di appoggio (eqc_create) usato solo qui. in/out: mono, n campioni.
+// Ritorna la distorsione in % (ampiezza), -1 se non misurabile (silenzio). lag_out: ritardo trovato (campioni).
+double eqc_distortion(eqc_engine *scratch, eqc_engine *src, const float *in, const float *out, int n, int *lag_out);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
 // Picco piu' alto della curva (dB): per suggerire il Livello.

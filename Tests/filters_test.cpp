@@ -181,6 +181,28 @@ int main() {
         CHECK(fabs(got - 3) < 0.05, "Tetto spento: Livello +3 dB misurato %+.2f dB", got);
         eqc_destroy(e);
     }
+    // 11. diagnosi: catena lineare (bande + profilo + filtri + Presenza) = distorsione ~0; con il clip forzato = rilevata
+    {
+        const int N = 8192;
+        V src(N); unsigned x = 7;
+        for (int i = 0; i < N; i++) { x = x * 1664525u + 1013904223u; src[i] = (float)(0.15 * sin(2 * M_PI * 110 * i / FS) + 0.1 * sin(2 * M_PI * 1750 * i / FS) + 0.05 * (((x >> 9) / 8388608.0) - 1)); }
+        for (int mode = 0; mode < 2; mode++) {
+            eqc_engine *e = eqc_create(FS), *sc = eqc_create(FS);
+            double g[EQC_BANDS] = {0}; g[8] = 4; g[22] = -3; eqc_set_graphic(e, g);
+            eqc_filter pk = {EQC_PEAK, 3000, -4, 2, 1}; eqc_set_param(e, &pk, 1, -2);
+            eqc_ufilter u[2] = {uf(EQC_HIGHPASS, 30, 0, 0.7071, 0, 24), uf(EQC_LOWSHELF, 100, 2, 0.7, 0.7)}; eqc_set_user(e, u, 2);
+            eqc_set_presence(e, 1.5);
+            eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = mode ? 99 : 0; eqc_set_dsp(e, &d);
+            if (mode) { eqc_set_limiter(e, EQC_LIM_SOFT, -12); eqc_set_level(e, 12); } else eqc_set_limiter(e, EQC_LIM_OFF, 0);
+            V L(3 * N), R(3 * N); for (int i = 0; i < 3 * N; i++) L[i] = R[i] = src[i % N];
+            run(e, L, R);   // regime
+            V in(src.begin(), src.end()), out(L.begin() + 2 * N, L.end());
+            int lag = -1; double pct = eqc_distortion(sc, e, in.data(), out.data(), N, &lag);
+            if (mode == 0) CHECK(pct >= 0 && pct < 0.05, "diagnosi, solo filtri lineari: %.4f%% (ritardo %d)", pct, lag);
+            else CHECK(pct > 1, "diagnosi, Livello +12 con limitatore a -12: %.2f%% rilevata", pct);
+            eqc_destroy(e); eqc_destroy(sc);
+        }
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }
