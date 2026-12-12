@@ -1619,6 +1619,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "EQPecMenuBar"   // macOS ricorda il posto; se era stata nascosta torna visibile
+        item.isVisible = true
+        item.behavior = []                    // non si toglie trascinandola via per sbaglio
+        item.button?.toolTip = "EQPec"
         if let img = NSImage(contentsOf: Presets.resources.appendingPathComponent("menubar.png")) {
             img.size = NSSize(width: 18, height: 18)
             img.isTemplate = true
