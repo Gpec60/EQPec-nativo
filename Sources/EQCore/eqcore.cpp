@@ -1163,7 +1163,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (lcActive) { for (int ch = 0; ch < 2; ch++) { double k = bq(p.kwHS, e->lcZ[1][1][ch], bq(p.kwHP, e->lcZ[1][0][ch], ys[ch])); e->lcSsPost += 0.5 * k * k; } e->lcN++; }
         for (int ch = 0; ch < 2; ch++) {
             double x = ys[ch];
-            if (x > 1.0) { x = 1.0; hard++; } else if (x < -1.0) { x = -1.0; hard++; }
+            // clip vero solo oltre 0 dB di piu' di 0,005 dB (a soglia 0 dB il limitatore arriva a 1,0 con gli arrotondamenti)
+            if (x > 1.0) { if (x > 1.0006) hard++; x = 1.0; } else if (x < -1.0) { if (x < -1.0006) hard++; x = -1.0; }
             double o = (wet * x + (1 - wet) * dr[ch]) * std::fmax(0.0, e->limFade);
             if (e->sFade < 1) o *= e->sFade;
             if (p.dBits && std::isfinite(o)) {   // dithering TPDF (+ noise shaping) sulla griglia a 16 o 24 bit

@@ -25,7 +25,10 @@ final class CompareView: FlippedView {
             let p = NSBezierPath(); p.lineWidth = w
             if dash { p.setLineDash([4, 3], count: 2, phase: 0) }
             // curva morbida (Catmull-Rom centripeta semplice): passa esattamente per i valori misurati, senza spigoli
-            let pts = freqs.indices.map { NSPoint(x: x(freqs[$0]), y: y(v[$0])) }
+            // tratti separati dove mancano i valori (NaN = li' il brano e' quasi vuoto)
+            var seg: [[NSPoint]] = [[]]
+            for i in freqs.indices { if v[i].isNaN { if !seg[seg.count - 1].isEmpty { seg.append([]) } } else { seg[seg.count - 1].append(NSPoint(x: x(freqs[i]), y: y(v[i]))) } }
+            for pts in seg where pts.count > 1 {
             p.move(to: pts[0])
             for i in 0..<(pts.count - 1) {
                 let p0 = pts[max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(pts.count - 1, i + 2)]
@@ -35,6 +38,7 @@ final class CompareView: FlippedView {
                 let lo = min(p1.y, p2.y), hi = max(p1.y, p2.y)
                 c1.y = max(lo, min(hi, c1.y)); c2.y = max(lo, min(hi, c2.y))
                 p.curve(to: p2, controlPoint1: c1, controlPoint2: c2)
+            }
             }
             c.setStroke(); p.stroke()
         }

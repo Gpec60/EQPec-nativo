@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.1"
+let appVersion = "0.13.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -55,6 +55,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let rateChoices = ["Frequenza: come l'uscita", "Frequenza: nativa"] + fixedRates.map { "Frequenza: " + khzText($0) }
     var rateMode: Int { max(0, min(Self.rateChoices.count - 1, d.integer(forKey: "rateMode"))) }
     var trackRate = 0.0, lastNativeWant: Double?
+    var emptyAbove: Double?   // Confronto: sopra questa frequenza il brano e' quasi vuoto
     // 0.13.1 cosa entra davvero (dal segnale del ponte): bit stimati e contenuto sopra 22 kHz
     var inBitsHist: [Int] = [], inBits = -1, inHF = -200.0
     static func khzText(_ r: Double) -> String {
@@ -101,16 +102,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let inB: String
         switch inBits {
         case 16, 24: inB = " · \(inBits) bit"
-        case 0: inB = " · bit non noti"
+        case 0: inB = " · bit ?"
         default: inB = ""
         }
         let hi = inHF > -70 ? " · alta risoluzione" : ""
         let src = trackRate > 0 ? "brano \(Self.khzText(trackRate))" : "ingresso \(o)"
-        let text = "\(src)\(inB)\(hi) → uscita \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
+        let text = "\(src)\(inB)\(hi) → \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
-        case 0: why += "Bit non noti: Musica ha cambiato il segnale (volume di Musica sotto il massimo, Controllo volume/Sound Check, oppure ha convertito la frequenza del brano). "
+        case 0: why += "Bit ?: il segnale non sta su una griglia di 16 o 24 bit. Succede con lo streaming normale (AAC compresso: non ha bit fissi, è normale), oppure con Lossless se il volume di Musica non è al massimo o è acceso Controllo volume (Sound Check). "
         default: break
         }
         if trackRate <= 0 { why += "Musica non dice la frequenza originale dei brani in streaming. " }
@@ -262,7 +263,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             // spettro finto (musica tipica) solo per la foto
             let fake = (0..<160).map { i -> Double in let f = Axis.f((Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
             graph.spectrum = fake; filtersPanel.graph.spectrum = fake
-            let longStatus = "In funzione · Built-in Output · brano 96 kHz · 24 bit · alta risoluzione → uscita 96 kHz · 24 bit · nessun fermo"
+            let longStatus = "In funzione · ingresso 44,1 kHz · bit ? · alta risoluzione → 44,1 kHz · 24 bit · fermi: 12"
             for k in 0..<names.count {
                 showTab(k)
                 statusLabel.stringValue = longStatus; ratePopup.selectItem(at: 1)
@@ -746,7 +747,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let b = b0.map { $0 - g }
         let v = comparePanel.view
         v.freqs = fr; v.inDb = a; v.outDb = b
-        v.diff = zip(b, a).map { max(-30, min(30, $0 - $1)) }
+        // differenza solo dove il brano ha suono: dove e' quasi vuoto (es. sopra 16 kHz nello streaming) non vuol dire niente
+        let inTop = valid.map { a[$0] }.max() ?? -60
+        v.diff = fr.indices.map { i in a[i] > max(-85, inTop - 50) ? max(-30, min(30, b[i] - a[i])) : .nan }
+        let empty = fr.indices.filter { fr[$0] > 8000 && v.diff[$0].isNaN }.first.map { fr[$0] }
+        emptyAbove = empty
         v.expected = (bypass || !powered) ? ex.map { _ in 0 } : ex.map { $0 + lvl - ge }   // in Bypass la curva applicata e' piatta
         v.needsDisplay = true
         func avg(_ lo: Double, _ hi: Double) -> Double? {
@@ -764,7 +769,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             comparePanel.summary.stringValue = (shape
                 ? "Solo la forma (volume medio tolto): bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB rispetto al brano."
                 : "Rispetto al brano originale: bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB (fra bassi e medi \(f1(lo - mi)), fra alti e medi \(f1(hi - mi))).")
-                + "\n" + total
+                + "\n" + total + (emptyAbove.map { " · sopra \(Self.khzText($0)) il brano è quasi vuoto (tipico dello streaming): lì vedi solo quello che aggiungono le tue impostazioni" } ?? "")
         } else { comparePanel.summary.stringValue = "Fai partire un brano: qui vedi il brano originale e come lo ascolti con le tue impostazioni." }
         guard diagOn, cmpTicks % 20 == 0 else { return }
         // diagnosi (ogni secondo)
@@ -786,7 +791,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let pct = String(format: added < 0.1 ? "%.2f" : "%.1f", added).replacingOccurrences(of: ".", with: ",")
         let judge = added < 0.3 ? "inaudibile" : added < 1.5 ? "leggera" : "udibile"
         var causes: [String] = []
-        if newHard > 0 { causes.append("clip in uscita (\(newHard) campioni oltre 0 dB: abbassa il Livello)") }
+        if newHard > 0 { causes.append("clip in uscita (\(newHard) \(newHard == 1 ? "campione" : "campioni") oltre 0 dB: abbassa il Livello o metti la soglia a −0,5 dB)") }
         if limRed > 0.3 { causes.append(String(format: "limitatore che lavora (−%.1f dB)", limRed)) }
         let dsp = cur.dsp
         if dsp.warmOn { causes.append("Calore") }
@@ -1788,8 +1793,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         meterTicks += 1
         if meterTicks % 5 == 0 {
             func db(_ v: Double) -> String { v < 0.00001 ? "−∞" : String(format: "%.1f", 20 * log10(v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
-            peakText = "IN \(db(inHold)) dB\nOUT \(db(outHold2)) dB"
-            diffLabel.toolTip = (inHold >= 0.99 ? "IN pieno: il brano arriva già al massimo (0 dB). È normale, non è una distorsione di EQPec. " : "") + "IN = brano prima di EQPec, OUT = dopo EQPec. OUT − IN = quanto EQPec alza o abbassa in media."
+            func sdb(_ v: Double) -> String { v > 1.0006 ? "+" + db(v) : db(v) }
+            peakText = "IN \(sdb(inHold)) dB\nOUT \(db(outHold2)) dB"
+            diffLabel.toolTip = (inHold > 1.0006 ? "IN sopra 0 dB: Musica lavora in virgola mobile e il brano supera lo 0 dB; EQPec lo riporta sotto con Livello e limitatore. " : inHold >= 0.99 ? "IN pieno: il brano arriva già al massimo (0 dB). È normale, non è una distorsione di EQPec. " : "") + "IN = brano prima di EQPec, OUT = dopo EQPec. OUT − IN = quanto EQPec alza o abbassa in media."
         }
         if iP > 0.001 && oP > 0.00001 {
             let dd = 20 * log10(oP / iP)
@@ -1905,8 +1911,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, anticipo del limitatore) e' misurato. Quello dell'uscita e' il valore che il Mac dichiara: "
             + "con il Bluetooth e' una stima prudente del Mac, non un ritardo misurato, e di solito nella pratica e' molto piu' basso. Qui si mostra solo la parte di EQPec."
         let hard = UInt(eqc_hard_clips(audio.dsp))
-        clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) campioni"
+        clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) da quando è acceso"
+        clipLabel.toolTip = "Campioni tagliati oltre 0 dB in uscita, contati da quando EQPec è acceso. Rosso = ce ne sono di nuovi adesso: abbassa il Livello o la soglia del limitatore (−0,5 dB)."
         clipLabel.textColor = hard != lastHard ? Theme.red : Theme.dim
+        meters.outClip = hard != lastHard
         lastHard = hard
         var color = Theme.green
         var text: String
@@ -1944,7 +1952,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else {
             let (rate, why) = rateText()
             ratePopup.toolTip = why
-            text = (bypass ? "Bypass: suono originale" : "In funzione") + " · \(outName) · \(rate)"
+            text = (bypass ? "Bypass" : "In funzione") + " · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
             if audio.overloads > 0 { color = Theme.amber }
         }
@@ -2211,11 +2219,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(trackLabel, 664, 105, 84, 18)
         for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
                                    ("⏭", #selector(musicNext), "Brano successivo (app Musica)")].enumerated() {
-            let b = NSButton(title: t, target: self, action: sel)
+            let b = NSButton(title: "", target: self, action: sel)
             b.isBordered = false
-            b.attributedTitle = NSAttributedString(string: t, attributes: [.foregroundColor: Theme.accent, .font: NSFont.systemFont(ofSize: 13)])
+            let sym = ["backward.fill", "playpause.fill", "forward.fill"][i]
+            if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: sym, accessibilityDescription: tip) {
+                b.image = img; b.imagePosition = .imageOnly; b.contentTintColor = Theme.accent
+            } else { b.title = t }
             b.toolTip = tip
-            put(b, 750 + CGFloat(i) * 17, 104, 17, 20)
+            put(b, 748 + CGFloat(i) * 18, 104, 18, 20)
         }
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
@@ -2355,9 +2366,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0
         foot.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
         put(foot, 0, H - 52, W, 52)
-        put(statusDot, 30, 10, 14, 16, in: foot)
-        statusLabel.maximumNumberOfLines = 2
-        put(statusLabel, 46, 9, 420, 34, in: foot)
+        put(statusDot, 30, 18, 14, 16, in: foot)
+        put(statusLabel, 46, 18, 420, 16, in: foot)
         popup(ratePopup, Self.rateChoices)
         ratePopup.selectItem(at: rateMode)
         ratePopup.target = self; ratePopup.action = #selector(ratePicked(_:))
