@@ -515,6 +515,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
         flash(on ? "Consigliere automatico: cambia piano (0,4 dB/s), al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
     }
+    /// I filtri del Consigliere diventano "miei" (stessi valori = stessa curva e stesso suono), Automatico si spegne.
+    func advisorCopyToMine() {
+        let used = cur.advisor.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
+        guard !used.isEmpty else { return }
+        let free = FiltersPanel.maxMine - cur.filters.count
+        guard free > 0 else { flash("I miei filtri sono già 7: togline qualcuno"); return }
+        pushUndo()
+        let take = Array(used.prefix(free))
+        cur.filters += take
+        cur.advisor = used.count > free ? Array(used.dropFirst(free)) : []
+        if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
+        applyFilters(); refreshCurve(); saveState()
+        flash(used.count > free ? "Copiati \(take.count) filtri (posto finito)" : "Copiati \(take.count) filtri nei miei filtri: ora li puoi rifinire")
+    }
     /// preset rapido: i filtri di partenza della scena, subito (Automatico si spegne, se no li cambierebbe)
     func advisorPreset(_ k: Int) {
         pushUndo()
@@ -1901,6 +1915,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onAuto = { [weak self] on in self?.advisorSetAuto(on) }
         filtersPanel.onScene = { [weak self] k in self?.advisorScene(k) }
         filtersPanel.onPreset = { [weak self] k in self?.advisorPreset(k) }
+        filtersPanel.onCopyToMine = { [weak self] in self?.advisorCopyToMine() }
+        filtersPanel.onSavePreset = { [weak self] in self?.savePreset() }
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)

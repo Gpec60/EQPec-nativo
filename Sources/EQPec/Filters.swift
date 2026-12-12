@@ -260,8 +260,13 @@ final class Advisor {
             t[1].gain = (bassExcess > 3 || c.bassChainDb > 7) ? -3 : -2
             notes.append(c.bassChainDb > 4 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi gonfi")
         }
-        if sc != 9 && pres > -3 { t[2].gain = -2; t[2].freq = 3000; notes.append("medi-alti aggressivi") }
-        if sib > -7 { t[4].gain = -2; notes.append("sibilanti") }
+        if sc != 9 && pres > -3 {   // durezza: piu' forte = campana piu' stretta, piu' mirata
+            t[2].gain = pres > 0 ? -3 : -2; t[2].freq = 3000; t[2].q = pres > 0 ? 1.8 : 1.4; notes.append("medi-alti aggressivi")
+        }
+        if sib > -7 {               // sibilanti: taglio stretto (Q 3) se forti, piu' largo se leggere
+            t[4].gain = sib > -4 ? -3 : -2; t[4].q = sib > -4 ? 3.0 : 2.0; t[4].freq = sib > -4 ? 7500 : 7000; notes.append("sibilanti")
+        }
+        for i in [2, 4] where t[i].gain > 0 { t[i].q = min(t[i].q, 0.9) }   // le aggiunte sempre larghe e dolci
         if ![7, 9, 10].contains(sc) && air < -28 && sib < -14 { t[3].gain = 1.5; notes.append("alti spenti") }
         for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
         if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
@@ -304,6 +309,8 @@ final class Advisor {
                 // la frequenza si sposta solo quando il guadagno e' quasi zero o va nella stessa zona
                 let r = t[i].freq / c[i].freq
                 if abs(c[i].gain) < 0.3 || abs(log(r)) < 0.5 { c[i].freq *= max(1 / 1.04, min(1.04, r)); if abs(log(t[i].freq / c[i].freq)) < 0.005 { c[i].freq = t[i].freq } }
+                let rq = t[i].q / c[i].q   // anche la Q cambia piano (4% ogni mezzo secondo)
+                c[i].q *= max(1 / 1.04, min(1.04, rq)); if abs(log(t[i].q / c[i].q)) < 0.005 { c[i].q = t[i].q }
                 let d = t[i].gain - c[i].gain
                 c[i].gain += max(-gStep, min(gStep, d))
                 if abs(c[i].gain - t[i].gain) < 0.01 { c[i].gain = t[i].gain }
@@ -324,6 +331,10 @@ final class FiltersPanel: FlippedView {
     var onAuto: ((Bool) -> Void)?
     var onScene: ((Int) -> Void)?
     var onPreset: ((Int) -> Void)?
+    var onCopyToMine: (() -> Void)?
+    var onSavePreset: (() -> Void)?
+    let copyButton = NSButton(title: "Copia nei miei filtri", target: nil, action: nil)
+    let saveButton = NSButton(title: "Salva come preset…", target: nil, action: nil)
     let graph = GraphView()
     private var updating = false
     private var fixedBoxes = 0
@@ -377,6 +388,10 @@ final class FiltersPanel: FlippedView {
             let w = CGFloat(short.count) * 7 + 16
             put(btn, px, 147, w, 20); presetViews.append(btn); px += w + 4
         }
+        let cg = box { [weak self] _ in self?.copyGraph() }
+        let cgb = textButton("Copia grafico", Theme.accent, cg, #selector(ActionBox.fire(_:)))
+        cgb.toolTip = "Copia l'immagine del grafico negli appunti (poi Incolla dove vuoi)"
+        put(cgb, 668, 147, 96, 20); presetViews.append(cgb)
         emptyLabel.lineBreakMode = .byWordWrapping
         put(emptyLabel, 8, 156, 740, 16)
         // Consigliere
@@ -391,10 +406,10 @@ final class FiltersPanel: FlippedView {
         let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
         put(scenePopup, 606, 4, 154, 22, in: advBox)
-        advLines.maximumNumberOfLines = 5; advLines.lineBreakMode = .byTruncatingTail
-        put(advLines, 12, 28, 744, 62, in: advBox)
-        advHints.maximumNumberOfLines = 2; advHints.lineBreakMode = .byTruncatingTail
-        put(advHints, 12, 90, 744, 26, in: advBox)
+        advLines.maximumNumberOfLines = 4; advLines.lineBreakMode = .byTruncatingTail
+        put(advLines, 12, 28, 744, 58, in: advBox)
+        advHints.maximumNumberOfLines = 1; advHints.lineBreakMode = .byTruncatingTail
+        put(advHints, 12, 87, 744, 14, in: advBox)
         acceptButton.bezelStyle = .rounded; acceptButton.controlSize = .small
         let ab = box { [weak self] _ in self?.onAccept?() }
         acceptButton.target = ab; acceptButton.action = #selector(ActionBox.fire(_:))
@@ -410,7 +425,15 @@ final class FiltersPanel: FlippedView {
         clearButton.target = cl; clearButton.action = #selector(ActionBox.fire(_:))
         put(clearButton, 200, 116, 64, 22, in: advBox)
         advInUse.lineBreakMode = .byTruncatingTail
-        put(advInUse, 272, 120, 484, 14, in: advBox)
+        put(advInUse, 12, 102, 744, 14, in: advBox)
+        for (b, x, w, f) in [(copyButton, 272.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 428.0, 140.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
+            b.bezelStyle = .rounded; b.controlSize = .small
+            let bx = box { _ in f() }
+            b.target = bx; b.action = #selector(ActionBox.fire(_:))
+            put(b, x, 116, w, 22, in: advBox)
+        }
+        copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
+        saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
         fixedBoxes = boxes.count
         reload()
     }
@@ -426,9 +449,16 @@ final class FiltersPanel: FlippedView {
         autoCheck.state = auto ? .on : .off
         acceptButton.isEnabled = r.ready && !auto
         clearButton.isEnabled = !inUse.isEmpty
+        copyButton.isEnabled = !used.isEmpty
         if scenePopup.indexOfSelectedItem != scene { scenePopup.selectItem(at: scene) }
     }
 
+    func copyGraph() {
+        guard let rep = graph.bitmapImageRepForCachingDisplay(in: graph.bounds) else { return }
+        graph.cacheDisplay(in: graph.bounds, to: rep)
+        let img = NSImage(size: graph.bounds.size); img.addRepresentation(rep)
+        NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([img])
+    }
     private func changed(_ end: Bool) { updating = true; onChange?(filters, end); updating = false }
     /// modifica dall'interno di una riga: senza ricostruire le righe (il cursore trascinato resta vivo), poi avvisa
     private func mutate(_ i: Int, rebuild: Bool = false, end: Bool = true, _ f: (inout UserFilter) -> Void) {
