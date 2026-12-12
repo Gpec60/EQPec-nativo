@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.11.0"
+let appVersion = "0.11.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -65,7 +65,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var advAuto = UserDefaults.standard.bool(forKey: "advisorAuto")
     var advScene = UserDefaults.standard.integer(forKey: "advisorScene")
     var advSaveTicks = 0
-    var lastGenre = ""
+    var lastGenre = "", lastTrack = "", lastAlbum = ""
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -91,7 +91,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             tell application "Music"
                 if player state is playing then
                     set t to current track
-                    return (name of t) & tab & (artist of t) & tab & (genre of t)
+                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t)
                 end if
             end tell
         end if
@@ -452,7 +452,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func advisorContext() -> Advisor.Context {
         var c = Advisor.Context()
-        c.genre = lastGenre; c.choice = advScene
+        c.genre = lastGenre; c.choice = advScene; c.title = nowPlaying + " " + lastAlbum
         var f = [70.0], o = [0.0], sum = 0.0
         for g in [EQC_GROUP_EQ, EQC_GROUP_DSP, EQC_GROUP_SYSTEM] { eqc_group_response(audio.dsp, Int32(g), &f, &o, 1); sum += o[0] }
         c.bassChainDb = sum
@@ -471,7 +471,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let r = advisor.analyse(advisorContext())
         if r.scene != advResult.scene && r.ready { Log.write("consigliere: \(r.scene) · \(r.why)") }
         advResult = r
-        if advAuto && r.ready && audio.running && !bypass {
+        if advAuto && r.ready && r.confident && audio.running && !bypass {
             let n = Advisor.step(cur.advisor, toward: r.targets, dt: 0.5)
             if n != cur.advisor {
                 cur.advisor = n
@@ -503,7 +503,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Log.write("consigliere automatico: \(on ? "acceso" : "spento")")
         if on && cur.advisor.count != 5 { cur.advisor = Advisor.slots(); applyFilters() }
         filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
-        flash(on ? "Consigliere automatico: cambia piano, al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
+        flash(on ? "Consigliere automatico: cambia piano (0,4 dB/s), al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
     }
     func advisorScene(_ k: Int) {
         advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene")
@@ -605,7 +605,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         // Musica: titolo e genere del brano, ogni 3 s (il genere serve a "Segui la musica")
         genreTicks += 1
-        if genreTicks % 6 == 1 {
+        if genreTicks % 2 == 1 {   // ogni secondo: il Consigliere sa subito quando cambia brano
             var err: NSDictionary?
             let r = musicScript?.executeAndReturnError(&err).stringValue ?? ""
             var g = ""
@@ -621,7 +621,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 nowPlaying = now
                 g = parts.count >= 3 ? parts[2] : ""
             }
-            if g != lastGenre { lastGenre = g; if !g.isEmpty { advisor.reset() } }   // brano di genere nuovo: il Consigliere riascolta
+            if g != lastGenre { lastGenre = g }
+            lastAlbum = (!musicErr && r.components(separatedBy: "\t").count >= 4) ? r.components(separatedBy: "\t")[3] : ""
+            if nowPlaying != lastTrack { lastTrack = nowPlaying; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
             if cur.dsp.followOn {
                 let gg = musicErr ? "?" : g

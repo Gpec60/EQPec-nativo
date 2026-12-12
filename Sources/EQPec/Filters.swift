@@ -99,6 +99,7 @@ final class Advisor {
     static let scenes = ["Scena: automatica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
     struct Result {
         var ready = false
+        var confident = false
         var scene = ""
         var why = ""
         var targets: [UserFilter] = Advisor.slots()
@@ -107,6 +108,7 @@ final class Advisor {
     }
     struct Context {
         var genre = ""
+        var title = ""            // titolo e artista del brano: aiutano quando il genere manca (es. "Mozart", "Sinfonia")
         var choice = 0
         var bassChainDb = 0.0     // quanto alzano gia' i bassi (70 Hz) bande, profilo, DSP e impianto
         var hasProfile = false
@@ -126,7 +128,13 @@ final class Advisor {
     private var rel: [String: Double] = [:]
     private(set) var heard = 0.0     // secondi di musica ascoltati
 
-    func reset() { rel = [:]; heard = 0 }
+    // parlato: le frasi hanno pause brevi e frequenti (la musica classica no); serve una prova lunga e coerente
+    private var midPeak = -120.0, dips: [Bool] = [], voiceRun = 0.0
+    private(set) var voice = false
+
+    func reset() { rel = [:]; heard = 0; midPeak = -120; dips = []; voiceRun = 0; voice = false }
+    /// cambi pausa <-> suono negli ultimi 30 s
+    private var dipChanges: Int { zip(dips, dips.dropFirst()).filter { $0 != $1 }.count }
 
     func feed(_ b: [Double], dt: Double) {
         guard b.count > 10 else { return }
@@ -136,12 +144,31 @@ final class Advisor {
             return n > 0 ? s / n : -120
         }
         let mid = band(300, 3000)
+        if heard > 0 {   // pause: il livello dei medi scende di 15 dB sotto il suo picco recente
+            midPeak = max(mid, midPeak - 0.5)
+            dips.append(mid < midPeak - 15); if dips.count > 60 { dips.removeFirst() }
+        }
         guard mid > -70 else { return }   // silenzio: non impara
         let now: [String: Double] = ["sub": band(20, 35) - mid, "bass": band(40, 150) - mid, "pres": band(2000, 5000) - mid,
                                      "sib": band(5000, 9000) - mid, "air": band(10000, 16000) - mid]
-        let k = min(1, dt / 15)
+        // media veloce all'inizio (subito una proposta), poi lenta e stabile (~15 s): niente salti
+        let k = min(1, dt / min(15, max(2, heard)))
         for (key, v) in now { rel[key] = rel[key].map { $0 + (v - $0) * k } ?? v }
         heard += dt
+        // parlato solo con tutte le prove insieme, per almeno 12 s di fila; torna a Musica appena le prove mancano
+        let cand = (rel["bass"] ?? 14) < 6 && (rel["sib"] ?? -12) < -16 && (rel["pres"] ?? -7) > -12 && dipChanges >= 8
+        voiceRun = cand ? min(30, voiceRun + dt) : max(0, voiceRun - 2 * dt)
+        if voiceRun >= 12 { voice = true } else if voiceRun <= 4 { voice = false }
+    }
+
+    /// classica riconosciuta dal titolo o dall'artista (quando il brano non ha genere)
+    static func classicalByTitle(_ t: String) -> Bool {
+        let s = " " + t.lowercased() + " "
+        let words = ["mozart", "bach", "beethoven", "chopin", "vivaldi", "brahms", "schubert", "haydn", "handel", "händel", "tchaikovsky", "čajkovskij",
+                     "debussy", "ravel", "verdi", "puccini", "rossini", "liszt", "mahler", "dvořák", "dvorak", "schumann", "mendelssohn", "bruckner",
+                     "symphony", "sinfonia", "concerto", "sonata", "quartet", "quartetto", "nocturne", "notturno", "prelude", "preludio", "fugue",
+                     "fuga", "adagio", "allegro", "andante", "largo", " op. ", " op ", " k. ", " kv ", " bwv ", " rv ", "orchestra", "philharmon", "filarmonic"]
+        return words.contains { s.contains($0) }
     }
 
     static func sceneOf(genre g: String) -> Int? {
@@ -155,15 +182,21 @@ final class Advisor {
 
     func analyse(_ c: Context) -> Result {
         var r = Result()
-        guard heard >= 6 else { r.why = heard > 0 ? "sto ascoltando la musica…" : "fai partire un brano: il Consigliere ascolta e propone"; return r }
+        guard heard >= 3 else { r.why = heard > 0 ? "sto ascoltando la musica…" : "fai partire un brano: il Consigliere ascolta e propone"; return r }
         r.ready = true
         let bass = rel["bass"] ?? 14, pres = rel["pres"] ?? -7, sib = rel["sib"] ?? -12, air = rel["air"] ?? -20
-        let byGenre = Self.sceneOf(genre: c.genre)
+        let byTitle = Self.classicalByTitle(c.title)
+        // la classica (dal genere o dal titolo) ha la precedenza: mai scambiata per parlato
+        let byGenre: Int? = byTitle && (Self.sceneOf(genre: c.genre) ?? 2) != 3 ? 2 : Self.sceneOf(genre: c.genre)
         var sc = c.choice > 0 ? c.choice : (byGenre ?? 0)
-        if c.choice == 0 && byGenre == nil && bass < 6 && sib < -16 { sc = 3 }   // pochi bassi e niente sibilanti: parlato
+        if c.choice == 0 && byGenre == nil && voice { sc = 3 }
+        // sicura: scelta da te, dal genere/titolo, oppure dal suono dopo 10 s di ascolto (parlato solo se confermato)
+        r.confident = c.choice > 0 || byGenre != nil || heard >= 10
         let names = ["Musica", "Rock / Pop", "Classica / Jazz", "Voce / dialoghi", "Cinema"]
         r.scene = names[sc]
-        r.why = c.choice > 0 ? "scelta da te" : byGenre != nil ? "dal genere del brano (\(c.genre))" : sc == 3 ? "dal suono (parlato)" : "dal suono (genere non noto)"
+        r.why = c.choice > 0 ? "scelta da te" : byGenre != nil ? (c.genre.isEmpty || Self.sceneOf(genre: c.genre) != byGenre ? "dal titolo del brano" : "dal genere del brano (\(c.genre))")
+            : sc == 3 ? "dal suono (parlato confermato)" : "dal suono (genere non noto)"
+        if !r.confident { r.why += " · sto ancora ascoltando, Automatico aspetta" }
         var t = Self.slots()
         func hp(_ f: Double) { t[0].enabled = true; t[0].freq = f }
         switch sc {
@@ -208,22 +241,22 @@ final class Advisor {
         return r
     }
 
-    /// Automatico: un passo piccolo verso i valori proposti (0,2 dB/s, frequenze al massimo 2% ogni mezzo secondo).
+    /// Automatico: un passo piccolo verso i valori proposti (0,4 dB/s, frequenze al massimo 4% ogni mezzo secondo).
     static func step(_ cur: [UserFilter], toward t: [UserFilter], dt: Double) -> [UserFilter] {
         var c = cur.count == t.count ? cur : slots()
-        let gStep = 0.2 * dt
+        let gStep = 0.4 * dt
         for i in 0..<c.count {
             if c[i].isPass {
                 let want = t[i].enabled ? t[i].freq : 15
                 if !c[i].enabled && t[i].enabled { c[i].enabled = true; c[i].freq = 15 }
                 let r = want / c[i].freq
-                c[i].freq *= max(1 / 1.02, min(1.02, r))
+                c[i].freq *= max(1 / 1.04, min(1.04, r))
                 if abs(log(want / c[i].freq)) < 0.005 { c[i].freq = want }
                 if !t[i].enabled && c[i].freq <= 15.01 { c[i].enabled = false }
             } else {
                 // la frequenza si sposta solo quando il guadagno e' quasi zero o va nella stessa zona
                 let r = t[i].freq / c[i].freq
-                if abs(c[i].gain) < 0.3 || abs(log(r)) < 0.5 { c[i].freq *= max(1 / 1.02, min(1.02, r)); if abs(log(t[i].freq / c[i].freq)) < 0.005 { c[i].freq = t[i].freq } }
+                if abs(c[i].gain) < 0.3 || abs(log(r)) < 0.5 { c[i].freq *= max(1 / 1.04, min(1.04, r)); if abs(log(t[i].freq / c[i].freq)) < 0.005 { c[i].freq = t[i].freq } }
                 let d = t[i].gain - c[i].gain
                 c[i].gain += max(-gStep, min(gStep, d))
                 if abs(c[i].gain - t[i].gain) < 0.01 { c[i].gain = t[i].gain }
@@ -305,7 +338,7 @@ final class FiltersPanel: FlippedView {
         autoCheck.font = Theme.font(11, .regular)
         let cb = box { [weak self] s in self?.onAuto?((s as? NSButton)?.state == .on) }
         autoCheck.target = cb; autoCheck.action = #selector(ActionBox.fire(_:))
-        autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,2 dB al secondo, al massimo ±3 dB): niente clic"
+        autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB): niente clic"
         put(autoCheck, 96, 118, 100, 18, in: advBox)
         clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
         let cl = box { [weak self] _ in self?.onClearAdvisor?() }
