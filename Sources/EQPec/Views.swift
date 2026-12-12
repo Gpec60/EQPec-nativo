@@ -116,6 +116,7 @@ final class GraphView: FlippedView {
     var dimmed = false { didSet { needsDisplay = true } }
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
+    var specLabel = (UserDefaults.standard.object(forKey: "specFraction") as? Int ?? 12) == 3 ? "1/3 ott" : "1/12 ott"
     static let peakDb = -18.0
     static let orange = Theme.c(232, 132, 42)
 
@@ -137,7 +138,7 @@ final class GraphView: FlippedView {
         }
         if spectrum.count > 1 {
             let n = spectrum.count
-            let bw = (bounds.width - 40) / CGFloat(n) - 2
+            let bw = max(1.5, (bounds.width - 40) / CGFloat(n) - (n > 60 ? 1 : 2))
             (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
             for (i, db) in spectrum.enumerated() {
                 let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
@@ -152,7 +153,7 @@ final class GraphView: FlippedView {
                 Self.orange.setFill()
                 NSBezierPath(rect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h - hp)).fill()
             }
-            Theme.draw("spettro in tempo reale", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
+            Theme.draw("spettro in tempo reale · \(specLabel)", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
         }
         guard response.count == freqs.count else { return }
         let path = NSBezierPath()

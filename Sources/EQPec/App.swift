@@ -1392,6 +1392,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var watchdogRestarts = 0
     var lastLog = Date.distantPast
     var spec: [Double] = []
+    var specFraction = UserDefaults.standard.object(forKey: "specFraction") as? Int ?? 12   // 3 = 1/3 d'ottava, 12 = 1/12
     var limRed = 0.0
     var limShownUntil = Date.distantPast
     var outPeakHold: Float = 0
@@ -1420,7 +1421,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if diffLabel.stringValue != t { diffLabel.stringValue = t }
         }
         outPeakHold = max(pk[2], pk[3], outPeakHold * 0.97)
-        let bands = fft.bands(audio.recent(Spectrum.n), rate: audio.sampleRate, count: 64)
+        let bands = fft.octave(audio.recent(Spectrum.n), rate: audio.sampleRate, fraction: specFraction)
         if spec.count != bands.count { spec = bands } else {
             for i in 0..<bands.count { spec[i] = max(bands[i], spec[i] - 1.2) }   // discesa morbida
         }
@@ -1695,9 +1696,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         light.target = self; light.state = Theme.dark ? .off : .on; vm.addItem(light)
         let dk = NSMenuItem(title: "Stile scuro", action: #selector(styleDark), keyEquivalent: "")
         dk.target = self; dk.state = Theme.dark ? .on : .off; vm.addItem(dk)
+        vm.addItem(.separator())
+        specItems = [NSMenuItem(title: "Spettro a 1/3 d'ottava (calmo)", action: #selector(spec3), keyEquivalent: ""),
+                     NSMenuItem(title: "Spettro a 1/12 d'ottava (dettagliato)", action: #selector(spec12), keyEquivalent: "")]
+        for it in specItems { it.target = self; vm.addItem(it) }
+        refreshSpecItems()
         viewItem.submenu = vm
         NSApp.mainMenu = main
     }
+
+    var specItems: [NSMenuItem] = []
+    @objc func spec3() { setSpec(3) }
+    @objc func spec12() { setSpec(12) }
+    func setSpec(_ f: Int) { specFraction = f; d.set(f, forKey: "specFraction"); spec = []; graph.specLabel = f == 3 ? "1/3 ott" : "1/12 ott"; refreshSpecItems() }
+    func refreshSpecItems() { if specItems.count == 2 { specItems[0].state = specFraction == 3 ? .on : .off; specItems[1].state = specFraction == 12 ? .on : .off } }
 
     var bridgeItems: [NSMenuItem] = []
     @objc func bridgeEQPec() { setBridge("eqpec") }
@@ -1936,17 +1948,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 }
 
-/// Spettro: FFT di 4096 campioni (finestra di Hann), livelli in dB su bande logaritmiche.
+/// Spettro: FFT di 8192 campioni (finestra Blackman-Harris), livelli in dB su bande logaritmiche o a frazione d'ottava.
 final class Spectrum {
-    static let n = 4096
-    private let setup = vDSP_create_fftsetup(12, FFTRadix(kFFTRadix2))!
+    static let n = 8192
+    private let setup = vDSP_create_fftsetup(13, FFTRadix(kFFTRadix2))!
     private var window = [Float](repeating: 0, count: Spectrum.n)
-    init() { vDSP_hann_window(&window, vDSP_Length(Spectrum.n), Int32(vDSP_HANN_NORM)) }
+    private var calib = 0.0      // dB: la finestra Blackman-Harris tarata come la Hann di prima (sinusoide A -> 20*log10(A))
+    private var enbw = 2.0       // larghezza di banda equivalente della finestra (bin)
+    init() {
+        // Blackman-Harris a 4 termini: lobi laterali a -92 dB, niente "sbavature" dei bassi forti sulle frequenze vicine
+        let N = Double(Spectrum.n), a = [0.35875, 0.48829, 0.14128, 0.01168]
+        var s1 = 0.0, s2 = 0.0
+        for i in 0..<Spectrum.n {
+            let x = 2 * Double.pi * Double(i) / N
+            let w = a[0] - a[1] * cos(x) + a[2] * cos(2 * x) - a[3] * cos(3 * x)
+            window[i] = Float(w); s1 += w; s2 += w * w
+        }
+        calib = 20 * log10(s1 / (N / 2))   // la Hann normalizzata di prima sommava circa N/2
+        enbw = N * s2 / (s1 * s1)
+    }
     deinit { vDSP_destroy_fftsetup(setup) }
 
-    func bands(_ x: [Float], rate: Double, count: Int) -> [Double] {
+    private func power(_ x: [Float]) -> [Float]? {
         let n = Spectrum.n
-        guard x.count == n, rate > 0 else { return [] }
+        guard x.count == n else { return nil }
         var w = [Float](repeating: 0, count: n)
         vDSP_vmul(x, 1, window, 1, &w, 1, vDSP_Length(n))
         var re = [Float](repeating: 0, count: n / 2), im = [Float](repeating: 0, count: n / 2)
@@ -1957,12 +1982,18 @@ final class Spectrum {
                 w.withUnsafeBufferPointer { wp in
                     wp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: n / 2) { vDSP_ctoz($0, 2, &sc, 1, vDSP_Length(n / 2)) }
                 }
-                vDSP_fft_zrip(setup, &sc, 1, 12, FFTDirection(FFT_FORWARD))
+                vDSP_fft_zrip(setup, &sc, 1, 13, FFTDirection(FFT_FORWARD))
                 vDSP_zvmags(&sc, 1, &mags, 1, vDSP_Length(n / 2))
             }
         }
-        // ampiezza di una sinusoide A -> circa 20*log10(A) (finestra di Hann: guadagno 0.5)
-        let ref = 20 * log10(Double(n) / 2)
+        return mags
+    }
+    private var ref: Double { 20 * log10(Double(Spectrum.n) / 2) + calib }
+
+    /// livelli (dB) su bande logaritmiche 20 Hz-20 kHz: il bin piu' forte di ogni banda (per Auto-tono e Consigliere)
+    func bands(_ x: [Float], rate: Double, count: Int) -> [Double] {
+        let n = Spectrum.n
+        guard rate > 0, let mags = power(x) else { return [] }
         var out = [Double](repeating: -120, count: count)
         for b in 0..<count {
             let f0 = 20 * pow(1000, Double(b) / Double(count)), f1 = 20 * pow(1000, Double(b + 1) / Double(count))
@@ -1974,9 +2005,29 @@ final class Spectrum {
         }
         return out
     }
+
+    /// Spettro da vedere, smussato a frazione d'ottava (3 = 1/3, 12 = 1/12): somma della potenza nella banda,
+    /// come un analizzatore RTA (il rumore rosa e' piatto, una sinusoide si legge al suo livello).
+    func octave(_ x: [Float], rate: Double, fraction: Int) -> [Double] {
+        let n = Spectrum.n
+        guard rate > 0, let mags = power(x) else { return [] }
+        let count = 10 * max(1, fraction)          // 10 ottave da 20 Hz a 20 kHz
+        let half = pow(2, 0.5 / Double(max(1, fraction)))
+        let corr = 10 * log10(enbw)
+        var out = [Double](repeating: -120, count: count)
+        for b in 0..<count {
+            let fc = 20 * pow(1000, (Double(b) + 0.5) / Double(count))
+            var k0 = Int((fc / half * Double(n) / rate).rounded(.up)), k1 = Int((fc * half * Double(n) / rate).rounded(.down))
+            if k1 < k0 { k0 = Int((fc * Double(n) / rate).rounded()); k1 = k0 }   // banda piu' stretta di un bin: il bin piu' vicino
+            k0 = max(1, min(n / 2 - 1, k0)); k1 = max(k0, min(n / 2 - 1, k1))
+            var s: Float = 0
+            for k in k0...k1 { s += mags[k] }
+            out[b] = 10 * log10(Double(s) + 1e-20) - ref - corr
+        }
+        return out
+    }
 }
 
-/// Avvio al login: un LaunchAgent nell'account dell'utente (funziona su macOS 11).
 enum LoginItem {
     static var url: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/it.eqpec.nativo.plist")
@@ -2016,9 +2067,9 @@ func runAudioSelfTest(outputName: String) -> Int32 {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         eqc_set_graphic(a.dsp, g); g[17] = -g[17]
     }
-    let sp = fft.bands(a.recent(Spectrum.n), rate: a.sampleRate, count: 64)
+    let sp = fft.octave(a.recent(Spectrum.n), rate: a.sampleRate, fraction: 12)
     if let mx = sp.indices.max(by: { sp[$0] < sp[$1] }) {
-        print(String(format: "spettro: picco nella banda %d (%.0f Hz) a %.1f dB (tono 1 kHz atteso, -20 dB)", mx, 20 * pow(1000, (Double(mx) + 0.5) / 64), sp[mx]))
+        print(String(format: "spettro: picco nella banda %d (%.0f Hz) a %.1f dB (tono 1 kHz atteso, -20 dB)", mx, 20 * pow(1000, (Double(mx) + 0.5) / Double(sp.count)), sp[mx]))
     }
     a.setTestTone(false)
     // volume e ritardo dichiarato (solo con il driver EQPec 4, che li gestisce)
