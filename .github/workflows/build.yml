@@ -67,4 +67,4 @@ jobs:
         run: |
           VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
           gh release delete "v$VER" -y --cleanup-tag || true
-          gh release create "v$VER" dist/EQPec-$VER.dmg $(ls shots/*.png shots/*.txt 2>/dev/null) --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi (Intel e Apple Silicon)."
+          gh release create "v$VER" dist/EQPec-$VER.dmg $(find shots -type f -size +0 2>/dev/null) --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi (Intel e Apple Silicon)."
