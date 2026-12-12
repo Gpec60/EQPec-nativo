@@ -48,7 +48,9 @@ final class ComparePanel: FlippedView {
     let diagCheck = NSButton(checkboxWithTitle: "Diagnosi distorsione", target: nil, action: nil)
     let diagText = label("", 11, Theme.text)
     var onDiag: ((Bool) -> Void)?
-    private var box: ActionBox?
+    let shapeCheck = NSButton(checkboxWithTitle: "Confronta solo la forma", target: nil, action: nil)
+    var shapeOnly: Bool { shapeCheck.state == .on }
+    private var box: ActionBox?, shapeBox: ActionBox?
 
     func build() {
         view.frame = NSRect(x: 0, y: 0, width: 768, height: 330); addSubview(view)
@@ -59,6 +61,12 @@ final class ComparePanel: FlippedView {
         diagCheck.target = b; diagCheck.action = #selector(ActionBox.fire(_:))
         diagCheck.toolTip = "Confronta ingresso e uscita togliendo guadagno e curva: quello che resta è distorsione aggiunta"
         diagCheck.frame = NSRect(x: 2, y: 374, width: 200, height: 18); addSubview(diagCheck)
+        shapeCheck.font = Theme.font(11, .regular)
+        shapeCheck.toolTip = "Toglie il volume medio: le due curve si sovrappongono e vedi solo come cambiano bassi, medi e alti"
+        shapeCheck.state = UserDefaults.standard.bool(forKey: "compareShape") ? .on : .off
+        let sb = ActionBox { s in UserDefaults.standard.set((s as? NSButton)?.state == .on, forKey: "compareShape") }; shapeBox = sb
+        shapeCheck.target = sb; shapeCheck.action = #selector(ActionBox.fire(_:))
+        shapeCheck.frame = NSRect(x: 210, y: 374, width: 220, height: 18); addSubview(shapeCheck)
         diagText.maximumNumberOfLines = 5; diagText.lineBreakMode = .byWordWrapping
         diagText.frame = NSRect(x: 4, y: 396, width: 760, height: 84); addSubview(diagText)
     }

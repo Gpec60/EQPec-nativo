@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.12.0"
+let appVersion = "0.12.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -526,15 +526,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                  outDb: fft.octave(audio.recent(n), rate: rate, fraction: CompareMeter.fraction), k: 0.05)
         cmpTicks += 1
         guard cmpTicks % 5 == 0 else { return }
-        let fr = cmp.freqs, a = cmp.inDb, b = cmp.outDb
+        let fr = cmp.freqs, a = cmp.inDb, b0 = cmp.outDb
         guard a.count == fr.count else { return }
         var ex = [Double](repeating: 0, count: fr.count)
         eqc_response(audio.dsp, fr, &ex, Int32(ex.count))
-        let lvl = cur.level + eqc_headroom_db(audio.dsp)
+        let hr = eqc_headroom_db(audio.dsp), lvl = cur.level + hr
+        // solo la forma: si toglie il volume medio (mediana della differenza dove c'e' musica)
+        let valid = fr.indices.filter { a[$0] > -85 && b0[$0] > -85 }
+        func median(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
+        let shape = comparePanel.shapeOnly
+        let g = shape ? median(valid.map { b0[$0] - a[$0] }) : 0
+        let ge = shape ? median(valid.map { ex[$0] + lvl }) : 0
+        let b = b0.map { $0 - g }
         let v = comparePanel.view
         v.freqs = fr; v.inDb = a; v.outDb = b
         v.diff = zip(b, a).map { max(-30, min(30, $0 - $1)) }
-        v.expected = ex.map { $0 + lvl }
+        v.expected = ex.map { $0 + lvl - ge }
         v.needsDisplay = true
         func avg(_ lo: Double, _ hi: Double) -> Double? {
             let idx = fr.indices.filter { fr[$0] >= lo && fr[$0] < hi && a[$0] > -85 }
@@ -544,8 +551,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         func f1(_ x: Double) -> String { String(format: "%+.1f", x).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
         if bypass || !powered { comparePanel.summary.stringValue = "EQPec è in Bypass o spento: le due curve sono uguali." }
         else if let lo = avg(20, 150), let mi = avg(300, 3000), let hi = avg(5000, 16000) {
-            comparePanel.summary.stringValue = "Rispetto al brano originale (media degli ultimi secondi): bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB.\n" +
-                "Differenza fra bassi e medi \(f1(lo - mi)) dB, fra alti e medi \(f1(hi - mi)) dB: è il carattere che aggiungi al brano."
+            var parts = ["Livello \(f1(cur.level))"]
+            if abs(lastPre) >= 0.05 { parts.append("profilo cuffia \(f1(lastPre))") }
+            if hr < -0.05 { parts.append("Tetto \(f1(hr))") }
+            let total = "Livello complessivo: \(f1(cur.level + lastPre + hr)) dB (" + parts.joined(separator: ", ") + ")"
+            comparePanel.summary.stringValue = (shape
+                ? "Solo la forma (volume medio tolto): bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB rispetto al brano."
+                : "Rispetto al brano originale: bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB (fra bassi e medi \(f1(lo - mi)), fra alti e medi \(f1(hi - mi))).")
+                + "\n" + total
         } else { comparePanel.summary.stringValue = "Fai partire un brano: qui vedi il brano originale e come lo ascolti con le tue impostazioni." }
         guard diagOn, cmpTicks % 20 == 0 else { return }
         // diagnosi (ogni secondo)
