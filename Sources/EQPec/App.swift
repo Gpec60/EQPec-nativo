@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.12.1"
+let appVersion = "0.12.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -65,6 +65,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let cmp = CompareMeter()
     var cmpTicks = 0, lastHardDiag: UInt = 0
     var diagOn = false
+    var inHold = 0.0, outHold2 = 0.0, meterTicks = 0
+    var peakText = "IN\nOUT"
     var diagEngine: OpaquePointer?
     var diagHist: [Double] = []
     var advResult = Advisor.Result()
@@ -1552,12 +1554,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let pk = audio.takePeaks()
         meters.levels = pk
         let iP = Double(max(pk[0], pk[1])), oP = Double(max(pk[2], pk[3]))
+        inHold = max(iP, inHold * 0.995); outHold2 = max(oP, outHold2 * 0.995)
+        meterTicks += 1
+        if meterTicks % 5 == 0 {
+            func db(_ v: Double) -> String { v < 0.00001 ? "−∞" : String(format: "%.1f", 20 * log10(v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+            peakText = "IN \(db(inHold)) dB\nOUT \(db(outHold2)) dB"
+            diffLabel.toolTip = (inHold >= 0.99 ? "IN pieno: il brano arriva già al massimo (0 dB). È normale, non è una distorsione di EQPec. " : "") + "IN = brano prima di EQPec, OUT = dopo EQPec. OUT − IN = quanto EQPec alza o abbassa in media."
+        }
         if iP > 0.001 && oP > 0.00001 {
             let dd = 20 * log10(oP / iP)
             diffDb = diffDb.map { $0 + (dd - $0) * 0.05 } ?? dd
         }
         if let dd = diffDb {
-            let t = "OUT − IN\n" + (String(format: "%+.1f dB", dd)).replacingOccurrences(of: "-", with: "−")
+            let t = peakText + "\nOUT−IN " + (String(format: "%+.1f", dd)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
             if diffLabel.stringValue != t { diffLabel.stringValue = t }
         }
         outPeakHold = max(pk[2], pk[3], outPeakHold * 0.97)
@@ -2042,9 +2051,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // misure e limitatore
         section("Ingresso · Uscita", 830, 344, 240)
         put(meters, 840, 362, 64, 120)
-        diffLabel.maximumNumberOfLines = 2
+        meters.toolTip = "IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."
+
+        diffLabel.maximumNumberOfLines = 3
         diffLabel.toolTip = "Quanto l'uscita è più alta (+) o più bassa (−) dell'ingresso, in media: EQ, casse, elettronica, livello e limitatore insieme"
-        put(diffLabel, 830, 484, 80, 28)
+        put(diffLabel, 830, 484, 80, 40)
         popup(limPopup, Self.limChoices)
         for (i, it) in limPopup.itemArray.enumerated() { it.toolTip = Self.limInfo[i] }
         limPopup.target = self; limPopup.action = #selector(limiterPicked(_:))

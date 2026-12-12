@@ -456,7 +456,9 @@ final class MeterView: FlippedView {
             Theme.c(50, 48, 45).setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: 8, height: h), xRadius: 3, yRadius: 3).fill()
             let f = frac(hold[i])
-            (hold[i] >= 0.99 ? Theme.red : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
+            // IN e' il brano com'e' (prima di EQPec, il volume del Mac non lo cambia): pieno = ambra, non e' un errore.
+            // OUT rosso solo quando l'uscita tocca davvero 0 dB.
+            (hold[i] >= 0.99 ? (i < 2 ? Theme.amber : Theme.red) : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: h * (1 - f), width: 8, height: h * f), xRadius: 3, yRadius: 3).fill()
         }
         Theme.draw("IN", at: NSPoint(x: 10, y: bounds.height - 6), size: 9)
