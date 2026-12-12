@@ -145,6 +145,11 @@ double eqc_distortion(eqc_engine *scratch, eqc_engine *src, const float *in, con
 double eqc_pick_rate(double want, const double *ranges, int nranges, double current);
 /* eqc_pick_format: il formato fisico migliore per quella frequenza e quei canali: piu' bit (float a 32 bit = 24 bit
    di mantissa, conta come 24,5). Ritorna l'indice, o -1 se nessuno va bene. */
+/* 0.13.1 cosa entra davvero: bit del segnale stimati dalla griglia dei campioni (16, 24) su n campioni mono (L+R)/2.
+   Ritorna 16 o 24 se almeno il 99% dei campioni non nulli sta sulla griglia, 0 se non si puo' dire (volume di Musica
+   sotto il massimo, Sound Check, conversione di frequenza), -1 se silenzio. hf_db: energia sopra 22 kHz rispetto al
+   totale (dB), solo se fs >= 88200 (altrimenti -200): oltre -70 dB = contenuto ad alta risoluzione. */
+int eqc_estimate_input(const float *x, int n, double fs, double *hf_db);
 int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
                     double rate, int channels_wanted);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.

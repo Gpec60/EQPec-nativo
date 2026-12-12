@@ -1252,3 +1252,36 @@ int eqc_pick_format(int n, const int *bits, const int *is_float, const double *r
     }
     return best;
 }
+
+// ---- 0.13.1 formato del segnale in ingresso ----
+int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
+    if (hf_db) *hf_db = -200;
+    if (!x || n < 1024) return -1;
+    int nz = 0, on16 = 0, on24 = 0;
+    for (int i = 0; i < n; i++) {
+        double v = x[i];
+        if (std::fabs(v) < 1e-9) continue;
+        nz++;
+        // ingresso mono = (L+R)/2: un brano a 16 bit cade sulla griglia di 2^-16, uno a 24 bit su 2^-24
+        double a = v * 65536.0, b = v * 16777216.0;
+        if (std::fabs(a - std::round(a)) < 1e-4) on16++;
+        if (std::fabs(b - std::round(b)) < 1e-3) on24++;
+    }
+    int bits = -1;
+    if (nz >= n / 4) bits = on16 >= nz * 0.99 ? 16 : on24 >= nz * 0.99 ? 24 : 0;
+    if (hf_db && fs >= 88200 && nz >= n / 4) {
+        // 4 passa-alto a 22 kHz (Butterworth 8 poli) e confronto delle energie
+        const double qs[4] = {0.5098, 0.6013, 0.9000, 2.5629};
+        double e = 0, et = 0;
+        std::vector<double> y(x, x + n);
+        for (double q : qs) {
+            double w0 = 2 * M_PI * 22000 / fs, al = std::sin(w0) / (2 * q), c = std::cos(w0), a0 = 1 + al;
+            double b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, b2 = b0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            for (int i = 0; i < n; i++) { double in = y[i], o = b0 * in + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = in; y2 = y1; y1 = o; y[i] = o; }
+        }
+        for (int i = n / 4; i < n; i++) { e += y[i] * y[i]; et += (double)x[i] * x[i]; }
+        *hf_db = et > 0 ? 10 * std::log10(e / et + 1e-30) : -200;
+    }
+    return bits;
+}

@@ -32,6 +32,29 @@ int main() {
     CHECK(eqc_pick_format(5, bits2, fl2, rmin, rmax, ch, 192000, 2) == -1, "192 kHz non supportato: nessun formato");
     const int b16[] = {16}; const int f0[] = {0}; const double m1[] = {48000}, x1[] = {48000}; const int c2[] = {2};
     CHECK(eqc_pick_format(1, b16, f0, m1, x1, c2, 48000, 2) == 0, "uscita solo 16 bit: 16 bit (qui serve il dithering)");
+    {   // formato del segnale in ingresso
+        const int N = 8192;
+        static float x[N];
+        auto mk = [&](int bits, double fs, bool hi, double vol) {
+            double q = std::pow(2.0, bits - 1);
+            for (int i = 0; i < N; i++) {
+                double L = 0.4 * std::sin(2 * M_PI * 440 * i / fs) + 0.1 * std::sin(2 * M_PI * 5000 * i / fs) + (hi ? 0.01 * std::sin(2 * M_PI * 30000 * i / fs) : 0);
+                double R = 0.3 * std::sin(2 * M_PI * 660 * i / fs + 1);
+                L = std::round(L * q) / q; R = std::round(R * q) / q;
+                x[i] = (float)((L + R) / 2 * vol);
+            }
+        };
+        double hf;
+        mk(16, 44100, false, 1); CHECK(eqc_estimate_input(x, N, 44100, &hf) == 16, "brano 16 bit, volume pieno: 16 bit riconosciuti");
+        mk(24, 96000, true, 1); int b = eqc_estimate_input(x, N, 96000, &hf);
+        CHECK(b == 24, "brano 24 bit a 96 kHz: %d bit", b);
+        CHECK(hf > -70, "contenuto sopra 22 kHz trovato: %.1f dB", hf);
+        mk(24, 96000, false, 1); eqc_estimate_input(x, N, 96000, &hf);
+        CHECK(hf < -70, "niente sopra 22 kHz: %.1f dB", hf);
+        mk(16, 44100, false, 0.7); CHECK(eqc_estimate_input(x, N, 44100, &hf) == 0, "volume di Musica al 70%%: non si puo' dire (0)");
+        for (int i = 0; i < N; i++) x[i] = 0;
+        CHECK(eqc_estimate_input(x, N, 44100, &hf) == -1, "silenzio: -1");
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove della frequenza nativa passate\n", fails);
     return fails ? 1 : 0;
 }

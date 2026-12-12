@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.0"
+let appVersion = "0.13.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -55,6 +55,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let rateChoices = ["Frequenza: come l'uscita", "Frequenza: nativa"] + fixedRates.map { "Frequenza: " + khzText($0) }
     var rateMode: Int { max(0, min(Self.rateChoices.count - 1, d.integer(forKey: "rateMode"))) }
     var trackRate = 0.0, lastNativeWant: Double?
+    // 0.13.1 cosa entra davvero (dal segnale del ponte): bit stimati e contenuto sopra 22 kHz
+    var inBitsHist: [Int] = [], inBits = -1, inHF = -200.0
     static func khzText(_ r: Double) -> String {
         let k = r / 1000
         return (k.truncatingRemainder(dividingBy: 1) == 0 ? String(format: "%.0f kHz", k) : String(format: "%.1f kHz", k)).replacingOccurrences(of: ".", with: ",")
@@ -74,6 +76,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(trackRate, &rg, Int32(rg.count / 2), audio.sampleRate)
         if abs(tgt - audio.sampleRate) > 1 { scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt))") }
     }
+    // 0.13.1 comandi dell'app Musica
+    func musicCommand(_ c: String) {
+        var err: NSDictionary?
+        NSAppleScript(source: "tell application \"Music\" to \(c)")?.executeAndReturnError(&err)
+        if let e = err { Log.write("Musica: \(c) non riuscito \(e)"); flash("Musica non risponde: serve il permesso Automazione (Preferenze di Sistema › Sicurezza e Privacy › Privacy › Automazione)") }
+        genreTicks = 0   // il titolo si aggiorna subito
+    }
+    @objc func musicPrev() { musicCommand("previous track") }
+    @objc func musicPlayPause() { musicCommand("playpause") }
+    @objc func musicNext() { musicCommand("next track") }
+
     @objc func ratePicked(_ s: NSPopUpButton) {
         d.set(s.indexOfSelectedItem, forKey: "rateMode")
         Log.write("frequenza: \(Self.rateChoices[rateMode])")
@@ -82,19 +95,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// testo per la barra in basso: "brano 96 kHz → uscita 96 kHz · 24 bit"
     func rateText() -> (String, String) {
         let o = Self.khzText(audio.sampleRate)
-        let bits = audio.outBits > 0 ? " · \(audio.outBits) bit\(audio.outFloat ? " float" : "")" : ""
+        let outB = audio.outBits > 0 ? " · \(audio.outBits) bit\(audio.outFloat ? " float" : "")" : ""
         let bt = audio.output?.isBluetooth ?? false
-        switch rateMode {
-        case 0: return (o, "Frequenza come l'uscita del Mac (Configurazione MIDI Audio). Scegli «nativa» per seguire il brano.")
-        case 1:
-            if bt { return ("uscita \(o) (Bluetooth)", "Il Bluetooth decide da solo la frequenza: niente modalità nativa.") }
-            guard trackRate > 0 else { return ("brano: frequenza non nota → uscita \(o)\(bits)", "Musica non dice la frequenza di questo brano (succede con lo streaming): l'uscita resta com'è.") }
-            let same = abs(trackRate - audio.sampleRate) < 1
-            return ("brano \(Self.khzText(trackRate)) → uscita \(o)\(bits)", same ? "Stessa frequenza del brano: nessun ricampionamento da parte di EQPec. Bit: il massimo che l'uscita accetta."
-                : "L'uscita non accetta \(Self.khzText(trackRate)): uso \(o), il rapporto intero più vicino (conversione semplice).")
-        default: return ("uscita \(o) (scelta)\(bits)", "Frequenza fissa scelta da te; bit al massimo che l'uscita accetta.")
+        // ingresso: quello che Musica manda nel ponte (frequenza del ponte; bit letti dal segnale)
+        let inB: String
+        switch inBits {
+        case 16, 24: inB = " · \(inBits) bit"
+        case 0: inB = " · bit non noti"
+        default: inB = ""
         }
+        let hi = inHF > -70 ? " · alta risoluzione" : ""
+        let src = trackRate > 0 ? "brano \(Self.khzText(trackRate))" : "ingresso \(o)"
+        let text = "\(src)\(inB)\(hi) → uscita \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
+        var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
+        switch inBits {
+        case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
+        case 0: why += "Bit non noti: Musica ha cambiato il segnale (volume di Musica sotto il massimo, Controllo volume/Sound Check, oppure ha convertito la frequenza del brano). "
+        default: break
+        }
+        if trackRate <= 0 { why += "Musica non dice la frequenza originale dei brani in streaming. " }
+        why += bt ? "Il Bluetooth decide da solo frequenza e bit." : rateMode == 0 ? "Scegli «nativa» perché l'uscita segua il brano quando Musica ne dice la frequenza."
+            : "L'uscita usa la stessa frequenza dell'ingresso e il massimo dei bit (un brano a 16 bit ci entra identico)."
+        return (text, why)
     }
+
     let bandsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let qPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let loginCheck = NSButton(checkboxWithTitle: "Apri al login", target: nil, action: nil)
@@ -238,8 +262,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             // spettro finto (musica tipica) solo per la foto
             let fake = (0..<160).map { i -> Double in let f = 20 * pow(1000, (Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
             graph.spectrum = fake; filtersPanel.graph.spectrum = fake
+            let longStatus = "In funzione · Built-in Output · brano 96 kHz · 24 bit · alta risoluzione → uscita 96 kHz · 24 bit · nessun fermo"
             for k in 0..<names.count {
                 showTab(k)
+                statusLabel.stringValue = longStatus; ratePopup.selectItem(at: 1)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.3))
                 var cut: [String] = []
                 cutTexts(in: window.contentView!, &cut)
@@ -273,6 +299,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let preDev = outputUID.flatMap { AudioDevice.byUID($0) } ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
         preVolume = preDev?.hwVolume
         audio.wantRate = desiredRate(); audio.bestBits = rateMode != 0
+        inBitsHist = []; inBits = -1; inHF = -200
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
             Log.write("errore: \(err)")
@@ -1800,6 +1827,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func tick() {
         tickCount2 += 1
+        if tickCount2 % 2 == 0 && audio.running && !bypass {   // ogni secondo: bit del segnale in ingresso (maggioranza degli ultimi 5)
+            var hf = -200.0
+            let x = audio.recentIn(Spectrum.n)
+            let b = Int(eqc_estimate_input(x, Int32(x.count), audio.sampleRate, &hf))
+            if b >= 0 {
+                inBitsHist.append(b); if inBitsHist.count > 5 { inBitsHist.removeFirst() }
+                let m = Dictionary(grouping: inBitsHist, by: { $0 }).max { $0.value.count < $1.value.count }?.key ?? -1
+                if m != inBits { inBits = m; Log.write("ingresso: \(m == 0 ? "bit non noti" : "\(m) bit") a \(audio.sampleRate) Hz") }
+                inHF = hf
+            }
+        }
         if tickCount2 % 4 == 0, window.isVisible, let cv = window.contentView { var c: [String] = []; cutTexts(in: cv, &c) }   // suggerimenti col testo intero
         eqc_housekeeping(audio.dsp)
         tickAutomatic()
@@ -2169,7 +2207,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 392 + CGFloat(i) * 90, 102, 86, 22)
         }
-        put(trackLabel, 664, 105, 136, 18)
+        put(trackLabel, 664, 105, 84, 18)
+        for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
+                                   ("⏭", #selector(musicNext), "Brano successivo (app Musica)")].enumerated() {
+            let b = NSButton(title: t, target: self, action: sel)
+            b.isBordered = false
+            b.attributedTitle = NSAttributedString(string: t, attributes: [.foregroundColor: Theme.accent, .font: NSFont.systemFont(ofSize: 13)])
+            b.toolTip = tip
+            put(b, 750 + CGFloat(i) * 17, 104, 17, 20)
+        }
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 32, 374, 96, 24)
@@ -2308,8 +2354,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0
         foot.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
         put(foot, 0, H - 52, W, 52)
-        put(statusDot, 30, 18, 14, 16, in: foot)
-        put(statusLabel, 46, 18, 420, 16, in: foot)
+        put(statusDot, 30, 10, 14, 16, in: foot)
+        statusLabel.maximumNumberOfLines = 2
+        put(statusLabel, 46, 9, 420, 34, in: foot)
         popup(ratePopup, Self.rateChoices)
         ratePopup.selectItem(at: rateMode)
         ratePopup.target = self; ratePopup.action = #selector(ratePicked(_:))
