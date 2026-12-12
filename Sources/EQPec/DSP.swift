@@ -435,7 +435,7 @@ final class DSPPanel: FlippedView {
     private var countLabel: NSTextField?
     private var graphSetup: DSPSetup?
     private lazy var scratch: OpaquePointer? = eqc_create(48000)
-    private static let gFreqs: [Double] = (0..<40).map { 20 * pow(1000, Double($0) / 39) }
+    private static var gFreqs: [Double] { Axis.points(40) }
 
     static let rowH: CGFloat = 23
     var live: [String: String] = [:]    // valori che i moduli automatici cambiano da soli

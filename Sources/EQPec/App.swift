@@ -260,7 +260,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
             }
             // spettro finto (musica tipica) solo per la foto
-            let fake = (0..<160).map { i -> Double in let f = 20 * pow(1000, (Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
+            let fake = (0..<160).map { i -> Double in let f = Axis.f((Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
             graph.spectrum = fake; filtersPanel.graph.spectrum = fake
             let longStatus = "In funzione · Built-in Output · brano 96 kHz · 24 bit · alta risoluzione → uscita 96 kHz · 24 bit · nessun fermo"
             for k in 0..<names.count {
@@ -299,6 +299,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let preDev = outputUID.flatMap { AudioDevice.byUID($0) } ?? AudioDevice.all().first { $0.isRealOutput && $0.isBuiltIn }
         preVolume = preDev?.hwVolume
         audio.wantRate = desiredRate(); audio.bestBits = rateMode != 0
+        defer { if audio.running { Axis.fMax = max(20000, audio.sampleRate / 2); refreshCurve() } }
         inBitsHist = []; inBits = -1; inHF = -200
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
@@ -554,7 +555,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_response(audio.dsp, graph.freqs, &out, Int32(out.count))
         graph.response = out
         // miniature: la forma di ogni gruppo
-        let mf: [Double] = (0..<48).map { 20 * pow(1000, Double($0) / 47) }
+        let mf: [Double] = Axis.points(48)
         for (m, g) in [(miniDSP, EQC_GROUP_DSP), (miniFilt, EQC_GROUP_FILTERS), (miniSys, EQC_GROUP_SYSTEM)] {
             var o = [Double](repeating: 0, count: mf.count)
             eqc_group_response(audio.dsp, Int32(g), mf, &o, Int32(o.count))
@@ -2379,6 +2380,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 /// Spettro: FFT di 8192 campioni (finestra Blackman-Harris), livelli in dB su bande logaritmiche o a frazione d'ottava.
 final class Spectrum {
     static let n = 8192
+    /// bande a frazione d'ottava da 20 Hz a Axis.fMax
+    static func bandCount(_ fraction: Int) -> Int { max(10, Int((log2(Axis.fMax / 20) * Double(max(1, fraction))).rounded())) }
     private let setup = vDSP_create_fftsetup(13, FFTRadix(kFFTRadix2))!
     private var window = [Float](repeating: 0, count: Spectrum.n)
     private var calib = 0.0      // dB: la finestra Blackman-Harris tarata come la Hann di prima (sinusoide A -> 20*log10(A))
@@ -2439,12 +2442,12 @@ final class Spectrum {
     func octave(_ x: [Float], rate: Double, fraction: Int) -> [Double] {
         let n = Spectrum.n
         guard rate > 0, let mags = power(x) else { return [] }
-        let count = 10 * max(1, fraction)          // 10 ottave da 20 Hz a 20 kHz
+        let count = Spectrum.bandCount(fraction)   // da 20 Hz a meta' della frequenza in uso (oltre i 20 kHz)
         let half = pow(2, 0.5 / Double(max(1, fraction)))
         let corr = 10 * log10(enbw)
         var out = [Double](repeating: -120, count: count)
         for b in 0..<count {
-            let fc = 20 * pow(1000, (Double(b) + 0.5) / Double(count))
+            let fc = Axis.f((Double(b) + 0.5) / Double(count))
             var k0 = Int((fc / half * Double(n) / rate).rounded(.up)), k1 = Int((fc * half * Double(n) / rate).rounded(.down))
             if k1 < k0 { k0 = Int((fc * Double(n) / rate).rounded()); k1 = k0 }   // banda piu' stretta di un bin: il bin piu' vicino
             k0 = max(1, min(n / 2 - 1, k0)); k1 = max(k0, min(n / 2 - 1, k1))
@@ -2497,7 +2500,7 @@ func runAudioSelfTest(outputName: String) -> Int32 {
     }
     let sp = fft.octave(a.recent(Spectrum.n), rate: a.sampleRate, fraction: 12)
     if let mx = sp.indices.max(by: { sp[$0] < sp[$1] }) {
-        print(String(format: "spettro: picco nella banda %d (%.0f Hz) a %.1f dB (tono 1 kHz atteso, -20 dB)", mx, 20 * pow(1000, (Double(mx) + 0.5) / Double(sp.count)), sp[mx]))
+        print(String(format: "spettro: picco nella banda %d (%.0f Hz) a %.1f dB (tono 1 kHz atteso, -20 dB)", mx, Axis.f((Double(mx) + 0.5) / Double(sp.count)), sp[mx]))
     }
     a.setTestTone(false)
     // volume e ritardo dichiarato (solo con il driver EQPec 4, che li gestisce)

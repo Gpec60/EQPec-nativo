@@ -7,13 +7,13 @@ final class CompareView: FlippedView {
     var inDb: [Double] = [], outDb: [Double] = []
     var diff: [Double] = [], expected: [Double] = []
     static let inColor = Theme.c(150, 150, 150), outColor = Theme.accent
-    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
+    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
 
     override func draw(_ dirtyRect: NSRect) {
         Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
         let topH = bounds.height * 0.62, botY = topH + 8, botH = bounds.height - botY - 18
         // griglia frequenze
-        for (f, l) in [(100.0, "100"), (1000.0, "1k"), (10000.0, "10k")] {
+        for (f, l) in Axis.labels {
             Theme.line.setFill(); NSRect(x: x(f), y: 10, width: 0.5, height: bounds.height - 30).fill()
             Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 9), size: 9)
         }
@@ -87,7 +87,7 @@ final class ComparePanel: FlippedView {
 final class CompareMeter {
     static let fraction = 6
     private(set) var inP: [Double] = [], outP: [Double] = []
-    var freqs: [Double] { let n = 10 * Self.fraction; return (0..<n).map { 20 * pow(1000, (Double($0) + 0.5) / Double(n)) } }
+    var freqs: [Double] { Axis.points(Spectrum.bandCount(Self.fraction), mid: true) }
     func reset() { inP = []; outP = [] }
     func feed(inDb: [Double], outDb: [Double], k: Double) {
         guard inDb.count == outDb.count, !inDb.isEmpty else { return }

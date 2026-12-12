@@ -104,7 +104,7 @@ final class GainReductionView: PanelView {
 
 /// Grafico della curva di EQ (20 Hz - 20 kHz, +-12 dB).
 final class GraphView: FlippedView {
-    var freqs: [Double] = (0..<220).map { 20 * pow(1000, Double($0) / 219) }
+    var freqs: [Double] { Axis.points(220) }
     var response: [Double] = [] {
         didSet {
             let m = response.map { abs($0) }.max() ?? 0   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
@@ -122,7 +122,7 @@ final class GraphView: FlippedView {
     static let peakDb = -18.0
     static let orange = Theme.c(232, 132, 42)
 
-    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
+    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
     private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / CGFloat(2 * range) }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -133,7 +133,7 @@ final class GraphView: FlippedView {
             let p = NSBezierPath(); p.move(to: NSPoint(x: 14, y: y(g))); p.line(to: NSPoint(x: bounds.width - 14, y: y(g))); p.lineWidth = 1; p.stroke()
             Theme.draw(g == 0 ? "0" : String(format: "%+.0f", g), at: NSPoint(x: 8, y: y(g) - 7), size: 9, align: .left)
         }
-        for (f, l) in [(100.0, "100"), (1000, "1k"), (10000, "10k")] {
+        for (f, l) in Axis.labels {
             Theme.line.setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: 10)); p.line(to: NSPoint(x: x(f), y: bounds.height - 10)); p.stroke()
             Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 16), size: 9)
@@ -141,7 +141,7 @@ final class GraphView: FlippedView {
         if spectrum.count > 1 && softSpectrum {   // scheda Filtri: area morbida bassa e trasparente, la curva dei filtri resta in primo piano
             let n = spectrum.count, base = bounds.height - 22, maxH = (bounds.height - 40) * 0.5
             let pts = (0..<n).map { i -> NSPoint in
-                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
+                let f = Axis.f((Double(i) + 0.5) / Double(n))
                 return NSPoint(x: x(f), y: base - CGFloat(max(0, min(1, (spectrum[i] + 84) / 78))) * maxH)
             }
             let p = NSBezierPath(); p.move(to: NSPoint(x: pts[0].x, y: base)); p.line(to: pts[0])
@@ -160,7 +160,7 @@ final class GraphView: FlippedView {
             let bw = max(1.5, (bounds.width - 40) / CGFloat(n) - (n > 60 ? 1 : 2))
             (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
             for (i, db) in spectrum.enumerated() {
-                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
+                let f = Axis.f((Double(i) + 0.5) / Double(n))
                 let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
                 if h < 1 { continue }
                 NSBezierPath(roundedRect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h), xRadius: 1.5, yRadius: 1.5).fill()
@@ -168,7 +168,7 @@ final class GraphView: FlippedView {
             func hgt(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40) }
             let hp = hgt(Self.peakDb)
             for (i, db) in spectrum.enumerated() where db > Self.peakDb {   // picchi: la parte alta diventa arancione
-                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n)), h = hgt(db)
+                let f = Axis.f((Double(i) + 0.5) / Double(n)), h = hgt(db)
                 Self.orange.setFill()
                 NSBezierPath(rect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h - hp)).fill()
             }
@@ -485,6 +485,24 @@ final class MeterView: FlippedView {
 }
 
 /// Etichetta semplice.
+/// 0.13.1 asse delle frequenze di tutti i grafici: da 20 Hz a meta' della frequenza in uso (22,05 kHz a 44,1; 48 kHz a 96)
+enum Axis {
+    static var fMax = 22050.0 { didSet { NotificationCenter.default.post(name: .init("EQPecAxis"), object: nil) } }
+    static var span: Double { log10(fMax / 20) }
+    static func t(_ f: Double) -> Double { log10(max(1, f) / 20) / span }          // 0..1
+    static func f(_ t: Double) -> Double { 20 * pow(fMax / 20, t) }
+    private static var cache: [String: [Double]] = [:]
+    static func points(_ n: Int, mid: Bool = false) -> [Double] {
+        let k = "\(n)\(mid)\(fMax)"
+        if let c = cache[k] { return c }
+        let v = (0..<n).map { f(mid ? (Double($0) + 0.5) / Double(n) : Double($0) / Double(n - 1)) }
+        if cache.count > 40 { cache = [:] }
+        cache[k] = v; return v
+    }
+    /// etichette in basso: 100, 1k, 10k, e 20k / 40k quando c'e' posto
+    static var labels: [(Double, String)] { [(100.0, "100"), (1000, "1k"), (10000, "10k")] + (fMax >= 40000 ? [(20000, "20k")] : []) + (fMax >= 80000 ? [(40000, "40k")] : []) }
+}
+
 /// Etichetta che non taglia il testo: se non entra va a capo (se c'e' altezza per piu' righe),
 /// poi rimpicciolisce il carattere fino al 78%; se ancora non basta, il testo intero e' nel suggerimento (tooltip).
 final class FitTextField: NSTextField {
