@@ -419,7 +419,7 @@ final class DSPPanel: FlippedView {
         "Compensa livello": "Con il limitatore acceso il volume percepito non scende.",
         "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
         "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
-        "Tetto volume": "Acceso: la somma delle funzioni non supera il tetto. Spento: il Livello può andare oltre 0 dB (protegge il limitatore).",
+        "Tetto volume": "Acceso: tutte le funzioni insieme restano sotto il tetto. Spento: protegge solo il limitatore.",
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
     static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",
