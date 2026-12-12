@@ -2221,6 +2221,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onSavePreset = { [weak self] in self?.savePreset() }
         filtersPanel.onDSP = { [weak self] on in self?.advisorSetDSP(on) }
         filtersPanel.onRestoreDSP = { [weak self] in self?.advisorRestoreDSP() }
+        showAdvisorDSP()
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)

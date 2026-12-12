@@ -542,7 +542,7 @@ final class FitTextField: NSTextField {
 func cutTexts(in v: NSView, _ out: inout [String]) {
     if v.isHidden { return }
     if let t = v as? FitTextField { if t.isCut && !t.stringValue.isEmpty { out.append("etichetta «\(t.stringValue)» \(Int(t.frame.width))x\(Int(t.frame.height))") } }
-    else if let t = v as? NSTextField, !t.isEditable, let f = t.font, !t.stringValue.isEmpty {
+    else if let t = v as? NSTextField, !t.isEditable, !(t.superview is NSPopUpButton), let f = t.font, !t.stringValue.isEmpty {
         let w = t.stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? 0
         if w > t.frame.width - 4 && t.frame.height < FitTextField.lineHeight(f) * 1.8 {
             out.append("testo «\(t.stringValue)» \(Int(t.frame.width))")
