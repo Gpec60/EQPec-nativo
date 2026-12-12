@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.11.1"
+let appVersion = "0.12.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -57,10 +57,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto", "Confronto"], trackingMode: .selectOne, target: nil, action: nil)
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let miniDSP = GroupMini("DSP"), miniFilt = GroupMini("Filtri"), miniSys = GroupMini("Impianto")
     let advisor = Advisor()
+    let comparePanel = ComparePanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    let cmp = CompareMeter()
+    var cmpTicks = 0, lastHardDiag: UInt = 0
+    var diagOn = false
     var advResult = Advisor.Result()
     var advAuto = UserDefaults.standard.bool(forKey: "advisorAuto")
     var advScene = UserDefaults.standard.integer(forKey: "advisorScene2")
@@ -515,6 +519,62 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
         flash(on ? "Consigliere automatico: cambia piano (0,4 dB/s), al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
     }
+    /// Scheda Confronto: spettri medi di ingresso e uscita, differenza, diagnosi (20 volte al secondo, disegno 4 volte)
+    func tickCompare() {
+        let n = Spectrum.n, rate = audio.sampleRate
+        cmp.feed(inDb: fft.octave(audio.recentIn(n), rate: rate, fraction: CompareMeter.fraction),
+                 outDb: fft.octave(audio.recent(n), rate: rate, fraction: CompareMeter.fraction), k: 0.05)
+        cmpTicks += 1
+        guard cmpTicks % 5 == 0 else { return }
+        let fr = cmp.freqs, a = cmp.inDb, b = cmp.outDb
+        guard a.count == fr.count else { return }
+        var ex = [Double](repeating: 0, count: fr.count)
+        eqc_response(audio.dsp, fr, &ex, Int32(ex.count))
+        let lvl = cur.level + eqc_headroom_db(audio.dsp)
+        let v = comparePanel.view
+        v.freqs = fr; v.inDb = a; v.outDb = b
+        v.diff = zip(b, a).map { max(-30, min(30, $0 - $1)) }
+        v.expected = ex.map { $0 + lvl }
+        v.needsDisplay = true
+        func avg(_ lo: Double, _ hi: Double) -> Double? {
+            let idx = fr.indices.filter { fr[$0] >= lo && fr[$0] < hi && a[$0] > -85 }
+            guard !idx.isEmpty else { return nil }
+            return idx.map { b[$0] - a[$0] }.reduce(0, +) / Double(idx.count)
+        }
+        func f1(_ x: Double) -> String { String(format: "%+.1f", x).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+        if bypass || !powered { comparePanel.summary.stringValue = "EQPec è in Bypass o spento: le due curve sono uguali." }
+        else if let lo = avg(20, 150), let mi = avg(300, 3000), let hi = avg(5000, 16000) {
+            comparePanel.summary.stringValue = "Rispetto al brano originale (media degli ultimi secondi): bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB.\n" +
+                "Differenza fra bassi e medi \(f1(lo - mi)) dB, fra alti e medi \(f1(hi - mi)) dB: è il carattere che aggiungi al brano."
+        } else { comparePanel.summary.stringValue = "Fai partire un brano: qui vedi il brano originale e come lo ascolti con le tue impostazioni." }
+        guard diagOn, cmpTicks % 20 == 0 else { return }
+        // diagnosi (ogni secondo)
+        var lines: [String] = []
+        let raw = audio.recentIn(n)
+        var run = 0, clipsIn = 0
+        for x in raw { if abs(x) >= 0.995 { run += 1; if run == 3 { clipsIn += 1 } } else { run = 0 } }
+        lines.append(clipsIn > 0 ? "Nel brano: \(clipsIn) picchi già tagliati (clip) nella registrazione: questa distorsione non dipende da EQPec."
+                                 : "Nel brano: nessun picco tagliato nella registrazione.")
+        let dg = cmp.diagnose(expected: ex)
+        let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardDiag; lastHardDiag = hard
+        let pct = String(format: "%.1f", dg.addedPct).replacingOccurrences(of: ".", with: ",")
+        let judge = dg.addedPct < 0.5 ? "inaudibile" : dg.addedPct < 2 ? "leggera" : "udibile"
+        var causes: [String] = []
+        if newHard > 0 { causes.append("clip in uscita (\(newHard) campioni oltre 0 dB: abbassa il Livello)") }
+        if limRed > 1 { causes.append(String(format: "limitatore che lavora (−%.1f dB)", limRed)) }
+        let dsp = cur.dsp
+        if dsp.warmOn { causes.append("Calore") }
+        if dsp.elecOn && (dsp.elecPre >= 0 || dsp.elecFin >= 0) { causes.append("Elettronica (armoniche volute)") }
+        if dsp.bplusOn { causes.append("Bassi+") }
+        if dsp.excOn { causes.append("Brillantezza") }
+        if dsp.punchOn { causes.append("Punch") }
+        if cur.limType == 3 || cur.limType == 4 { causes.append(cur.limType == 3 ? "limitatore Valvolare" : "limitatore Nastro") }
+        lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Possibili cause: " + causes.joined(separator: ", ") + "."))
+        if dsp.compOn || dsp.agcOn || dsp.dynOn { lines.append("Con Compressore, Livello intelligente o EQ dinamico accesi la stima è solo indicativa (cambiano il volume da soli).") }
+        comparePanel.diagText.stringValue = lines.joined(separator: "\n")
+        if dg.addedPct >= 2 || newHard > 0 { Log.write("diagnosi: aggiunta \(pct)% · " + causes.joined(separator: ", ")) }
+    }
+
     /// I filtri del Consigliere diventano "miei" (stessi valori = stessa curva e stesso suono), Automatico si spegne.
     func advisorCopyToMine() {
         let used = cur.advisor.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
@@ -817,6 +877,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dspScroll.isHidden = k != 1
         filtersPanel.isHidden = k != 2
         spkPanel.isHidden = k != 3
+        comparePanel.isHidden = k != 4
+        if k == 4 { cmp.reset() }
         d.set(k, forKey: "tab4")
     }
     @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
@@ -1478,6 +1540,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             for i in 0..<bands.count { spec[i] = max(bands[i], spec[i] - 1.2) }   // discesa morbida
         }
         graph.spectrum = spec
+        if tabSeg.selectedSegment == 4 { tickCompare() }
         if tabSeg.selectedSegment == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
         let l = eqc_take_limiter_db(audio.dsp)
         if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
@@ -1862,12 +1925,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        put(tabSeg, 32, 102, 286, 22)
+        put(tabSeg, 32, 102, 352, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
-            put(m, 330 + CGFloat(i) * 100, 102, 94, 22)
+            put(m, 392 + CGFloat(i) * 90, 102, 86, 22)
         }
-        put(trackLabel, 636, 105, 164, 18)
+        put(trackLabel, 664, 105, 136, 18)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
         put(bandsPopup, 32, 374, 96, 24)
@@ -1921,7 +1984,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)
         let savedTab = d.object(forKey: "tab4") != nil ? d.integer(forKey: "tab4") : { let t = d.integer(forKey: "tab"); return t == 2 ? 3 : t }()
-        showTab(max(0, min(3, savedTab)))
+        comparePanel.build()
+        comparePanel.onDiag = { [weak self] on in
+            guard let self = self else { return }
+            self.diagOn = on; self.lastHardDiag = UInt(eqc_hard_clips(self.audio.dsp))
+            if !on { self.comparePanel.diagText.stringValue = "" }
+            Log.write("diagnosi distorsione: \(on ? "accesa" : "spenta")")
+        }
+        put(comparePanel, 32, 138, 768, 480)
+        showTab(max(0, min(4, savedTab)))
 
         // livello
         section("Livello", 830, 110)
