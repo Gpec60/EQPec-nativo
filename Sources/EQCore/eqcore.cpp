@@ -23,7 +23,7 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 // Q delle bande: piu' larga del classico 1/3 d'ottava (4.3) per non avere ondulazioni fra le bande;
 // i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
 const double kGraphicQ = 2.0;
-const int kExtra = 26;   // + Respiro x3 (Aria, Corpo, passa-alto del Corpo); Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
+const int kExtra = 27;   // + Respiro x3 (Aria, Corpo, passa-alto del Corpo); Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
 const int kUserSt = 4;   // stadi per ogni filtro della scheda Filtri (48 dB/ott = 4 biquad)
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + EQC_MAX_USER * kUserSt + kExtra;
 const int kAmbN = 16384;
@@ -337,6 +337,8 @@ static void publish(eqc_engine *e) {
         p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, ra, 0.7);
         p.c[n++] = design(EQC_LOWSHELF, fs, 90, rb, 0.7);
         p.c[n++] = rb > 0 ? design_pass(EQC_HIGHPASS, fs, 22, 0.7071) : identity();
+        // Brillantezza 0.13.2: scaffale pulito sopra 9 kHz, fino a +3 dB (lineare, nessuna armonica)
+        p.c[n++] = design(EQC_HIGHSHELF, fs, 9000, d.exc_on ? 3.0 * std::fmax(0, std::fmin(1, d.exc)) : 0, 0.7);
     }
     for (int c = 0; c < 2; c++) p.dlyN[c] = std::max(0, std::min(kChN - 1, (int)std::lround(std::fmax(0, std::fmin(20, c ? d.delay_r_ms : d.delay_l_ms)) * fs / 1000)));
     p.swap = d.swap_lr ? 1 : 0;
@@ -360,7 +362,8 @@ static void publish(eqc_engine *e) {
     p.on[M_DESS] = d.dess_on && d.dess > 0; p.dThr = -20 - 20 * std::fmax(0, std::fmin(1, d.dess));
     p.dHP = design_pass(EQC_HIGHPASS, fs, 5500, 0.7071); p.dEnv = onepole(fs, 0.005); p.dRel = onepole(fs, 0.08);
     p.on[M_WARM] = d.warm_on && d.warm_db > 0; p.warmD = std::pow(10, std::fmax(0, std::fmin(12, d.warm_db)) / 20);
-    p.on[M_EXC] = d.exc_on && d.exc > 0; p.excA = 3.0 * std::fmax(0, std::fmin(1, d.exc)); p.exHP = design_pass(EQC_HIGHPASS, fs, 3500, 0.7071);
+    p.on[M_EXC] = false;   // 0.13.2: Brillantezza non genera piu' armoniche (dava distorsione): ora e' uno scaffale pulito
+    p.excA = 3.0 * std::fmax(0, std::fmin(1, d.exc)); p.exHP = design_pass(EQC_HIGHPASS, fs, 3500, 0.7071);
     p.on[M_PUNCH] = d.punch_on && d.punch > 0; p.puAmt = 0.6 * std::fmax(0, std::fmin(1, d.punch));
     p.puHP = design_pass(EQC_HIGHPASS, fs, 300, 0.7071); p.puF = onepole(fs, 0.005); p.puS = onepole(fs, 0.08); p.puG = onepole(fs, 0.003);
     p.conv = d.conv_on; p.convMix = std::fmax(0, std::fmin(1, d.conv_mix));
@@ -656,7 +659,8 @@ static double group_db(eqc_engine *e, int g, double f) {
         if (d.treble_on) s += mag_db(design(EQC_HIGHSHELF, fs, 10000, d.treble_db, 0.7), fs, f);
         { double ra = std::fmax(0, std::fmin(4, d.resp_air_db)), rb = std::fmax(0, std::fmin(4, d.resp_body_db));
           s += mag_db(design(EQC_HIGHSHELF, fs, 12000, ra, 0.7), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 90, rb, 0.7), fs, f);
-          if (rb > 0) s += mag_db(design_pass(EQC_HIGHPASS, fs, 22, 0.7071), fs, f); }
+          if (rb > 0) s += mag_db(design_pass(EQC_HIGHPASS, fs, 22, 0.7071), fs, f);
+          if (d.exc_on) s += mag_db(design(EQC_HIGHSHELF, fs, 9000, 3.0 * std::fmax(0, std::fmin(1, d.exc)), 0.7), fs, f); }
         if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
@@ -1210,7 +1214,7 @@ double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const fl
     sc->dsp = src->dsp;
     eqc_dsp &d = sc->dsp;
     d.elec_h2 = d.elec_h3 = 0; d.voice_on = 0; d.bmono_on = 0; d.bplus_on = 0; d.amb_on = 0; d.dess_on = 0; d.warm_on = 0;
-    d.exc_on = 0; d.punch_on = 0; d.conv_on = 0; d.comp_on = 0; d.agc_on = 0; d.xfeed_on = 0; d.width_on = 0; d.bal_on = 0;
+    d.punch_on = 0; d.conv_on = 0; d.comp_on = 0; d.agc_on = 0; d.xfeed_on = 0; d.width_on = 0; d.bal_on = 0;
     d.lin_on = 0; d.dyn_n = 0; d.align_on = 0; d.ms_mode = 0; d.lim_comp = 0; d.dither_bits = 0; d.ceiling_db = 99;
     d.delay_l_ms = d.delay_r_ms = 0; d.swap_lr = 0;
     sc->limType = EQC_LIM_OFF;

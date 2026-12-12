@@ -342,7 +342,7 @@ final class DSPPanel: FlippedView {
             ("Colore", [
                 Row(title: "Calore", help: "saturazione morbida tipo valvola", kind: .slider(0, 12, Self.db),
                     get: { ($0.warmOn, $0.warmDb) }, set: { s, on, v in if let on = on { s.warmOn = on } else { s.warmDb = (v * 2).rounded() / 2 } }),
-                Row(title: "Brillantezza", help: "alti più vivi senza alzarli", kind: .slider(0, 1, Self.pct),
+                Row(title: "Brillantezza", help: "alti più aperti, pulito", kind: .slider(0, 1, Self.pct),
                     get: { ($0.excOn, $0.exc) }, set: { s, on, v in if let on = on { s.excOn = on } else { s.exc = v } }),
                 Row(title: "Bassi+", help: "bassi suggeriti a cuffie piccole", kind: .slider(0, 1, Self.pct),
                     get: { ($0.bplusOn, $0.bplus) }, set: { s, on, v in if let on = on { s.bplusOn = on } else { s.bplus = v } }),
@@ -422,7 +422,7 @@ final class DSPPanel: FlippedView {
         "Punch": "Attacchi di batteria e corde più netti.",
         "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
         "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
-        "Brillantezza": "Armoniche delicate negli alti, senza alzarli.",
+        "Brillantezza": "Alti più vivi e aperti sopra 9 kHz (fino a +3 dB), pulito: nessuna distorsione.",
         "Bassi+": "Armoniche dei bassi: si sentono anche su cuffie piccole.",
         "Elettronica": "Il carattere di un pre e di un finale (ispirato, non misurato).",
         "Casse in cuffia": "Il carattere di una cassa nota, con stanza e larghezza.",

@@ -228,6 +228,21 @@ int main() {
         CHECK(hr <= -3.5, "Respiro col tetto a 0 dB: il motore abbassa di %.2f dB, niente clip", hr);
         eqc_destroy(e);
     }
+    {   // 0.13.2 Brillantezza pulita: nessuna armonica, solo +3 dB sopra 9 kHz
+        eqc_engine *e = eqc_create(FS), *sc = eqc_create(FS);
+        eqc_dsp d; std::memset(&d, 0, sizeof(d)); d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.ceiling_db = 99;
+        d.exc_on = 1; d.exc = 1; eqc_set_dsp(e, &d); eqc_set_limiter(e, EQC_LIM_OFF, 0);
+        const int N = 8192; V src(N);
+        for (int i = 0; i < N; i++) src[i] = (float)(0.7 * sin(2 * M_PI * 5000 * i / FS) + 0.2 * sin(2 * M_PI * 300 * i / FS));
+        V L(3 * N), R(3 * N); for (int i = 0; i < 3 * N; i++) L[i] = R[i] = src[i % N];
+        run(e, L, R);
+        V in(src.begin(), src.end()), out(L.begin() + 2 * N, L.end());
+        int lag = -1; double pct = eqc_distortion(sc, e, in.data(), out.data(), N, &lag);
+        double c18 = resp(e, 18000, EQC_GROUP_DSP), c1k = resp(e, 1000, EQC_GROUP_DSP);
+        CHECK(pct >= 0 && pct < 0.05, "Brillantezza al 100%% con segnale forte (-3 dB): distorsione aggiunta %.4f%%", pct);
+        CHECK(c18 > 2.5 && c18 < 3.2 && fabs(c1k) < 0.2, "Brillantezza: 18 kHz %+.2f dB, 1 kHz %+.2f dB", c18, c1k);
+        eqc_destroy(e); eqc_destroy(sc);
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }

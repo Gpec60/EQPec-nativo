@@ -633,6 +633,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ("De-esser", \.dessOn, \.dess, 0.02), ("EQ dinamico", \.dynOn, \.dynRange, 0.2), ("Brillantezza", \.excOn, \.exc, 0.02),
         ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1)]
     var advDSP: Bool { d.bool(forKey: "advisorDSP") }
+    /// funzioni che non vuoi far toccare al Consigliere (caselle nel box): non le accende mai
+    lazy var advExcluded: Set<String> = Set(d.stringArray(forKey: "advExcluded") ?? [])
+    func advisorAllow(_ name: String, _ on: Bool) {
+        if on { advExcluded.remove(name) } else {
+            advExcluded.insert(name)
+            if advOwned.contains(name) { advRelease(name); saveAdvOwned(); applyDSP(); refreshCurve() }
+        }
+        d.set(Array(advExcluded), forKey: "advExcluded")
+        Log.write("consigliere DSP: \(name) \(on ? "permessa" : "esclusa")")
+        showAdvisorDSP()
+    }
     lazy var advOwned: Set<String> = Set(d.stringArray(forKey: "advOwned") ?? [])
     lazy var advBackup: DSPSetup? = d.data(forKey: "advBackup").flatMap { try? JSONDecoder().decode(DSPSetup.self, from: $0) }
     func saveAdvOwned() {
@@ -645,12 +656,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for (name, on, val, step) in Self.advMods {
             let target = r.dsp[name] ?? 0
             if advOwned.contains(name) {
-                if !cur.dsp[keyPath: on] { advOwned.remove(name); changed = true; continue }   // l'hai spenta tu: e' tua
+                if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)
+                    advOwned.remove(name); advExcluded.insert(name); d.set(Array(advExcluded), forKey: "advExcluded"); changed = true; continue }
+                if advExcluded.contains(name) { advRelease(name); changed = true; continue }
                 let v = cur.dsp[keyPath: val]
                 var nv = v + max(-step, min(step, target - v)); if abs(nv - target) < step * 0.5 { nv = target }
                 if abs(nv - v) > 1e-9 { cur.dsp[keyPath: val] = nv; changed = true }
                 if target <= 0 && nv <= 1e-6 { advRelease(name); changed = true; Log.write("consigliere DSP: spegne \(name)") }
-            } else if target > 0 && !cur.dsp[keyPath: on] {   // accesa da te: non si tocca
+            } else if target > 0 && !cur.dsp[keyPath: on] && !advExcluded.contains(name) {   // accesa da te o esclusa: non si tocca
                 if advBackup == nil { advBackup = cur.dsp }
                 advOwned.insert(name)
                 cur.dsp[keyPath: on] = true; cur.dsp[keyPath: val] = 0
@@ -700,7 +713,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
         else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi Automatico per farlo lavorare" }
         else { line = "accese dal Consigliere: " + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
-        filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty)
+        filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded))
     }
 
     func advisorAccept() {
@@ -797,7 +810,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if dsp.warmOn { causes.append("Calore") }
         if dsp.elecOn && (dsp.elecPre >= 0 || dsp.elecFin >= 0) { causes.append("Elettronica (armoniche volute)") }
         if dsp.bplusOn { causes.append("Bassi+") }
-        if dsp.excOn { causes.append("Brillantezza") }
         if dsp.punchOn { causes.append("Punch") }
         if cur.limType == 3 || cur.limType == 4 { causes.append(cur.limType == 3 ? "limitatore Valvolare" : "limitatore Nastro") }
         if !powered { lines.append("EQPec è spento: nessuna aggiunta."); comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return }
@@ -2214,9 +2226,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(tabSeg, 32, 102, 352, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
-            put(m, 392 + CGFloat(i) * 90, 102, 86, 22)
+            put(m, 392 + CGFloat(i) * 80, 102, 76, 22)
         }
-        put(trackLabel, 664, 105, 84, 18)
+        put(trackLabel, 634, 105, 112, 18)
         for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
                                    ("⏭", #selector(musicNext), "Brano successivo (app Musica)")].enumerated() {
             let b = NSButton(title: "", target: self, action: sel)
@@ -2279,6 +2291,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onSavePreset = { [weak self] in self?.savePreset() }
         filtersPanel.onDSP = { [weak self] on in self?.advisorSetDSP(on) }
         filtersPanel.onRestoreDSP = { [weak self] in self?.advisorRestoreDSP() }
+        filtersPanel.onAllow = { [weak self] n, on in self?.advisorAllow(n, on) }
         showAdvisorDSP()
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
