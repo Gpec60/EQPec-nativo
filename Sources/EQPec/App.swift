@@ -66,6 +66,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var advScene = UserDefaults.standard.integer(forKey: "advisorScene2")
     var advSaveTicks = 0
     var lastGenre = "", lastTrack = "", lastAlbum = ""
+    var slNote = ""
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -546,6 +547,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     var c = filters.map { $0.c }
                     eqc_set_param(tmp, &c, Int32(c.count), 0)
                     pre = -max(0, eqc_peak_gain(tmp))
+                    // perche' il volume scende: il punto piu' alto della curva combinata
+                    let fr: [Double] = (0..<121).map { 20 * pow(1000, Double($0) / 120) }
+                    var o = [Double](repeating: 0, count: fr.count)
+                    eqc_response(tmp, fr, &o, Int32(o.count))
+                    if let m = o.indices.max(by: { o[$0] < o[$1] }), pre < -0.05 {
+                        slNote = String(format: "abbassa %.1f dB: la curva sale di %.1f dB a %@, così non distorce", -pre, o[m], DSPPanel.hz(fr[m])).replacingOccurrences(of: ".", with: ",")
+                    } else { slNote = "" }
                     eqc_destroy(tmp)
                 }
             } else {
@@ -672,6 +680,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ln["EQ dinamico"] = r < -0.05 ? "adesso abbassa " + f(r) + " dB" : "adesso fermo (sotto la soglia)"
         }
         let hr = eqc_headroom_db(audio.dsp)
+        if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
         ln["Tetto volume"] = hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
