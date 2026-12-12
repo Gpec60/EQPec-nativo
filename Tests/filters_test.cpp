@@ -203,6 +203,18 @@ int main() {
             eqc_destroy(e); eqc_destroy(sc);
         }
     }
+    {   // diagnosi in Bypass: uscita = brano (anche col volume software), riferimento piatto -> ~0%
+        const int N = 8192;
+        V in(N), out(N);
+        for (int i = 0; i < N; i++) { in[i] = (float)(0.3 * sin(2 * M_PI * 220 * i / FS) + 0.2 * sin(2 * M_PI * 3100 * i / FS)); out[i] = 0.25f * in[i]; }
+        eqc_engine *e = eqc_create(FS), *sc = eqc_create(FS);
+        double g[EQC_BANDS] = {0}; g[3] = 6; g[25] = -6; eqc_set_graphic(e, g);
+        eqc_filter pk = {EQC_PEAK, 3000, -6, 1, 1}; eqc_set_param(e, &pk, 1, -3);
+        eqc_set_bypass(e, 1);
+        int lag = -1; double pct = eqc_distortion(sc, e, in.data(), out.data(), N, &lag);
+        CHECK(pct >= 0 && pct < 0.01, "diagnosi in Bypass (curva cuffia caricata, volume 25%%): %.4f%% (ritardo %d)", pct, lag);
+        eqc_destroy(e); eqc_destroy(sc);
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\nTutte le prove dei Filtri passate\n", fails);
     return fails ? 1 : 0;
 }

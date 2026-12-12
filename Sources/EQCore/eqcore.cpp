@@ -1207,7 +1207,8 @@ double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const fl
     set_scale(sc); compensate(sc); publish(sc);
     reset_state(sc);
     std::vector<float> y(in, in + n), y2(in, in + n);
-    for (int i = 0; i < n; i += 256) { int m = std::min(256, n - i); eqc_process(sc, &y[i], &y2[i], &y[i], &y2[i], m); }
+    // in Bypass il riferimento e' il brano stesso (curva piatta): non si filtra
+    if (!src->bypass) for (int i = 0; i < n; i += 256) { int m = std::min(256, n - i); eqc_process(sc, &y[i], &y2[i], &y[i], &y2[i], m); }
     reset_state(sc);
     // allineamento: il ritardo con la correlazione piu' alta (0..1024), sulla seconda meta' (i filtri si sono assestati)
     const int a = (n * 3) / 4, maxLag = std::min(1024, a - 1);

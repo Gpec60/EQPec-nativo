@@ -24,7 +24,18 @@ final class CompareView: FlippedView {
             guard v.count == freqs.count, v.count > 1 else { return }
             let p = NSBezierPath(); p.lineWidth = w
             if dash { p.setLineDash([4, 3], count: 2, phase: 0) }
-            for (i, f) in freqs.enumerated() { let pt = NSPoint(x: x(f), y: y(v[i])); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
+            // curva morbida (Catmull-Rom centripeta semplice): passa esattamente per i valori misurati, senza spigoli
+            let pts = freqs.indices.map { NSPoint(x: x(freqs[$0]), y: y(v[$0])) }
+            p.move(to: pts[0])
+            for i in 0..<(pts.count - 1) {
+                let p0 = pts[max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(pts.count - 1, i + 2)]
+                var c1 = NSPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+                var c2 = NSPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+                // niente rimbalzi oltre i punti vicini
+                let lo = min(p1.y, p2.y), hi = max(p1.y, p2.y)
+                c1.y = max(lo, min(hi, c1.y)); c2.y = max(lo, min(hi, c2.y))
+                p.curve(to: p2, controlPoint1: c1, controlPoint2: c2)
+            }
             c.setStroke(); p.stroke()
         }
         line(inDb, ys, Self.inColor, 1.4)

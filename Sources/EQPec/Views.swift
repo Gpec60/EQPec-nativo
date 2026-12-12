@@ -467,8 +467,84 @@ final class MeterView: FlippedView {
 }
 
 /// Etichetta semplice.
+/// Etichetta che non taglia il testo: se non entra va a capo (se c'e' altezza per piu' righe),
+/// poi rimpicciolisce il carattere fino al 78%; se ancora non basta, il testo intero e' nel suggerimento (tooltip).
+final class FitTextField: NSTextField {
+    private var baseFont: NSFont?
+    private var fitting = false
+    private var autoTip: String?
+    override var font: NSFont? { didSet { if !fitting { baseFont = font; refit() } } }
+    override var stringValue: String { didSet { refit() } }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); refit() }
+
+    static func lineHeight(_ f: NSFont) -> CGFloat { ceil(f.ascender - f.descender + f.leading) }
+
+    func refit() {
+        guard !fitting, let base = baseFont, bounds.width > 8, bounds.height > 4 else { return }
+        fitting = true; defer { fitting = false }
+        let text = stringValue
+        let avail = bounds.width - 5
+        let lines = max(1, Int(floor(bounds.height / Self.lineHeight(base))))
+        func fits(_ f: NSFont) -> Bool {
+            let parts = text.components(separatedBy: "\n")
+            if lines == 1 || parts.count >= lines && parts.count > 1 {
+                if parts.count > lines { return false }
+                return parts.allSatisfy { ($0 as NSString).size(withAttributes: [.font: f]).width <= avail }
+            }
+            let r = (text as NSString).boundingRect(with: NSSize(width: avail, height: 1e5), options: [.usesLineFragmentOrigin], attributes: [.font: f])
+            return ceil(r.height) <= bounds.height + 1
+        }
+        if lines > 1 {   // c'e' posto per piu' righe: si va a capo
+            cell?.wraps = true; cell?.truncatesLastVisibleLine = true
+            lineBreakMode = .byWordWrapping
+            if maximumNumberOfLines == 1 { maximumNumberOfLines = 0 }
+        }
+        var f = base
+        if !fits(base) {
+            for k in [0.94, 0.88, 0.83, 0.78] {
+                f = NSFont(descriptor: base.fontDescriptor, size: (base.pointSize * CGFloat(k) * 2).rounded() / 2) ?? base
+                if fits(f) { break }
+            }
+        }
+        if font != f { font = f }
+        let cut = !fits(f)
+        if cut, toolTip == nil || toolTip == autoTip { autoTip = text; toolTip = text }
+        else if !cut, toolTip != nil, toolTip == autoTip { toolTip = nil; autoTip = nil }
+    }
+    /// testo che resta tagliato anche col carattere piu' piccolo (per la prova automatica)
+    var isCut: Bool { guard let f = font else { return false }
+        let w = stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? 0
+        let lines = max(1, Int(floor(bounds.height / Self.lineHeight(f))))
+        if lines == 1 { return w > bounds.width - 5 }
+        let r = (stringValue as NSString).boundingRect(with: NSSize(width: bounds.width - 5, height: 1e5), options: [.usesLineFragmentOrigin], attributes: [.font: f])
+        return ceil(r.height) > bounds.height + 1 }
+}
+
+/// Testi tagliati nella finestra (etichette, menu a tendina, pulsanti): per la prova automatica e i suggerimenti.
+func cutTexts(in v: NSView, _ out: inout [String]) {
+    if v.isHidden { return }
+    if let t = v as? FitTextField { if t.isCut && !t.stringValue.isEmpty { out.append("etichetta «\(t.stringValue)» \(Int(t.frame.width))x\(Int(t.frame.height))") } }
+    else if let t = v as? NSTextField, !t.isEditable, let f = t.font, !t.stringValue.isEmpty {
+        let w = t.stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? 0
+        if w > t.frame.width - 4 && t.frame.height < FitTextField.lineHeight(f) * 1.8 {
+            out.append("testo «\(t.stringValue)» \(Int(t.frame.width))")
+            if t.toolTip == nil { t.toolTip = t.stringValue }
+        }
+    } else if let b = v as? NSPopUpButton, let c = b.cell {
+        let need = c.cellSize.width
+        if need > b.frame.width + 1 { out.append("menu «\(b.titleOfSelectedItem ?? "")» \(Int(b.frame.width)) < \(Int(need))") }
+        b.toolTip = b.titleOfSelectedItem
+    } else if let b = v as? NSButton, let c = b.cell, !b.title.isEmpty {
+        if c.cellSize.width > b.frame.width + 1 {
+            out.append("pulsante «\(b.title)» \(Int(b.frame.width)) < \(Int(c.cellSize.width))")
+            if b.toolTip == nil { b.toolTip = b.title }
+        }
+    }
+    for s in v.subviews { cutTexts(in: s, &out) }
+}
+
 func label(_ s: String, _ size: CGFloat, _ color: NSColor = Theme.dim, weight: NSFont.Weight = .regular, align: NSTextAlignment = .left) -> NSTextField {
-    let t = NSTextField(labelWithString: s)
+    let t = FitTextField(labelWithString: s)
     t.font = Theme.font(size, weight)
     t.textColor = color
     t.alignment = align

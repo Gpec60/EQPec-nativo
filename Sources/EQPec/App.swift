@@ -76,6 +76,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var lastGenre = "", lastTrack = "", lastAlbum = ""
     var slNote = ""
     var lastPre = 0.0
+    var tickCount2 = 0
     let levelTotal = label("", 10, Theme.dim, align: .center)
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
@@ -129,6 +130,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationDidFinishLaunching(_ n: Notification) {
         startedAtLogin = CommandLine.arguments.contains("--login")
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot") {   // prova automatica: foto delle schede, senza audio
+            let dir = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : "/tmp/eqpec-shots"
+            snapshot(dir); return
+        }
         loadState()
         buildMenu()
         buildWindow()
@@ -163,6 +168,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
     var signalSource: DispatchSourceSignal?
+
+    /// Foto di ogni scheda (PNG) e elenco dei testi tagliati: usata da GitHub Actions.
+    func snapshot(_ dir: String) {
+        loadState(); powered = false
+        buildMenu(); buildWindow(); applySetup()
+        window.center(); window.orderFrontRegardless()
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+            let names = ["bande", "dsp", "filtri", "impianto", "confronto"]
+            var report: [String] = []
+            func shot(_ v: NSView, _ name: String) {
+                v.layoutSubtreeIfNeeded(); v.display()
+                guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+            }
+            for k in 0..<names.count {
+                showTab(k)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                var cut: [String] = []
+                cutTexts(in: window.contentView!, &cut)
+                if k == 1, let doc = dspScroll.documentView { cutTexts(in: doc, &cut); shot(doc, "dsp-tutto") }
+                report += cut.map { "\(names[k]): \($0)" }
+                shot(window.contentView!, names[k])
+            }
+            let uniq = Array(NSOrderedSet(array: report)) as! [String]
+            print("testi tagliati: \(uniq.count)"); uniq.forEach { print("  " + $0) }
+            try? uniq.joined(separator: "\n").write(toFile: dir + "/tagliati.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+    }
 
     func askMicrophoneThenStart() {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -367,7 +403,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func toggleBypass() {
         bypass.toggle()
-        eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
+        eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
         refreshPower()
     }
 
@@ -401,7 +437,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_graphic(audio.dsp, cur.gains)
         applyParam()
         eqc_set_level(audio.dsp, cur.level)
-        eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
+        eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
         eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
         applyDSP()
         applyFilters()
@@ -545,7 +581,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let v = comparePanel.view
         v.freqs = fr; v.inDb = a; v.outDb = b
         v.diff = zip(b, a).map { max(-30, min(30, $0 - $1)) }
-        v.expected = ex.map { $0 + lvl - ge }
+        v.expected = (bypass || !powered) ? ex.map { _ in 0 } : ex.map { $0 + lvl - ge }   // in Bypass la curva applicata e' piatta
         v.needsDisplay = true
         func avg(_ lo: Double, _ hi: Double) -> Double? {
             let idx = fr.indices.filter { fr[$0] >= lo && fr[$0] < hi && a[$0] > -85 }
@@ -593,6 +629,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if dsp.excOn { causes.append("Brillantezza") }
         if dsp.punchOn { causes.append("Punch") }
         if cur.limType == 3 || cur.limType == 4 { causes.append(cur.limType == 3 ? "limitatore Valvolare" : "limitatore Nastro") }
+        if !powered { lines.append("EQPec è spento: nessuna aggiunta."); comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return }
+        if bypass {
+            lines.append(added < 0.3 ? "EQPec in Bypass: nessuna aggiunta (\(pct)%). Se senti distorsione, è nel brano o dopo EQPec."
+                                     : "EQPec in Bypass: differenza \(pct)% fra ingresso e uscita (controlla il registro: possibili buchi del ponte).")
+            if m < 0 { lines.append("Misura in attesa: serve musica (adesso c'è silenzio).") }
+            comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return
+        }
         lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Possibili cause: " + causes.joined(separator: ", ") + "."))
         let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
                       (dsp.compOn, "Compressore"), (dsp.agcOn, "Livello intelligente"), (dsp.balOn, "Bilanciamento"), (dsp.voiceOn, "Voce"),
@@ -1610,6 +1653,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func tick() {
+        tickCount2 += 1
+        if tickCount2 % 4 == 0, window.isVisible, let cv = window.contentView { var c: [String] = []; cutTexts(in: cv, &c) }   // suggerimenti col testo intero
         eqc_housekeeping(audio.dsp)
         tickAutomatic()
         var nanCount: UInt = 0
