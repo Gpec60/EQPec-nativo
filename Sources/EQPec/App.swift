@@ -347,7 +347,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             d.set(false, forKey: "advisorDSP"); d.set(false, forKey: "advAll")
             // 0.13.7: ritardo Bluetooth e Sincronia video
             showTab(0); RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            latencyLabel.stringValue = "EQPec 22 ms"; latencyDetail.stringValue = "BT dichiarato 191 · video +40"
+            latencyLabel.stringValue = "EQPec 22 ms"; latencyDetail.stringValue = "BT 191 · video +40"
             statusLabel.stringValue = "In funzione · ingresso 48 kHz → 48 kHz · 32 bit float (Bluetooth) · nessun fermo"
             shot(window.contentView!, "bande-bluetooth")
             showSync(syncButton); syncSlider.doubleValue = 40; syncValue.stringValue = "+40 ms"
@@ -452,15 +452,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let syncPopover = NSPopover()
     let syncButton = NSButton(title: "", target: nil, action: nil)
     let syncSlider = NSSlider(value: 0, minValue: -200, maxValue: 400, target: nil, action: nil)
-    let syncValue = label("", 12, Theme.text)
+    let syncValue = label("", 12, .labelColor)
     @objc func showSync(_ b: NSButton) {
         if syncPopover.contentViewController == nil {
             let v = FlippedView(frame: NSRect(x: 0, y: 0, width: 320, height: 132))
-            let t = label("Sincronia video", 13, Theme.text); t.frame = NSRect(x: 14, y: 10, width: 200, height: 18); v.addSubview(t)
+            let t = label("Sincronia video", 13, .labelColor); t.frame = NSRect(x: 14, y: 10, width: 200, height: 18); v.addSubview(t)
             syncValue.frame = NSRect(x: 220, y: 10, width: 86, height: 18); syncValue.alignment = .right; v.addSubview(syncValue)
             syncSlider.frame = NSRect(x: 12, y: 34, width: 296, height: 22); syncSlider.target = self; syncSlider.action = #selector(syncMoved(_:))
             syncSlider.isContinuous = true; syncSlider.numberOfTickMarks = 13; v.addSubview(syncSlider)
-            let h = label("Se nei video la voce arriva dopo le labbra, sposta a destra (+): il Mac ritarda un po' le immagini. Vale per questa uscita. Dopo un cambio riavvia il video.", 10, Theme.dim)
+            let h = label("Se nei video la voce arriva dopo le labbra, sposta a destra (+): il Mac ritarda un po' le immagini. Vale per questa uscita. Dopo un cambio riavvia il video.", 10, .secondaryLabelColor)
             h.frame = NSRect(x: 14, y: 62, width: 292, height: 44); h.maximumNumberOfLines = 3; h.lineBreakMode = .byWordWrapping; v.addSubview(h)
             let z = NSButton(title: "Azzera", target: self, action: #selector(syncZero)); z.bezelStyle = .rounded; z.controlSize = .small
             z.frame = NSRect(x: 236, y: 104, width: 74, height: 22); v.addSubview(z)
@@ -2302,7 +2302,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let bt = audio.output?.isBluetooth ?? false
         latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
         let vs = videoSync == 0 ? "" : " · video " + String(format: "%+.0f", videoSync).replacingOccurrences(of: "-", with: "−")
-        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) + vs : String(format: "EQPec %.0f + uscita %.0f", lp.ours, lp.device) + vs) : ""
+        latencyDetail.stringValue = audio.running ? (bt ? (vs.isEmpty ? String(format: "BT dichiarato %.0f", lp.device) : String(format: "BT %.0f", lp.device) + vs)
+            : (vs.isEmpty ? String(format: "EQPec %.0f + uscita %.0f", lp.ours, lp.device) : String(format: "%.0f + %.0f", lp.ours, lp.device) + vs)) : ""
         let si = audio.splitInfo()
         latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, coda, anticipo del limitatore) è calcolato. Quello dell'uscita è il valore che il Mac dichiara per la cuffia: con il Bluetooth è il codec, uguale con ogni app."
             + (audio.split ? String(format: " Bluetooth: ponte e cuffia separati, coda %.0f campioni, correzione orologio %+.0f ppm%@.", si.fill, si.ppm, si.under > 0 ? ", vuoti \(si.under)" : "") : "")
