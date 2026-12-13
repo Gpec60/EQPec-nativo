@@ -107,12 +107,20 @@ final class GraphView: FlippedView {
     var freqs: [Double] { Axis.points(220) }
     var response: [Double] = [] {
         didSet {
-            let m = response.map { abs($0) }.max() ?? 0   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
+            let m = max(0, response.max() ?? 0)   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
             if m > 11 && range < 24 { range = 24 } else if m < 9 && range > 12 { range = 12 }
+            // 0.13.3 sotto: fino a -48 dB, cosi' un taglio forte (passa-alto) si vede tutto invece di fermarsi sul bordo
+            let lo = max(0, -(response.min() ?? 0))
+            let want = lo > 23 ? 48.0 : lo > 11 ? 24.0 : 12.0
+            low = max(range, want)
             needsDisplay = true
         }
     }
     var range = 12.0 { didSet { needsDisplay = true } }
+    /// parte sotto lo zero (puo' essere piu' profonda della parte sopra)
+    var low = 12.0 { didSet { needsDisplay = true } }
+    /// chi taglia di piu' nel punto piu' basso (es. "Filtri: Passa-alto 80 Hz, dal preset «AirPods»")
+    var cutBy = "" { didSet { needsDisplay = true } }
     var caption = "somma di tutto"
     var dimmed = false { didSet { needsDisplay = true } }
     var softSpectrum = false
@@ -123,12 +131,15 @@ final class GraphView: FlippedView {
     static let orange = Theme.c(232, 132, 42)
 
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
-    private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / CGFloat(2 * range) }
+    private func y(_ g: Double) -> CGFloat {
+        let h = bounds.height - 30, top = 15.0
+        return CGFloat(top) + CGFloat(range - g) * h / CGFloat(range + low)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         Theme.panel.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        for g in [-range, -range / 2, 0, range / 2, range] {
+        for g in [-low, -low / 2, 0, range / 2, range] {
             (g == 0 ? Theme.c(70, 72, 78) : Theme.line).setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: 14, y: y(g))); p.line(to: NSPoint(x: bounds.width - 14, y: y(g))); p.lineWidth = 1; p.stroke()
             Theme.draw(g == 0 ? "0" : String(format: "%+.0f", g), at: NSPoint(x: 8, y: y(g) - 7), size: 9, align: .left)
@@ -177,7 +188,7 @@ final class GraphView: FlippedView {
         guard response.count == freqs.count else { return }
         let path = NSBezierPath()
         for (i, f) in freqs.enumerated() {
-            let pt = NSPoint(x: x(f), y: y(max(-range - 1, min(range + 1, response[i]))))
+            let pt = NSPoint(x: x(f), y: y(max(-low - 1, min(range + 1, response[i]))))
             i == 0 ? path.move(to: pt) : path.line(to: pt)
         }
         path.lineWidth = 2
@@ -196,7 +207,8 @@ final class GraphView: FlippedView {
             let bottom = String(format: "%+.1f", lo.element)
             var t = caption + ": picco " + top + " dB a " + fq(freqs[hi.offset])
             t += " · minimo " + bottom + " dB"
-            if range > 12 { t += " · scala ±" + String(Int(range)) + " dB" }
+            if lo.element < -3 { t += " a " + fq(freqs[lo.offset]) + (cutBy.isEmpty ? "" : " (" + cutBy + ")") }
+            if range > 12 || low > 12 { t += " · scala " + (range == low ? "±" + String(Int(range)) : "+" + String(Int(range)) + "/−" + String(Int(low))) + " dB" }
             t = t.replacingOccurrences(of: "-", with: "−")
             Theme.draw(t, at: NSPoint(x: 24, y: 16), size: 9, align: .left)
         }

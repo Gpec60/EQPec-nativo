@@ -52,6 +52,7 @@ struct Setup: Codable, Equatable {
     var dsp = DSPSetup()
     var filters: [UserFilter] = []       // 0.11.0 scheda Filtri: i miei filtri
     var advisor: [UserFilter] = []       // 0.11.0 filtri del Consigliere (5 posti fissi, vuoto = nessuno)
+    var advFrom = ""                     // 0.13.3 da dove vengono: "" / "Consigliere" = lui, altrimenti "preset «nome»" ecc.
     static let flat = Setup()
     init() {}
     // le impostazioni salvate dalle versioni precedenti non hanno tutti i campi
@@ -69,6 +70,7 @@ struct Setup: Codable, Equatable {
         if let q = try c.decodeIfPresent([Double].self, forKey: .bandQ), q.count == 31 { bandQ = q }
         filters = (try? c.decodeIfPresent([UserFilter].self, forKey: .filters)) ?? []
         advisor = (try? c.decodeIfPresent([UserFilter].self, forKey: .advisor)) ?? []
+        advFrom = (try? c.decodeIfPresent(String.self, forKey: .advFrom)) ?? ""
         if let d = try c.decodeIfPresent(DSPSetup.self, forKey: .dsp) { dsp = d }
         else if presence != 0 { dsp.presOn = true; dsp.presDb = presence }   // 0.3.0: Presenza era un cursore a parte
     }

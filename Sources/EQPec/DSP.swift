@@ -141,7 +141,30 @@ enum DSPData {
             c.bass += a.bass * k * 4; c.bloom += a.bloom * k * 4; c.pres += a.pres * k * 4; c.air += a.air * k * 4
             c.zout += (a.zout ?? 0) * k
         }
+        // 0.13.3: le elettroniche molto pulite (transistor, DAC) cambiavano meno di 1 dB e 0,2%: non si sentivano.
+        // Minimo a Intensita' 100%: curva fino a 1,5 dB e armoniche 0,4% in tutto (la forma resta la loro).
+        let span = [c.bass, c.bloom, c.pres, c.air].map { abs($0) }.max() ?? 0
+        if span > 0.01 && span < 1.5 { let m = 1.5 / span; c.bass *= m; c.bloom *= m; c.pres *= m; c.air *= m }
+        let ht = c.h2 + c.h3
+        if ht > 0.001 && ht < 0.4 { let m = 0.4 / ht; c.h2 *= m; c.h3 *= m }
         return c
+    }
+    /// 0.13.3: le casse molto neutre (curva sotto ±2 dB) si sentivano poco: la loro forma sale fino a ±2 dB a Intensita' 100%.
+    static func spkScale(_ i: Int) -> Double {
+        guard i >= 0 && i < speakers.count else { return 1 }
+        let mx = speakers[i].bands.prefix(6).map { abs($0[2]) }.max() ?? 0
+        return mx > 0.01 && mx < 2 ? 2 / mx : 1
+    }
+    /// "Cosa fa adesso" per le casse: di quanto cambia la curva, con stanza, larghezza e crossfeed.
+    static func spkSummary(_ s: DSPSetup) -> String {
+        guard s.spkOn, s.spk >= 0, s.spk < speakers.count else { return "Nessuna cassa scelta" }
+        let g = speakers[s.spk].bands.prefix(6).map { $0[2] * s.spkAmount * spkScale(s.spk) }
+        func db(_ v: Double) -> String { String(format: "%+.1f", v).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+        var p = ["curva da \(db(min(0, g.min() ?? 0))) a \(db(max(0, g.max() ?? 0))) dB"]
+        if s.ambOn && s.amb > 0.01 { p.append("stanza \(Int((s.amb * 100).rounded()))%") }
+        if s.widthOn && abs(s.width - 1) > 0.01 { p.append("larghezza \(Int((s.width * 100).rounded()))%") }
+        if s.xfeedOn { p.append("crossfeed " + ["leggero", "medio", "forte"][max(0, min(2, s.xfeedLevel))]) }
+        return "Adesso: " + p.joined(separator: " · ")
     }
     /// "Cosa fa adesso", con l'intensita' scelta.
     static func elecSummary(_ s: DSPSetup) -> String {
@@ -188,8 +211,9 @@ enum DSPData {
         d.elec_h2 = ec.h2; d.elec_h3 = ec.h3; d.elec_bass = ec.bass; d.elec_bloom = ec.bloom; d.elec_pres = ec.pres; d.elec_air = ec.air; d.elec_zout = ec.zout
         // casse in cuffia
         if s.spkOn && s.spk >= 0 && s.spk < speakers.count {
+            let sc = spkScale(s.spk)
             let b = speakers[s.spk].bands.prefix(6).map { v -> eqc_filter in
-                eqc_filter(type: Int32(v[0]), freq: v[1], gain: v[2] * s.spkAmount, q: v[3], enabled: 1)
+                eqc_filter(type: Int32(v[0]), freq: v[1], gain: v[2] * s.spkAmount * sc, q: v[3], enabled: 1)
             }
             var arr = b + [eqc_filter](repeating: eqc_filter(type: 0, freq: 1000, gain: 0, q: 1, enabled: 0), count: 6 - b.count)
             d.spk_on = 1; d.spk_n = Int32(b.count)
@@ -726,7 +750,8 @@ final class SpeakersPanel: FlippedView, NSTableViewDataSource, NSTableViewDelega
         elecCheck.state = setup.elecOn ? .on : .off
         swapCheck.state = setup.swapLR ? .on : .off
         selectCurrent()
-        note.stringValue = setup.spk >= 0 && setup.spk < DSPData.speakers.count ? name(of: setup.spk) : "Nessuna cassa scelta"
+        note.stringValue = DSPData.spkSummary(setup)
+        note.toolTip = setup.spk >= 0 && setup.spk < DSPData.speakers.count ? name(of: setup.spk) + "\n" + note.stringValue : nil
         let vals: [String: Double] = ["spkAmount": setup.spkAmount, "amb": setup.ambOn ? setup.amb : 0, "width": setup.widthOn ? setup.width : 1,
                                       "elecAmount": setup.elecAmount, "profAmount": setup.profAmount, "delayL": setup.delayL, "delayR": setup.delayR, "balance": setup.balOn ? setup.balance : 0]
         for (k, v) in vals { sliders[k]?.doubleValue = v }

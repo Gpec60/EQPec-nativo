@@ -188,6 +188,7 @@ struct eqc_engine {
     double gainNow;
     double mix;                // 1 = EQ, 0 = bypass
     double limGain;            // guadagno del limitatore (1 = non interviene)
+    double nightEnv, nightGain, nightLv;  // 0.13.3 limitatore Notte: livello medio e guadagno lento
     // true-peak: ritardo di anticipo e minimi richiesti
     double dly[2][kLA], ddry[2][kLA], need[kLA];
     int lpos;
@@ -475,7 +476,7 @@ static void reset_state(eqc_engine *e) {
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0;
-    e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
+    e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1; e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200;
     e->compEnv = -120; std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
     e->limGain = 1; e->limHold = 0; std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
@@ -528,7 +529,7 @@ eqc_engine *eqc_create(double fs) {
     for (double &v : e->need) v = 1;
     std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3; e->dsp.ceiling_db = 99; e->headroom = 0;   // senza eqc_set_dsp: nessun tetto (compatibile)
     e->compEnv = -120; e->compMin.store(1.f); std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
-    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
+    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
     e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.dlyN[0] = e->cur.dlyN[1] = 0; e->cur.swap = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
     // Studio
     e->lin.init(&e->fft); e->linCur = nullptr; e->linPending.store(nullptr); e->linRetired.store(nullptr);
@@ -612,7 +613,7 @@ void eqc_set_user(eqc_engine *e, const eqc_ufilter *f, int n) {
 }
 void eqc_set_level(eqc_engine *e, double db) { e->level = std::fmax(-60, std::fmin(12, db)); publish(e); }
 void eqc_set_limiter(eqc_engine *e, int type, double thr) {
-    e->limType = (type >= 0 && type <= 4) ? type : EQC_LIM_SOFT;
+    e->limType = (type >= 0 && type <= 7) ? type : EQC_LIM_SOFT;
     e->limThr = std::fmax(-12, std::fmin(0, thr));
     publish(e);
 }
@@ -782,8 +783,12 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double mixTarget = p.bypass ? 0.0 : 1.0;
     const double mixStep = 1.0 / (0.015 * e->fs);      // dissolvenza bypass 15 ms
     const double gainCoef = 1.0 - std::exp(-1.0 / (0.010 * e->fs));
-    const double relCoef = 1.0 - std::exp(-1.0 / (0.300 * e->fs));   // rilascio lento: niente salti di timbro
-    const int holdN = (int)(0.030 * e->fs);
+    const int lt0 = e->lastType;
+    const double relS = lt0 == EQC_LIM_SLOW ? 1.5 : lt0 == EQC_LIM_DENSE ? 0.060 : 0.300;
+    const double relCoef = 1.0 - std::exp(-1.0 / (relS * e->fs));   // rilascio lento: niente salti di timbro
+    const int holdN = (int)((lt0 == EQC_LIM_SLOW ? 0.100 : lt0 == EQC_LIM_DENSE ? 0.005 : 0.030) * e->fs);
+    const double nAtk = 1.0 - std::exp(-1.0 / (0.050 * e->fs)), nRel = 1.0 - std::exp(-1.0 / (0.600 * e->fs));
+    const double nGc = 1.0 - std::exp(-1.0 / (0.150 * e->fs));
     const double smCoef = 1.0 - std::exp(-1.0 / (0.008 * e->fs));   // ~8 ms
     const double limFStep = 1.0 / (0.006 * e->fs);                   // ~6 ms
     const float *in[2] = {inL, inR};
@@ -1085,11 +1090,12 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->limFade -= limFStep;
             if (e->limFade <= 0) {
                 e->lastType = p.limType; e->limGain = 1;
-                e->limFade = p.limType == EQC_LIM_TRUEPEAK ? -(double)kLA * limFStep : 0.0;   // true-peak: aspetta che l'anticipo si riempia
+                e->limFade = (p.limType == EQC_LIM_TRUEPEAK || p.limType >= EQC_LIM_SLOW) ? -(double)kLA * limFStep : 0.0;   // true-peak: aspetta che l'anticipo si riempia
                 std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry));
                 for (double &v : e->need) v = 1;
                 for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1;
                 e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
+                e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200;
             }
         } else if (e->limFade < 1) e->limFade = std::fmin(1.0, e->limFade + limFStep);
         const int lt = e->lastType;
@@ -1115,7 +1121,19 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 ys[ch] = y * ceil;
             }
         }
-        if (lt == EQC_LIM_TRUEPEAK) {
+        if (lt == EQC_LIM_NIGHT) {   // Notte: livello medio (50 ms su, 600 ms giu'), 3:1 sopra soglia-15 dB, guadagno liscio
+            double ms = 0.5 * (xs[0] * xs[0] + xs[1] * xs[1]);
+            e->nightEnv += (ms - e->nightEnv) * nAtk;   // media di potenza (50 ms)
+            double lvNow = 10 * std::log10(e->nightEnv * 2 + 1e-20);
+            // livello in dB: sale subito, scende piano (600 ms) ma in dB, cosi' dopo un forte non resta basso a lungo
+            e->nightLv = lvNow > e->nightLv ? lvNow : e->nightLv + (lvNow - e->nightLv) * nRel;
+            double lv = e->nightLv, knee = 20 * std::log10(ceil) - 15;
+            double gdb = lv > knee ? -(lv - knee) * (1 - 1.0 / 3) : 0;
+            double gt = std::pow(10.0, std::fmax(-12.0, gdb) / 20);
+            e->nightGain += (gt - e->nightGain) * nGc;
+            xs[0] *= e->nightGain; xs[1] *= e->nightGain;
+        }
+        if (lt == EQC_LIM_TRUEPEAK || lt >= EQC_LIM_SLOW) {
             // stima del picco vero (anche fra un campione e l'altro) e anticipo di kLA campioni
             double tp = 0;
             for (int ch = 0; ch < 2; ch++) {   // sovracampionamento x8 (interpolatore a 192 coefficienti): picchi fra i campioni
@@ -1162,8 +1180,9 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         } else {
             e->limGain = 1.0;
         }
+        const double gNow = e->limGain * (lt == EQC_LIM_NIGHT ? e->nightGain : 1.0);
         if (e->limGain < 0.999) clipped++;
-        if (e->limGain < minLim) minLim = e->limGain;
+        if (gNow < minLim) minLim = gNow;
         if (lcActive) { for (int ch = 0; ch < 2; ch++) { double k = bq(p.kwHS, e->lcZ[1][1][ch], bq(p.kwHP, e->lcZ[1][0][ch], ys[ch])); e->lcSsPost += 0.5 * k * k; } e->lcN++; }
         for (int ch = 0; ch < 2; ch++) {
             double x = ys[ch];

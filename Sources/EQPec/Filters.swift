@@ -269,7 +269,7 @@ final class Advisor {
         r.confident = c.choice > 0 || known != nil || (heard >= 10 && (soundScene != nil || voice))
         r.scene = Self.sceneNames[sc]
         r.why = src
-        if !r.confident { r.why += " · sto ancora ascoltando, Automatico aspetta" }
+        if !r.confident { r.why += " · sto ancora ascoltando, non cambio niente" }
         var t = Self.sceneTargets(sc)
         var notes: [String] = []
         // misure contro il tipico della scena (media lunga, ~15 s). I bassi contano anche quanto li alzano gia'
@@ -400,9 +400,14 @@ final class FiltersPanel: FlippedView {
     let advMeasure = label("", 10, Theme.accent)
     let advInUse = label("", 10, Theme.dim)
     let scenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    let autoCheck = NSButton(checkboxWithTitle: "Automatico", target: nil, action: nil)
-    let acceptButton = NSButton(title: "Accetta", target: nil, action: nil)
+    let advSwitch = NSSwitch()
+    let advState = label("", 11, Theme.text)
     let clearButton = NSButton(title: "Togli", target: nil, action: nil)
+    private var onlyWhenOn: [NSView] = []
+    static let advHOn: CGFloat = 208, advHOffBare: CGFloat = 32, advHOffUsed: CGFloat = 54
+    private(set) var advOn = false
+    private var advHasUsed = false
+    var advH: CGFloat { advOn ? Self.advHOn : (advHasUsed ? Self.advHOffUsed : Self.advHOffBare) }
 
     private func box(_ f: @escaping (Any) -> Void) -> ActionBox { let b = ActionBox(f); boxes.append(b); return b }
     private func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in p: NSView? = nil) { v.frame = NSRect(x: x, y: y, width: w, height: h); (p ?? self).addSubview(v) }
@@ -443,88 +448,106 @@ final class FiltersPanel: FlippedView {
         put(cgb, 668, 147, 96, 20); presetViews.append(cgb)
         emptyLabel.lineBreakMode = .byWordWrapping
         put(emptyLabel, 8, 156, 740, 16)
-        // Consigliere
+        // Consigliere (0.13.3): un solo interruttore. Spento = riquadro piccolo, nessuna proposta.
         advBox.radius = 10
-        put(advBox, 0, 338, 768, 198)
+        put(advBox, 0, 338, 768, Self.advHOn)
         let at = label("", 10, Theme.dim)
         at.attributedStringValue = NSAttributedString(string: "CONSIGLIERE", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
-        put(at, 12, 8, 120, 14, in: advBox)
-        advScene.lineBreakMode = .byTruncatingTail
-        put(advScene, 130, 6, 448, 18, in: advBox)
+        put(at, 12, 9, 110, 14, in: advBox)
+        advSwitch.controlSize = .small
+        let cb = box { [weak self] s in self?.onAuto?((s as? NSSwitch)?.state == .on) }
+        advSwitch.target = cb; advSwitch.action = #selector(ActionBox.fire(_:))
+        advSwitch.toolTip = "Acceso: il Consigliere ascolta la musica e regola da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB). Spento: toglie i suoi filtri e non propone niente."
+        put(advSwitch, 122, 5, 40, 22, in: advBox)
+        advState.lineBreakMode = .byTruncatingTail
+        put(advState, 168, 9, 410, 16, in: advBox)
         scenePopup.addItems(withTitles: Advisor.scenes); scenePopup.controlSize = .small; scenePopup.font = Theme.font(11, .regular)
         let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
-        put(scenePopup, 584, 4, 176, 22, in: advBox)
-        advLines.maximumNumberOfLines = 4; advLines.lineBreakMode = .byTruncatingTail
-        put(advMeasure, 12, 27, 744, 14, in: advBox)
-        put(advLines, 12, 43, 744, 56, in: advBox)
-        advHints.maximumNumberOfLines = 1; advHints.lineBreakMode = .byTruncatingTail
-        put(advHints, 12, 101, 744, 14, in: advBox)
-        acceptButton.bezelStyle = .rounded; acceptButton.controlSize = .small
-        let ab = box { [weak self] _ in self?.onAccept?() }
-        acceptButton.target = ab; acceptButton.action = #selector(ActionBox.fire(_:))
-        acceptButton.toolTip = "Mette i filtri proposti (puoi tornare indietro con Annulla nella scheda Bande o con Togli)"
-        put(acceptButton, 8, 172, 80, 22, in: advBox)
-        autoCheck.font = Theme.font(11, .regular)
-        let cb = box { [weak self] s in self?.onAuto?((s as? NSButton)?.state == .on) }
-        autoCheck.target = cb; autoCheck.action = #selector(ActionBox.fire(_:))
-        autoCheck.toolTip = "Il Consigliere cambia da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB): niente clic"
-        put(autoCheck, 96, 174, 100, 18, in: advBox)
-        clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
+        scenePopup.toolTip = "Cosa stai ascoltando: Automatica lo capisce dal brano"
+        put(scenePopup, 584, 5, 176, 22, in: advBox)
+        // riga della provenienza: c'e' anche da spento, se un preset ha messo dei filtri in questi posti
+        advInUse.lineBreakMode = .byTruncatingTail
+        put(advInUse, 12, 32, 668, 14, in: advBox)
+        clearButton.title = "Togli"; clearButton.bezelStyle = .rounded; clearButton.controlSize = .small
         let cl = box { [weak self] _ in self?.onClearAdvisor?() }
         clearButton.target = cl; clearButton.action = #selector(ActionBox.fire(_:))
-        put(clearButton, 200, 172, 64, 22, in: advBox)
-        advInUse.lineBreakMode = .byTruncatingTail
-        put(advInUse, 12, 116, 744, 14, in: advBox)
-        for (b, x, w, f) in [(copyButton, 272.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 428.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
-            b.bezelStyle = .rounded; b.controlSize = .small
-            let bx = box { _ in f() }
-            b.target = bx; b.action = #selector(ActionBox.fire(_:))
-            put(b, x, 172, w, 22, in: advBox)
-        }
+        clearButton.toolTip = "Toglie questi filtri"
+        put(clearButton, 688, 28, 70, 22, in: advBox)
+        // da qui in giu' solo con il Consigliere acceso
+        advScene.lineBreakMode = .byTruncatingTail
+        put(advScene, 12, 54, 744, 16, in: advBox)
+        put(advMeasure, 12, 72, 744, 14, in: advBox)
+        advLines.maximumNumberOfLines = 3; advLines.lineBreakMode = .byTruncatingTail
+        put(advLines, 12, 88, 744, 44, in: advBox)
         dspCheck.font = Theme.font(11, .regular)
         let dcb = box { [weak self] s in self?.onDSP?((s as? NSButton)?.state == .on) }
         dspCheck.target = dcb; dspCheck.action = #selector(ActionBox.fire(_:))
-        dspCheck.toolTip = "Con Automatico acceso, il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole: De-esser, EQ dinamico, Brillantezza, Bassi+, Calore. Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu."
-        put(dspCheck, 8, 132, 110, 18, in: advBox)
-        put(dspLine, 122, 134, 470, 14, in: advBox)
+        dspCheck.toolTip = "Il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole (quelle spuntate qui sotto). Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu."
+        put(dspCheck, 8, 136, 110, 18, in: advBox)
+        put(dspLine, 122, 138, 470, 14, in: advBox)
         restoreButton.bezelStyle = .rounded; restoreButton.controlSize = .small
         let rb = box { [weak self] _ in self?.onRestoreDSP?() }
         restoreButton.target = rb; restoreButton.action = #selector(ActionBox.fire(_:))
         restoreButton.toolTip = "Spegne le funzioni DSP accese dal Consigliere e rimette i valori di prima"
-        put(restoreButton, 600, 130, 156, 22, in: advBox)
-        let canUse = label("può usare:", 10, Theme.dim); put(canUse, 24, 154, 70, 14, in: advBox)
-        for (i, n) in Self.advDSPNames.enumerated() {   // casella per funzione: quella tolta il Consigliere non la accende
+        put(restoreButton, 600, 134, 156, 22, in: advBox)
+        let canUse = label("può usare:", 10, Theme.dim); put(canUse, 24, 158, 70, 14, in: advBox)
+        for (i, n) in Self.advDSPNames.enumerated() {   // casella per funzione: sempre cliccabile, quella tolta il Consigliere non la accende
             let c = NSButton(checkboxWithTitle: n, target: nil, action: nil); c.font = Theme.font(10, .regular); c.state = .on
             let bx = box { [weak self] s in self?.onAllow?(n, (s as? NSButton)?.state == .on) }
             c.target = bx; c.action = #selector(ActionBox.fire(_:))
             c.toolTip = "Togli la spunta: il Consigliere non accende \(n) (e la spegne se l'aveva accesa lui)"
-            put(c, 96 + CGFloat(i) * 104, 152, 102, 18, in: advBox); allowChecks.append(c)
+            put(c, 96 + CGFloat(i) * 104, 156, 102, 18, in: advBox); allowChecks.append(c)
         }
+        for (b, x, w, f) in [(copyButton, 8.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 164.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
+            b.bezelStyle = .rounded; b.controlSize = .small
+            let bx = box { _ in f() }
+            b.target = bx; b.action = #selector(ActionBox.fire(_:))
+            put(b, x, 180, w, 22, in: advBox)
+        }
+        onlyWhenOn = [scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton] + allowChecks
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
+        for v in onlyWhenOn { v.isHidden = true }
+        advInUse.isHidden = true; clearButton.isHidden = true
         fixedBoxes = boxes.count
         reload()
     }
 
-    func showAdvisor(_ r: Advisor.Result, inUse: [UserFilter], auto: Bool, scene: Int) {
-        advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
-        advLines.stringValue = r.ready ? r.lines.map { "•  " + $0 }.joined(separator: "\n") : ""
-        advHints.stringValue = r.hints.prefix(2).joined(separator: "\n")
-        advMeasure.stringValue = r.ready ? r.measure : ""; advMeasure.toolTip = "Livelli del brano (prima dell'EQ) rispetto ai medi, confrontati con l'equilibrio tipico della scena. Zona tranquilla: bassi ±\(Int(Advisor.reference(scene).bassDead)) dB, il resto ±2-3 dB."
+    /// from: da dove vengono i filtri nei posti del Consigliere ("" o "Consigliere" = lui, altrimenti un preset)
+    func showAdvisor(_ r: Advisor.Result, inUse: [UserFilter], auto: Bool, scene: Int, from: String = "") {
         let used = inUse.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
-        advInUse.stringValue = used.isEmpty ? (auto ? "Automatico: aspetta la musica…" : "Nessun filtro del Consigliere in uso")
-            : "In uso: " + used.map { $0.summary }.joined(separator: " · ")
+        let mine = from.isEmpty || from == "Consigliere"
+        advSwitch.state = auto ? .on : .off
+        advState.stringValue = auto ? "Acceso: ascolta la musica e regola da solo i suoi filtri" : "Spento: non propone niente e non cambia il suono"
+        advState.textColor = auto ? Theme.text : Theme.dim
+        if auto {
+            advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
+            var lines = r.ready ? r.lines.map { "•  " + $0 } : []
+            if let h = r.hints.first, lines.count < 3 { lines.append(h) }
+            advLines.stringValue = lines.joined(separator: "\n")
+            advMeasure.stringValue = r.ready ? r.measure : ""; advMeasure.toolTip = "Livelli del brano (prima dell'EQ) rispetto ai medi, confrontati con l'equilibrio tipico della scena. Zona tranquilla: bassi ±\(Int(Advisor.reference(scene).bassDead)) dB, il resto ±2-3 dB."
+        }
+        let src = mine ? "messi dal Consigliere" : "dal " + from
+        advInUse.stringValue = used.isEmpty ? (auto ? "Filtri in uso: nessuno per ora (aspetta la musica…)" : "")
+            : "Filtri in uso (\(src)): " + used.map { $0.summary }.joined(separator: " · ")
+        advInUse.textColor = mine ? Theme.dim : Theme.accent
         advInUse.toolTip = advInUse.stringValue
-        autoCheck.state = auto ? .on : .off
-        acceptButton.isEnabled = r.ready && !auto
-        clearButton.isEnabled = !inUse.isEmpty
+        clearButton.isHidden = used.isEmpty || (auto && mine)
+        clearButton.toolTip = mine ? "Toglie i filtri del Consigliere" : "Toglie i filtri messi \(src)"
         copyButton.isEnabled = !used.isEmpty
         if scenePopup.indexOfSelectedItem != scene { scenePopup.selectItem(at: scene) }
+        let hasUsed = !used.isEmpty
+        if auto != advOn || hasUsed != advHasUsed {
+            advOn = auto; advHasUsed = hasUsed
+            for v in onlyWhenOn { v.isHidden = !auto }
+            advInUse.isHidden = !auto && !hasUsed
+            reload()
+        }
     }
 
     func showAdvisorDSP(on: Bool, line: String, canRestore: Bool, allowed: Set<String>) {
-        for (i, c) in allowChecks.enumerated() { let st: NSControl.StateValue = allowed.contains(Self.advDSPNames[i]) ? .on : .off; if c.state != st { c.state = st }; c.isEnabled = on }
+        for (i, c) in allowChecks.enumerated() { let st: NSControl.StateValue = allowed.contains(Self.advDSPNames[i]) ? .on : .off; if c.state != st { c.state = st }; c.isEnabled = true }
         dspCheck.state = on ? .on : .off
         if dspLine.stringValue != line { dspLine.stringValue = line }
         restoreButton.isEnabled = canRestore
@@ -567,14 +590,14 @@ final class FiltersPanel: FlippedView {
         emptyLabel.isHidden = !filters.isEmpty
         // niente buchi: il grafico prende lo spazio libero, i filtri subito sotto, il Consigliere attaccato
         let rowH: CGFloat = 28, rowsH = CGFloat(max(1, filters.count)) * rowH
-        let advH: CGFloat = 198, H = bounds.height
+        let H = bounds.height
         let gh = max(96, H - advH - 8 - 50 - rowsH - 6)
         graph.frame = NSRect(x: 0, y: 0, width: bounds.width, height: gh)
         for v in headerViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 10 - (v is NSButton ? 3 : 0))) }
         for v in presetViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 32 - (v is NSButton ? 3 : 0))) }
         let y0 = gh + 54
         emptyLabel.setFrameOrigin(NSPoint(x: 8, y: y0 + 3))
-        advBox.setFrameOrigin(NSPoint(x: 0, y: min(H - advH, y0 + rowsH + 6)))
+        advBox.frame = NSRect(x: 0, y: min(H - advH, y0 + rowsH + 6), width: 768, height: advH)
         for (i, f) in filters.enumerated() {
             let y = y0 + CGFloat(i) * rowH
             func add(_ v: NSView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat = 20) { put(v, x, y, w, h); rowViews.append(v) }

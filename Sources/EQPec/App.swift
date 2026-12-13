@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.2"
+let appVersion = "0.13.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -188,12 +188,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var nowPlaying = "", musicErr = false
     let trackLabel = MarqueeLabel()
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    static let limChoices = ["Limitatore spento", "Morbido (soft knee)", "True-peak (trasparente)", "Valvolare", "Nastro"]
+    static let limChoices = ["Limitatore spento", "Morbido (soft knee)", "True-peak (trasparente)", "Valvolare", "Nastro",
+                             "Lento (classica)", "Denso (più forte)", "Notte (piano)"]
     static let limInfo = ["Nessuna protezione: oltre 0 dB il suono si taglia (clip).",
                           "Morbido: sopra la soglia abbassa i picchi con una curva dolce (soft knee), senza colore.",
                           "True-peak: guarda avanti 4 ms e anche fra un campione e l'altro. Il più pulito.",
                           "Valvolare: sopra la soglia arrotonda come una valvola (un po' di calore).",
-                          "Nastro: sopra la soglia comprime dolce come un registratore a nastro."]
+                          "Nastro: imita un registratore a nastro analogico. Sopra la soglia schiaccia i picchi in modo dolce e simmetrico: un leggero colore, non del tutto pulito.",
+                          "Lento: come True-peak (pulito, guarda avanti), ma risale in 1,5 s: nessun «respiro» del volume. Per classica, jazz, acustica.",
+                          "Denso: come True-peak (pulito), ma risale in fretta (60 ms): suono più pieno e forte. Per rock, pop, elettronica.",
+                          "Notte: prima abbassa piano le parti forti (3:1, fino a −12 dB), poi ferma i picchi come True-peak. Esplosioni e forti meno forti, voci chiare: per ascoltare piano."]
     let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
     let thrLabel = label("", 11, Theme.dim, align: .right)
     let driverButton = NSButton(title: "", target: nil, action: nil)
@@ -216,6 +220,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         buildStatusItem()
         applySetup()
         audio.onRestartNeeded = { [weak self] why in self?.scheduleRestart(why) }
+        audio.onNote = { [weak self] t in self?.flash(t) }
         watcher = SystemWatcher(devicesChanged: { [weak self] in self?.devicesChanged() },
                                 defaultOutputChanged: { [weak self] in self?.defaultOutputChanged() })
         knownOutputs = Set(AudioDevice.all().filter { $0.isRealOutput }.map { $0.uid })
@@ -274,6 +279,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 report += cut.map { "\(names[k]): \($0)" }
                 shot(window.contentView!, names[k])
             }
+            // 0.13.3: Consigliere spento con un passa-alto messo da un preset, poi acceso; grafico con il taglio
+            cur.advisor = [UserFilter(type: 3, freq: 80, gain: 0, q: 0.7071, slope: 0.7, order: 24, enabled: true)]
+            cur.advFrom = "preset «Airpods pro 2»"; advAuto = false
+            applyFilters(); refreshCurve()
+            showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-spento")
+            var cut2: [String] = []; cutTexts(in: window.contentView!, &cut2); report += cut2.map { "filtri-spento: \($0)" }
+            showTab(0); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "bande-taglio")
+            advAuto = true; cur.advisor = Advisor.slots(); cur.advisor[1].gain = 1.5; cur.advisor[3].gain = -1.0; cur.advFrom = "Consigliere"
+            applyFilters(); refreshCurve()
+            showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-acceso")
+            var cut3: [String] = []; cutTexts(in: window.contentView!, &cut3); report += cut3.map { "filtri-acceso: \($0)" }
             let uniq = Array(NSOrderedSet(array: report)) as! [String]
             print("testi tagliati: \(uniq.count)"); uniq.forEach { print("  " + $0) }
             try? uniq.joined(separator: "\n").write(toFile: dir + "/tagliati.txt", atomically: true, encoding: .utf8)
@@ -302,6 +318,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         audio.wantRate = desiredRate(); audio.bestBits = rateMode != 0
         defer { if audio.running { Axis.fMax = max(20000, audio.sampleRate / 2); refreshCurve() } }
         inBitsHist = []; inBits = -1; inHF = -200
+        if audio.running { saveState() }   // 0.13.3: il setup resta ricordato per l'uscita che si lascia
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
             Log.write("errore: \(err)")
@@ -310,6 +327,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             outputUID = audio.output?.uid
             d.set(outputUID, forKey: "outputUID")
             applyOutputVolume()
+            restoreSetupForOutput()
         }
         refreshOutputs()
         refreshDriver()
@@ -350,7 +368,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var preVolume: Float?
     func declareLatency(force: Bool = false) {
         guard audio.running else { return }
-        let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
         if force || abs(lp.total - declaredMs) > 3 {
             if audio.declareLatency(ms: lp.total) {
                 if abs(lp.total - declaredMs) > 3 || force { Log.write(String(format: "ritardo dichiarato al Mac: %.0f ms (EQPec %.0f + uscita %.0f)", lp.total, lp.ours, lp.device)) }
@@ -527,7 +545,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applyDSP()
         applyFilters()
         sliders.bandQ = cur.bandQ
-        limPopup.selectItem(at: max(0, min(4, cur.limType)))
+        limPopup.selectItem(at: max(0, min(7, cur.limType)))
         thrSlider.doubleValue = cur.limThr
         thrLabel.stringValue = Self.dbText(cur.limThr)
         thrSlider.isEnabled = cur.limType != 0
@@ -554,6 +572,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func refreshCurve() {
         var out = [Double](repeating: 0, count: graph.freqs.count)
         eqc_response(audio.dsp, graph.freqs, &out, Int32(out.count))
+        graph.cutBy = cutSource(out, graph.freqs)
         graph.response = out
         // miniature: la forma di ogni gruppo
         let mf: [Double] = Axis.points(48)
@@ -568,6 +587,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.graph.response = fo
     }
 
+    /// 0.13.3: nel punto piu' basso della curva, quale parte taglia di piu' (per la scritta sotto il grafico)
+    func cutSource(_ r: [Double], _ fr: [Double]) -> String {
+        guard let lo = r.enumerated().min(by: { $0.element < $1.element }), lo.element < -3 else { return "" }
+        var f = [fr[lo.offset]]
+        var best = (0.0, "")
+        for (g, name) in [(EQC_GROUP_EQ, "bande e profilo cuffia"), (EQC_GROUP_DSP, "DSP"), (EQC_GROUP_FILTERS, "Filtri"), (EQC_GROUP_SYSTEM, "Impianto")] {
+            var o = [0.0]; eqc_group_response(audio.dsp, Int32(g), &f, &o, 1)
+            if o[0] < best.0 { best = (o[0], name) }
+        }
+        guard best.0 < -1 else { return "" }
+        switch best.1 {
+        case "Filtri":
+            let hz = f[0]
+            func hits(_ l: [UserFilter]) -> [UserFilter] { l.filter { $0.enabled && (($0.type == 3 && hz < $0.freq * 1.5) || ($0.type == 4 && hz > $0.freq / 1.5) || ($0.hasGain && $0.gain < -1)) } }
+            let mine = hits(cur.filters), adv = hits(cur.advisor)
+            if let a = adv.first { return "Filtri: " + a.summary + ", " + (advMine ? "dal Consigliere" : "dal " + cur.advFrom) }
+            if let m = mine.first { return "Filtri: " + m.summary + ", tuo" }
+            return "Filtri"
+        case "DSP":
+            let lowCut = [(cur.dsp.hpOn, "Anti-rombo"), (cur.dsp.respOn && cur.dsp.respBody > 0, "Respiro"), (cur.dsp.lpOn, "Alti morbidi"), (cur.dsp.humOn, "Anti-ronzio")].filter { $0.0 }.map { $0.1 }
+            return "DSP" + (lowCut.isEmpty ? "" : ": " + lowCut.joined(separator: ", "))
+        default: return best.1
+        }
+    }
+
     /// Scheda Filtri: i miei filtri ai posti 0-6, il Consigliere ai posti fissi 7-11.
     func applyFilters() {
         var a = Array(cur.filters.prefix(FiltersPanel.maxMine))
@@ -576,7 +620,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var c = a.map { $0.c }
         eqc_set_user(audio.dsp, &c, Int32(c.count))
         if filtersPanel.filters != cur.filters { filtersPanel.filters = cur.filters }
-        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom)
     }
 
     func filtersChanged(_ f: [UserFilter], _ end: Bool) {
@@ -611,7 +655,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let r = advisor.analyse(advisorContext())
         if r.scene != advResult.scene && r.ready { Log.write("consigliere: \(r.scene) · \(r.why)") }
         advResult = r
-        if advAuto && r.ready && r.confident && audio.running && !bypass {
+        if advAuto && advMine && r.ready && r.confident && audio.running && !bypass {
             let n = Advisor.step(cur.advisor, toward: r.targets, dt: 0.5)
             if n != cur.advisor {
                 cur.advisor = n
@@ -625,7 +669,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             advSaveTicks += 1
             if advSaveTicks % 20 == 0 { saveState() }
         }
-        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene); showAdvisorDSP() }
+        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom); showAdvisorDSP() }
     }
 
     // ---- 0.13.0 il Consigliere usa anche il DSP (solo se permesso, solo con Automatico) ----
@@ -696,7 +740,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         d.set(on, forKey: "advisorDSP")
         Log.write("consigliere DSP: \(on ? "permesso" : "non permesso")")
         if !on { advisorRestoreDSP() }
-        flash(on ? (advAuto ? "Il Consigliere può usare anche il DSP (dosi piccole, piano)" : "Il Consigliere userà il DSP quando accendi Automatico") : "Il Consigliere non usa più il DSP")
+        flash(on ? (advAuto ? "Il Consigliere può usare anche il DSP (dosi piccole, piano)" : "Il Consigliere userà il DSP quando lo accendi") : "Il Consigliere non usa più il DSP")
         showAdvisorDSP()
     }
     func advDSPText(_ name: String) -> String {
@@ -711,7 +755,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func showAdvisorDSP() {
         let line: String
         if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
-        else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi Automatico per farlo lavorare" }
+        else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi il Consigliere per farlo lavorare" }
         else { line = "accese dal Consigliere: " + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
         filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded))
     }
@@ -724,20 +768,51 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applyFilters(); refreshCurve(); saveState()
         flash("Consigliere: filtri messi")
     }
+    /// i filtri nei posti del Consigliere sono suoi (non di un preset)
+    var advMine: Bool { cur.advFrom.isEmpty || cur.advFrom == "Consigliere" }
+    /// Togli: toglie i filtri nei posti del Consigliere (es. quelli di un preset). Se il Consigliere e' acceso riparte da zero.
     func advisorClear() {
         pushUndo()
-        cur.advisor = []
-        if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
-        if !advOwned.isEmpty { for n in advOwned.sorted() { advRelease(n) }; saveAdvOwned(); applyDSP() }
+        let what = advMine ? "del Consigliere" : cur.advFrom
+        cur.advisor = advAuto ? Advisor.slots() : []
+        cur.advFrom = advAuto ? "Consigliere" : ""
         applyFilters(); refreshCurve(); saveState()
-        flash("Consigliere: filtri tolti")
+        Log.write("consigliere: tolti i filtri \(what)")
+        flash("Tolti i filtri " + (what.hasPrefix("preset") ? "del " : "") + what)
     }
+    /// dimentica le funzioni DSP accese dal Consigliere senza rimettere valori (il setup e' gia' nuovo: preset o Reset)
+    func advForgetDSP() {
+        guard !advOwned.isEmpty || advBackup != nil else { return }
+        advOwned = []; advBackup = nil; saveAdvOwned()
+    }
+    /// un preset (o Reset, o la memoria dell'uscita) ha messo un setup nuovo: il Consigliere si spegne se il preset ha i suoi filtri
+    func advisorAfterNewSetup(name: String, reset: Bool) -> String {
+        advForgetDSP()
+        if !cur.advisor.isEmpty && !reset && (cur.advFrom.isEmpty || cur.advFrom == "Consigliere") {
+            cur.advFrom = name.isEmpty ? "preset" : "preset «\(name)»"
+        }
+        var note = ""
+        if advAuto && (reset || !cur.advisor.isEmpty) {
+            advAuto = false; d.set(false, forKey: "advisorAuto")
+            Log.write("consigliere spento: \(reset ? "Reset" : "il preset ha i suoi filtri")")
+            note = reset ? " · Consigliere spento" : " · Consigliere spento (il preset ha i suoi filtri)"
+        } else if advAuto { cur.advisor = Advisor.slots(); cur.advFrom = "Consigliere" }
+        return note
+    }
+    /// l'interruttore: acceso = lavora da solo; spento = toglie i suoi filtri e le funzioni DSP che aveva acceso
     func advisorSetAuto(_ on: Bool) {
         advAuto = on; d.set(on, forKey: "advisorAuto")
-        Log.write("consigliere automatico: \(on ? "acceso" : "spento")")
-        if on && cur.advisor.count != 5 { cur.advisor = Advisor.slots(); applyFilters() }
-        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
-        flash(on ? "Consigliere automatico: cambia piano (0,4 dB/s), al massimo ±3 dB" : "Consigliere automatico spento: i filtri restano come sono")
+        Log.write("consigliere: \(on ? "acceso" : "spento")")
+        if on {
+            if !advMine || cur.advisor.count != 5 { pushUndo(); cur.advisor = Advisor.slots() }
+            cur.advFrom = "Consigliere"
+            flash("Consigliere acceso: regola da solo, piano (0,4 dB/s), al massimo ±3 dB")
+        } else {
+            if advMine && !cur.advisor.isEmpty { pushUndo(); cur.advisor = []; cur.advFrom = "" }
+            if !advOwned.isEmpty { for n in advOwned.sorted() { advRelease(n) }; saveAdvOwned(); applyDSP() }
+            flash("Consigliere spento: suoi filtri tolti")
+        }
+        applyFilters(); refreshCurve(); saveState(); showAdvisorDSP()
     }
     /// Scheda Confronto: spettri medi di ingresso e uscita, differenza, diagnosi (20 volte al secondo, disegno 4 volte)
     func tickCompare() {
@@ -839,6 +914,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let take = Array(used.prefix(free))
         cur.filters += take
         cur.advisor = used.count > free ? Array(used.dropFirst(free)) : []
+        if cur.advisor.isEmpty { cur.advFrom = "" }
         if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
         applyFilters(); refreshCurve(); saveState()
         flash(used.count > free ? "Copiati \(take.count) filtri (posto finito)" : "Copiati \(take.count) filtri nei miei filtri: ora li puoi rifinire")
@@ -847,7 +923,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorPreset(_ k: Int) {
         pushUndo()
         if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto") }
-        cur.advisor = Advisor.sceneTargets(k)
+        cur.advisor = Advisor.sceneTargets(k); cur.advFrom = "preset rapido \(Advisor.sceneNames[k])"
         Log.write("preset rapido: \(Advisor.sceneNames[k])")
         applyFilters(); refreshCurve(); saveState()
         flash("Filtri: preset \(Advisor.sceneNames[k])")
@@ -855,7 +931,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorScene(_ k: Int) {
         advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene2")
         advResult = advisor.analyse(advisorContext())
-        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene)
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom)
     }
 
     static func dbText(_ v: Double) -> String {
@@ -1356,7 +1432,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pushUndo()
         let keep = (cur.qIndex, cur.layout, cur.limType, cur.limThr, cur.dsp.convFile)
         cur = Setup(); cur.qIndex = keep.0; cur.layout = keep.1; cur.limType = keep.2; cur.limThr = keep.3; cur.dsp.convFile = keep.4
-        applySetup(); saveState(); flash("Reset: EQ piatto, suono originale")
+        let note = advisorAfterNewSetup(name: "", reset: true)
+        applySetup(); saveState(); flash("Reset: EQ piatto, suono originale" + note)
     }
 
     /// Livello adatto: abbassa quanto la curva sale sopra 0 dB.
@@ -1481,8 +1558,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let st = Presets.load(u, current: cur) else { flash("File non riconosciuto."); return }
         pushUndo()
         cur = st
+        let note = advisorAfterNewSetup(name: st.name, reset: false)
         applySetup(); saveState()
-        flash("Preset: \(st.name)")
+        flash("Preset: \(st.name)" + note)
     }
 
     @objc func importPreset() {
@@ -1872,7 +1950,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let ji = audio.jumps(false), jo = audio.jumps(true)
             if ji < lastJumps.0 || jo < lastJumps.1 { lastJumps = (0, 0) }
             if ji > lastJumps.0 || jo > lastJumps.1 {
-                Log.write("salti bruschi: ingresso +\(ji - lastJumps.0), uscita +\(jo - lastJumps.1) | \(dspSummary.stringValue) | Livello int. \(String(format: "%.1f", eqc_agc_db(audio.dsp))) dB | limitatore \(Self.limChoices[max(0, min(4, cur.limType))]) soglia \(cur.limThr) | Livello \(cur.level) | bypass \(bypass)")
+                Log.write("salti bruschi: ingresso +\(ji - lastJumps.0), uscita +\(jo - lastJumps.1) | \(dspSummary.stringValue) | Livello int. \(String(format: "%.1f", eqc_agc_db(audio.dsp))) dB | limitatore \(Self.limChoices[max(0, min(7, cur.limType))]) soglia \(cur.limThr) | Livello \(cur.level) | bypass \(bypass)")
             }
             lastJumps = (ji, jo)
             let hz = audio.jumps(2)
@@ -1915,7 +1993,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
         }
         declareLatency()
-        let lp = audio.latencyParts(truePeak: cur.limType == 2, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
         // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
         let bt = audio.output?.isBluetooth ?? false
         latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
@@ -2006,10 +2084,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         outputUID = d.string(forKey: "outputUID")
     }
 
+    /// 0.13.3 memoria per uscita: l'ultimo setup usato su ogni uscita (cuffie, AirPods, DAC...) torna da solo
+    var perOutput: Bool { d.object(forKey: "perOutputSetup") as? Bool ?? true }
+    func restoreSetupForOutput() {
+        guard let uid = audio.output?.uid else { return }
+        defer { d.set(uid, forKey: "lastSetupUID") }
+        guard perOutput, let last = d.string(forKey: "lastSetupUID"), last != uid else { return }
+        guard let data = d.data(forKey: "setupFor_" + uid), let st = try? JSONDecoder().decode(Setup.self, from: data), st != cur else { return }
+        pushUndo()
+        cur = st
+        let note = advisorAfterNewSetup(name: st.name, reset: false)
+        let name = audio.output?.displayName ?? "uscita"
+        Log.write("memoria uscita: \(name) -> setup «\(st.name)»")
+        DispatchQueue.main.async { [weak self] in
+            self?.flash("\(name): rimesso il tuo setup" + (st.name.isEmpty ? "" : " «\(st.name)»") + note)
+        }
+    }
+    @objc func togglePerOutput(_ m: NSMenuItem) {
+        d.set(!perOutput, forKey: "perOutputSetup"); m.state = perOutput ? .on : .off
+        flash(perOutput ? "Ogni uscita ricorda il suo setup" : "Stesso setup per tutte le uscite")
+    }
+
     func saveState() {
         let enc = JSONEncoder()
         slots[active] = cur
         d.set(try? enc.encode(cur), forKey: "setup")
+        if audio.running, let uid = audio.output?.uid { d.set(try? enc.encode(cur), forKey: "setupFor_" + uid) }
         d.set(try? enc.encode(slots), forKey: "slots")
         d.set(active, forKey: "activeSlot")
     }
@@ -2104,6 +2204,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let b2 = NSMenuItem(title: "Ponte: BlackHole 2ch", action: #selector(bridgeBlackHole), keyEquivalent: "")
         b2.target = self; b2.state = bmode == "blackhole" ? .on : .off; au.addItem(b2)
         bridgeItems = [b1, b2]
+        au.addItem(.separator())
+        let po = NSMenuItem(title: "Ricorda il setup per ogni uscita", action: #selector(togglePerOutput(_:)), keyEquivalent: "")
+        po.target = self; po.state = perOutput ? .on : .off
+        po.toolTip = "Cuffie, AirPods, DAC: ognuna ritrova l'ultimo setup (bande, preset, DSP) che hai usato con lei"
+        au.addItem(po)
         au.addItem(.separator())
         au.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
         au.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
@@ -2327,7 +2432,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(dspOffButton, 830, 323, 240, 16)
 
         // misure e limitatore
-        section("Ingresso · Uscita", 830, 344, 240)
+        // 0.13.3 ogni nome sopra le sue barre (IN: barre a 840-860, OUT: 880-900)
+        for (t, cx) in [("ingresso", 850.0), ("uscita", 890.0)] as [(String, CGFloat)] {
+            let l = label(t, 10, Theme.dim); l.alignment = .center
+            put(l, cx - 23, 344, 46, 14)
+        }
         put(meters, 840, 362, 64, 120)
         meters.toolTip = "IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."
 

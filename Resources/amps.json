@@ -550,5 +550,17 @@
   "pres": 0.4,
   "air": -0.8,
   "zout": 0.0
+ },
+ {
+  "group": "Single-ended giapponesi",
+  "name": "Audio Tekne",
+  "note": "il top: triodo SE, trasformatori permalloy, trasparente e vivo",
+  "h2": 0.7,
+  "h3": 0.05,
+  "bass": 0.3,
+  "bloom": 0.2,
+  "pres": 0.5,
+  "air": 0.5,
+  "zout": 2.0
  }
 ]

@@ -23,6 +23,10 @@ final class AudioEngine {
     private var hal: OpaquePointer?
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     var onRestartNeeded: ((String) -> Void)?
+    /// 0.13.3: avviso per l'interfaccia (es. buffer alzato da solo dopo una raffica di fermi)
+    var onNote: ((String) -> Void)?
+    private var overloadTimes: [Date] = []
+    private(set) var autoRaised = 0
 
     // ---- 0.13.0 frequenza e risoluzione native ----
     /// frequenza voluta per l'uscita (nil = come l'uscita, cioe' come l'abbiamo trovata)
@@ -251,11 +255,22 @@ final class AudioEngine {
         }
         input = bh
         output = out
-        overloads = 0
+        overloads = 0; overloadTimes = []; autoRaised = 0
         running = true
         listen(agg, kAudioDeviceProcessorOverload) { [weak self] in
             guard let self = self else { return }
             self.overloads += 1
+            // 0.13.3: raffica di fermi (8 in 3 secondi, es. a inizio brano con l'uscita del Mac): buffer x2, fino a 2048, solo per questa sessione
+            let now = Date(); self.overloadTimes = self.overloadTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
+            if self.overloadTimes.count >= 8 && self.bufferFrames < 2048 && self.agg != 0 {
+                let want = min(2048, self.bufferFrames * 2)
+                CA.set(self.agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, want)
+                let got: UInt32 = CA.get(self.agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, self.bufferFrames)
+                Log.write("fermi a raffica (\(self.overloadTimes.count) in 3 s): buffer \(self.bufferFrames) -> \(got) per questa sessione")
+                if got > self.bufferFrames { self.bufferFrames = got; self.autoRaised += 1
+                    self.onNote?("Troppi fermi: buffer alzato a \(got) campioni (più sicuro, poco più ritardo)") }
+                self.overloadTimes = []
+            }
             if self.overloads <= 50 {
                 let music = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" }
                 Log.write("fermo (sovraccarico) n. \(self.overloads) | EQPec ha usato al massimo \(String(format: "%.1f", self.takeMaxMs())) ms su \(String(format: "%.1f", Double(self.bufferFrames) / max(1, self.sampleRate) * 1000)) ms | Musica aperta \(music)")
