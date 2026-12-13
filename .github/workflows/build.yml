@@ -52,6 +52,7 @@ jobs:
           sleep 5
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
           dist/EQPec.app/Contents/MacOS/EQPec --selftest-rate "BlackHole 16ch"
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-split "BlackHole 16ch"
       - name: Prova del driver EQPec (installa, ascolta, disinstalla)
         if: ${{ inputs.prove != 'false' }}
         continue-on-error: true

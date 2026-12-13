@@ -3079,3 +3079,51 @@ func runRateSelfTest(outputName: String) -> Int32 {
     check(abs(out.nominalRate - before) < 1, "dopo lo spegnimento l'uscita e' tornata a \(out.nominalRate) Hz (era \(before))")
     return failed
 }
+
+
+/// 0.13.7 prova del percorso Bluetooth senza aggregato (GitHub Actions non ha Bluetooth: si forza su BlackHole 16ch).
+/// Un tono a 1 kHz entra nel ponte, passa dalla coda e dal ricampionatore, esce dall'EQ: si guarda lo spettro e la coda.
+func runSplitSelfTest(outputName: String) -> Int32 {
+    var failed: Int32 = 0
+    func check(_ ok: Bool, _ msg: String) { print(ok ? "ok:" : "ERRORE:", msg); if !ok { failed = 3 } }
+    guard let out = AudioDevice.all().first(where: { $0.name.contains(outputName) }), let bh = AudioDevice.blackHole() else { print("dispositivi mancanti"); return 1 }
+    let a = AudioEngine(); a.manageSystemOutput = false; a.forceSplit = true
+    if let err = a.startForTest(outputUID: out.uid) { print("ERRORE avvio:", err); return 1 }
+    check(a.split, "percorso separato attivo (niente aggregato)")
+    a.setVolumeGain(1)
+    // un'altra app (come Musica) suona nel ponte: tono 1 kHz a -12 dBFS
+    var ph = 0.0; let rate = a.sampleRate
+    var pid: AudioDeviceIOProcID?
+    AudioDeviceCreateIOProcIDWithBlock(&pid, bh.id, nil) { _, _, _, outData, _ in
+        let abl = UnsafeMutableAudioBufferListPointer(outData)
+        for b in abl {
+            guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
+            for t in 0..<n { let v = Float(0.25 * sin(ph + 2 * .pi * 1000 * Double(t) / rate)); for c in 0..<ch { d[t * ch + c] = v } }
+        }
+        let n0 = abl.first.map { Int($0.mDataByteSize) / 4 / max(1, Int($0.mNumberChannels)) } ?? 0
+        ph += 2 * .pi * 1000 * Double(n0) / rate
+    }
+    if let p = pid { AudioDeviceStart(bh.id, p) }
+    RunLoop.current.run(until: Date().addingTimeInterval(4))
+    let fft = Spectrum()
+    let sp = fft.octave(a.recent(Spectrum.n), rate: a.sampleRate, fraction: 12)
+    if let mx = sp.indices.max(by: { sp[$0] < sp[$1] }) {
+        let f = Axis.f((Double(mx) + 0.5) / Double(sp.count))
+        print(String(format: "spettro dopo la coda: picco a %.0f Hz, %.1f dB", f, sp[mx]))
+        check(abs(f - 1000) < 80 && sp[mx] > -30, "il tono del ponte arriva all'uscita passando dalla coda")
+    }
+    let i1 = a.splitInfo()
+    RunLoop.current.run(until: Date().addingTimeInterval(6))
+    let i2 = a.splitInfo()
+    print(String(format: "coda: %.0f campioni (obiettivo %.0f), correzione %+.0f ppm, vuoti %lu -> %lu, troppo piena %lu, buffer ponte %u uscita %u", i2.fill, i2.target, i2.ppm, i1.under, i2.under, i2.over, a.bufferFrames, a.outBufferFrames))
+    check(i2.under == i1.under, "nessun vuoto della coda in 6 s")
+    check(i2.over == 0, "coda mai troppo piena")
+    let lp = a.latencyParts()
+    print(String(format: "ritardo EQPec %.1f ms, uscita %.1f ms; callback %lu, fermi %d", lp.ours, lp.device, a.callbacks, a.overloads))
+    check(lp.ours < 60, "ritardo di EQPec sotto 60 ms")
+    if let p = pid { AudioDeviceStop(bh.id, p); AudioDeviceDestroyIOProcID(bh.id, p) }
+    a.stop(restoreTo: nil)
+    check(!a.split, "spento: percorso separato chiuso")
+    return failed
+}

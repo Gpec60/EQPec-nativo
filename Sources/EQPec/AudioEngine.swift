@@ -25,6 +25,7 @@ final class AudioEngine {
     private var procIn: AudioDeviceIOProcID?, procOut: AudioDeviceIOProcID?
     private var splitIn: AudioDeviceID = 0, splitOut: AudioDeviceID = 0
     private(set) var outBufferFrames: UInt32 = 0
+    var forceSplit = false   // solo per la prova automatica (CI non ha Bluetooth)
     /// livello della coda (Bluetooth): medio e obiettivo (campioni), correzione (ppm), vuoti, troppo piena
     func splitInfo() -> (fill: Double, target: Double, ppm: Double, under: UInt, over: UInt) {
         guard let h = hal, split else { return (0, 0, 0, 0, 0) }
@@ -211,7 +212,7 @@ final class AudioEngine {
             CA.set(bh.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
         }
         // 0.13.7 Bluetooth: niente aggregato (il Mac vi aggiunge i margini del Bluetooth anche all'ingresso)
-        if out.isBluetooth && !UserDefaults.standard.bool(forKey: "btAggregate") {
+        if (out.isBluetooth || forceSplit) && !UserDefaults.standard.bool(forKey: "btAggregate") {
             return startSplit(bh: bh, out: out, rate: rate)
         }
 
