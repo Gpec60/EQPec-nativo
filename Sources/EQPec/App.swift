@@ -3094,16 +3094,25 @@ func runSplitSelfTest(outputName: String) -> Int32 {
     // un'altra app (come Musica) suona nel ponte: tono 1 kHz a -12 dBFS
     var ph = 0.0; let rate = a.sampleRate
     var pid: AudioDeviceIOProcID?
-    AudioDeviceCreateIOProcIDWithBlock(&pid, bh.id, nil) { _, _, _, outData, _ in
+    let step: Double = 2.0 * Double.pi * 1000.0 / rate
+    let block: AudioDeviceIOBlock = { (_: UnsafePointer<AudioTimeStamp>, _: UnsafePointer<AudioBufferList>, _: UnsafePointer<AudioTimeStamp>,
+                                       outData: UnsafeMutablePointer<AudioBufferList>, _: UnsafePointer<AudioTimeStamp>) in
         let abl = UnsafeMutableAudioBufferListPointer(outData)
+        var frames = 0
         for b in abl {
             guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            let ch = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / max(1, ch)
-            for t in 0..<n { let v = Float(0.25 * sin(ph + 2 * .pi * 1000 * Double(t) / rate)); for c in 0..<ch { d[t * ch + c] = v } }
+            let ch: Int = max(1, Int(b.mNumberChannels))
+            let n: Int = Int(b.mDataByteSize) / 4 / ch
+            frames = n
+            for t in 0..<n {
+                let x: Double = ph + step * Double(t)
+                let v = Float(0.25 * sin(x))
+                for c in 0..<ch { d[t * ch + c] = v }
+            }
         }
-        let n0 = abl.first.map { Int($0.mDataByteSize) / 4 / max(1, Int($0.mNumberChannels)) } ?? 0
-        ph += 2 * .pi * 1000 * Double(n0) / rate
+        ph += step * Double(frames)
     }
+    AudioDeviceCreateIOProcIDWithBlock(&pid, bh.id, nil, block)
     if let p = pid { AudioDeviceStart(bh.id, p) }
     RunLoop.current.run(until: Date().addingTimeInterval(4))
     let fft = Spectrum()
