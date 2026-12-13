@@ -602,8 +602,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let hz = f[0]
             func hits(_ l: [UserFilter]) -> [UserFilter] { l.filter { $0.enabled && (($0.type == 3 && hz < $0.freq * 1.5) || ($0.type == 4 && hz > $0.freq / 1.5) || ($0.hasGain && $0.gain < -1)) } }
             let mine = hits(cur.filters), adv = hits(cur.advisor)
-            if let a = adv.first { return "Filtri: " + a.summary + ", " + (advMine ? "dal Consigliere" : "dal " + cur.advFrom) }
-            if let m = mine.first { return "Filtri: " + m.summary + ", tuo" }
+            func short(_ u: UserFilter) -> String { UserFilter.typeNames[u.type] + " " + DSPPanel.hz(u.freq) }
+            if let a = adv.first { return short(a) + " · " + (advMine ? "Consigliere" : cur.advFrom) }
+            if let m = mine.first { return short(m) + " · tuo filtro" }
             return "Filtri"
         case "DSP":
             let lowCut = [(cur.dsp.hpOn, "Anti-rombo"), (cur.dsp.respOn && cur.dsp.respBody > 0, "Respiro"), (cur.dsp.lpOn, "Alti morbidi"), (cur.dsp.humOn, "Anti-ronzio")].filter { $0.0 }.map { $0.1 }
@@ -2433,9 +2434,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // misure e limitatore
         // 0.13.3 ogni nome sopra le sue barre (IN: barre a 840-860, OUT: 880-900)
-        for (t, cx) in [("ingresso", 850.0), ("uscita", 890.0)] as [(String, CGFloat)] {
+        for (t, x, w) in [("ingresso", 820.0, 60.0), ("uscita", 872.0, 36.0)] as [(String, CGFloat, CGFloat)] {
             let l = label(t, 10, Theme.dim); l.alignment = .center
-            put(l, cx - 23, 344, 46, 14)
+            put(l, x, 344, w, 14)
         }
         put(meters, 840, 362, 64, 120)
         meters.toolTip = "IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."

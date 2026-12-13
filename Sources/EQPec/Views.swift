@@ -205,10 +205,11 @@ final class GraphView: FlippedView {
             func fq(_ f: Double) -> String { f >= 1000 ? String(format: "%.1f kHz", f / 1000) : String(format: "%.0f Hz", f) }
             let top = String(format: "%+.1f", hi.element)
             let bottom = String(format: "%+.1f", lo.element)
-            var t = caption + ": picco " + top + " dB a " + fq(freqs[hi.offset])
-            t += " · minimo " + bottom + " dB"
+            var t = caption + ":"
+            if abs(hi.element) >= 0.1 || lo.element > -3 { t += " picco " + top + " dB a " + fq(freqs[hi.offset]) + " ·" }
+            t += " minimo " + bottom + " dB"
             if lo.element < -3 { t += " a " + fq(freqs[lo.offset]) + (cutBy.isEmpty ? "" : " (" + cutBy + ")") }
-            if range > 12 || low > 12 { t += " · scala " + (range == low ? "±" + String(Int(range)) : "+" + String(Int(range)) + "/−" + String(Int(low))) + " dB" }
+            if (range > 12 || low > 12) && cutBy.isEmpty { t += " · scala " + (range == low ? "±" + String(Int(range)) : "+" + String(Int(range)) + "/−" + String(Int(low))) + " dB" }
             t = t.replacingOccurrences(of: "-", with: "−")
             Theme.draw(t, at: NSPoint(x: 24, y: 16), size: 9, align: .left)
         }
