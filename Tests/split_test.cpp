@@ -69,6 +69,17 @@ int main() {
     printf("   15 kHz, blocchi 256/1024: vuoti %lu, SNR %.1f dB\n", h.under, h.snr15k);
     CHECK(h.under <= 2, "blocchi diversi (256 dentro, 1024 fuori): niente vuoti dopo l'avvio (%lu)", h.under);
     CHECK(h.snr15k > 60, "suono pulito anche a 15 kHz (%.1f dB)", h.snr15k);
+    {   // un fermo dell'uscita di 150 ms: la coda si riempie, poi torna all'obiettivo in fretta, senza vuoti
+        static eqsplit::Queue q; q.tab = &tab; q.reset(48000, 1088);
+        std::vector<float> L(256, 0.1f), out(512); double tw = 0, tr = 0, stallAt = 5, stallEnd = 5.15; double maxAfter = 0;
+        while (tr < 12) {
+            if (tw <= tr || (tr >= stallAt && tr < stallEnd && tw < stallEnd)) { q.write(L.data(), L.data(), 256); tw += 256 / 48000.0; }
+            else { if (tr >= stallAt && tr < stallEnd) { tr = stallEnd; continue; } q.read(out.data(), 256); tr += 256 / 48000.0;
+                   if (tr > 7) maxAfter = std::max(maxAfter, (double)q.wr.load() - q.rd); }
+        }
+        printf("   fermo di 150 ms: salti %lu, vuoti %lu, coda dopo 2 s al massimo %.0f (obiettivo 1088)\n", q.jumps.load(), q.under.load(), maxAfter);
+        CHECK(q.jumps.load() == 1 && q.under.load() == 0 && maxAfter < 1088 + 600, "dopo un fermo la coda torna subito all'obiettivo (un salto sfumato)");
+    }
     printf(fails ? "\n%d prove FALLITE\n" : "\ncoda Bluetooth: tutte le prove passate\n", fails);
     return fails ? 1 : 0;
 }

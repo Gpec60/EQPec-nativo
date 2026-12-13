@@ -42,13 +42,15 @@ struct Queue {
     double target = 1024;     // livello voluto (fotogrammi fra la lettura e la scrittura)
     double fillAvg = -1, integ = 0, ratio = 1;
     float fade = 0;
+    bool jumpNext = false;   // coda molto piu' piena del voluto (dopo un fermo): si sfuma, poi si salta avanti
+    std::atomic<unsigned long> jumps{0};
     double fs = 48000;
     std::atomic<unsigned long> under{0}, over{0};
     std::atomic<float> fillShow{0}, ppmShow{0}, targetShow{0};
     const Table *tab = nullptr;
 
     void reset(double rate, double tgt) {
-        std::memset(ring, 0, sizeof(ring)); wr.store(0); rd = 0; primed = false; target = tgt; fillAvg = -1; integ = 0; ratio = 1; fade = 0;
+        std::memset(ring, 0, sizeof(ring)); wr.store(0); rd = 0; primed = false; target = tgt; fillAvg = -1; integ = 0; ratio = 1; fade = 0; jumpNext = false;
         fs = rate > 0 ? rate : 48000; targetShow.store((float)tgt);
     }
     // scrittore: n fotogrammi (L e R separati)
@@ -65,7 +67,13 @@ struct Queue {
             if ((double)w >= target + need) { rd = (double)w - target; primed = true; fade = 0; fillAvg = target; integ = 0; ratio = 1; }
             else { std::memset(dst, 0, sizeof(float) * 2 * n); return; }
         }
+        if (jumpNext) {   // il blocco prima e' sceso a zero: si salta all'obiettivo e si risale in 10 ms (niente clic)
+            jumpNext = false; rd = (double)w - target; fade = 0; fillAvg = target; integ = 0; ratio = 1;
+            jumps.fetch_add(1, std::memory_order_relaxed);
+        }
         double fill = (double)w - rd;
+        bool fadeOut = false;
+        if (fill > target + std::fmax(1024.0, target) + n && fill < kRing - 4096) { fadeOut = true; jumpNext = true; }   // un fermo ha accumulato troppo: non aspetto secondi di correzione
         if (fill > kRing - 4096) { over.fetch_add(1, std::memory_order_relaxed); rd = (double)w - target; fill = target; fillAvg = target; integ = 0; }
         if (fill < n * ratio + need) {   // coda finita: silenzio, si riparte quando torna piena (obiettivo un po' piu' alto)
             under.fetch_add(1, std::memory_order_relaxed);
@@ -96,7 +104,8 @@ struct Queue {
                 int i = (int)((uint64_t)(base + k) & (kRing - 1));
                 yl += cc * ring[2 * i]; yr += cc * ring[2 * i + 1];
             }
-            if (fade < 1) { fade = std::fmin(1.f, fade + fstep); yl *= fade; yr *= fade; }
+            if (fadeOut) { float g = 1.f - (float)(j + 1) / n; yl *= g; yr *= g; }
+            else if (fade < 1) { fade = std::fmin(1.f, fade + fstep); yl *= fade; yr *= fade; }
             dst[2 * j] = yl; dst[2 * j + 1] = yr;
             rd += r0 + (r - r0) * (j + 1) / n;
         }
