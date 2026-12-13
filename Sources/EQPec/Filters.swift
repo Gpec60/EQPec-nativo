@@ -475,12 +475,12 @@ final class FiltersPanel: FlippedView {
         advSwitch.toolTip = "Acceso: il Consigliere ascolta la musica e regola da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB). Spento: toglie i suoi filtri e non propone niente."
         put(advSwitch, 122, 5, 40, 22, in: advBox)
         advState.lineBreakMode = .byTruncatingTail
-        put(advState, 168, 9, 300, 16, in: advBox)
+        put(advState, 168, 9, 290, 16, in: advBox)
         voiceCheck.font = Theme.font(11, .regular)
         let vb = box { [weak self] s in self?.onVoice?((s as? NSButton)?.state == .on) }
         voiceCheck.target = vb; voiceCheck.action = #selector(ActionBox.fire(_:))
         voiceCheck.toolTip = "Con il parlato (podcast, audiolibri, interviste), riconosciuto da solo o scelto in Scena: voce più chiara (+2,5 dB a 3 kHz), bassi puliti (scaffale −2,5 dB sotto 120 Hz, niente passa-alto), S meno taglienti. Con «Anche il DSP»: anche Voce al centro e De-esser leggero."
-        put(voiceCheck, 474, 8, 106, 18, in: advBox)
+        put(voiceCheck, 460, 8, 122, 18, in: advBox)
         scenePopup.addItems(withTitles: Advisor.scenes); scenePopup.controlSize = .small; scenePopup.font = Theme.font(11, .regular)
         let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
