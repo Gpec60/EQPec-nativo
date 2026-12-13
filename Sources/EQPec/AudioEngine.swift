@@ -20,6 +20,18 @@ final class AudioEngine {
 
     private var agg: AudioDeviceID = 0
     private var procID: AudioDeviceIOProcID?
+    // 0.13.7 Bluetooth senza aggregato: un IOProc sul ponte e uno sull'uscita, con una coda in mezzo
+    private(set) var split = false
+    private var procIn: AudioDeviceIOProcID?, procOut: AudioDeviceIOProcID?
+    private var splitIn: AudioDeviceID = 0, splitOut: AudioDeviceID = 0
+    private(set) var outBufferFrames: UInt32 = 0
+    /// livello della coda (Bluetooth): medio e obiettivo (campioni), correzione (ppm), vuoti, troppo piena
+    func splitInfo() -> (fill: Double, target: Double, ppm: Double, under: UInt, over: UInt) {
+        guard let h = hal, split else { return (0, 0, 0, 0, 0) }
+        var f = 0.0, t = 0.0, p = 0.0; var u: UInt = 0, o: UInt = 0
+        eqc_hal_split_info(h, &f, &t, &p, &u, &o)
+        return (f, t, p, u, o)
+    }
     private var hal: OpaquePointer?
     private var listeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     var onRestartNeeded: ((String) -> Void)?
@@ -161,7 +173,7 @@ final class AudioEngine {
     /// (quello che il Mac dichiara per l'uscita vera: con il Bluetooth e' quasi tutto).
     struct Latency { var ours = 0.0, device = 0.0; var total: Double { ours + device } }
     func latencyParts(truePeak: Bool = false, convolution: Bool = false) -> Latency {
-        guard running, agg != 0, sampleRate > 0 else { return Latency() }
+        guard running, agg != 0 || split, sampleRate > 0 else { return Latency() }
         func lat(_ obj: AudioObjectID, _ scope: AudioObjectPropertyScope) -> Double {
             Double(CA.get(obj, kAudioDevicePropertyLatency, scope, UInt32(0)))
                 + Double(CA.get(obj, kAudioDevicePropertySafetyOffset, scope, UInt32(0)))
@@ -173,7 +185,9 @@ final class AudioEngine {
         if let o = output, let first = CA.ids(o.id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).first {
             strm = Double(CA.get(first, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, UInt32(0)))
         }
-        let mine = bridge + 2 * Double(bufferFrames) + (truePeak ? 192 : 0) + (convolution ? Double(eqc_conv_latency()) : 0)
+        // 0.13.7 Bluetooth separato: buffer del ponte + coda (con il ricampionatore) + buffer dell'uscita
+        let path = split ? Double(bufferFrames) + max(splitInfo().target, splitInfo().fill) + 16 + Double(outBufferFrames) : 2 * Double(bufferFrames)
+        let mine = bridge + path + (truePeak ? 192 : 0) + (convolution ? Double(eqc_conv_latency()) : 0)
             + Double(eqc_extra_latency(dsp))   // Preciso (fase lineare) e Allineamento
         return Latency(ours: mine / sampleRate * 1000, device: (dev + strm) / sampleRate * 1000)
     }
@@ -195,6 +209,10 @@ final class AudioEngine {
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
         if bh.nominalRate != rate {
             CA.set(bh.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
+        }
+        // 0.13.7 Bluetooth: niente aggregato (il Mac vi aggiunge i margini del Bluetooth anche all'ingresso)
+        if out.isBluetooth && !UserDefaults.standard.bool(forKey: "btAggregate") {
+            return startSplit(bh: bh, out: out, rate: rate)
         }
 
         let desc: [String: Any] = [
@@ -293,6 +311,77 @@ final class AudioEngine {
         return nil
     }
 
+    /// 0.13.7 Bluetooth: il ponte e l'uscita lavorano ognuno col suo IOProc; in mezzo una coda corta con ricampionatore
+    private func startSplit(bh: AudioDevice, out: AudioDevice, rate: Double) -> String? {
+        for _ in 0..<30 where abs(bh.nominalRate - rate) > 1 { usleep(50_000) }
+        guard abs(bh.nominalRate - rate) < 1 else {
+            Log.write("Bluetooth: il ponte resta a \(bh.nominalRate) Hz, uscita a \(rate) Hz")
+            return "Il ponte non va a \(Int(rate)) Hz come \(out.name)."
+        }
+        CA.set(bh.id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        let inB: UInt32 = CA.get(bh.id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        CA.set(out.id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        let outB: UInt32 = CA.get(out.id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, bufferFrames)
+        bufferFrames = inB; outBufferFrames = outB
+        sampleRate = rate
+        eqc_set_sample_rate(dsp, sampleRate)
+        guard let h = eqc_hal_create(dsp, 0, 0) else { return "Memoria insufficiente." }
+        eqc_hal_set_rate(h, sampleRate)
+        eqc_hal_split_setup(h, Int32(inB), Int32(outB))
+        hal = h
+        split = true; splitIn = bh.id; splitOut = out.id
+        var pin: AudioDeviceIOProcID?, pout: AudioDeviceIOProcID?
+        var err = AudioDeviceCreateIOProcID(bh.id, eqc_hal_ioproc_in, UnsafeMutableRawPointer(h), &pin)
+        if err == noErr, let p = pin { procIn = p; streamsOff(bh.id, p, input: false) }
+        if err == noErr { err = AudioDeviceCreateIOProcID(out.id, eqc_hal_ioproc_out, UnsafeMutableRawPointer(h), &pout) }
+        if err == noErr, let p = pout { procOut = p; streamsOff(out.id, p, input: true) }   // mai il microfono della cuffia (resta in alta qualita')
+        if err == noErr, let p = procIn { err = AudioDeviceStart(bh.id, p) }
+        if err == noErr, let p = procOut { err = AudioDeviceStart(out.id, p) }
+        guard err == noErr else {
+            Log.write("Bluetooth separato: errore \(err)")
+            stop(restoreTo: nil)
+            return "L'audio non parte (errore \(err))."
+        }
+        Log.write("avvio Bluetooth separato (senza aggregato): ponte \(bh.name) \(bh.nominalRate) Hz buffer \(inB), uscita \(out.name) \(out.nominalRate) Hz buffer \(outB), coda \(Int(splitInfo().target)) campioni")
+        input = bh
+        output = out
+        overloads = 0; overloadTimes = []; autoRaised = 0
+        running = true
+        for dev in [bh.id, out.id] {
+            listen(dev, kAudioDeviceProcessorOverload) { [weak self] in
+                guard let self = self else { return }
+                self.overloads += 1
+                if self.overloads <= 50 { Log.write("fermo (sovraccarico) n. \(self.overloads) sul \(dev == bh.id ? "ponte" : "Bluetooth") | coda \(Int(self.splitInfo().fill))/\(Int(self.splitInfo().target)), vuoti \(self.splitInfo().under)") }
+            }
+        }
+        let myRate = sampleRate
+        func rateOf(_ id: AudioObjectID) -> Double { Double(CA.get(id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(0))) }
+        listen(bh.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(bh.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("il ponte ha cambiato frequenza: \(r) Hz") } }
+        listen(out.id, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            let r = rateOf(out.id); if abs(r - myRate) > 1 { self?.onRestartNeeded?("l'uscita ha cambiato frequenza: \(r) Hz") } }
+        if manageSystemOutput && AudioDevice.defaultOutput() != bh.id {
+            let ok = AudioDevice.setDefaultOutput(bh.id)
+            Log.write("uscita del Mac -> BlackHole: \(ok ? "ok" : "NON riuscito")")
+        }
+        return nil
+    }
+    /// spegne per il nostro IOProc gli stream che non servono (uscite del ponte, microfono della cuffia)
+    private func streamsOff(_ dev: AudioDeviceID, _ proc: AudioDeviceIOProcID, input: Bool) {
+        let n = CA.streamCount(dev, input: input)
+        guard n > 0 else { return }
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyIOProcStreamUsage,
+                                              mScope: input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput, mElement: 0)
+        let size = 12 + 4 * n
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size + 8, alignment: 8)
+        defer { raw.deallocate() }
+        memset(raw, 0, size + 8)
+        raw.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        raw.storeBytes(of: UInt32(n), toByteOffset: 8, as: UInt32.self)
+        let st = AudioObjectSetPropertyData(dev, &addr, 0, nil, UInt32(size), raw)
+        Log.write("stream \(input ? "d'ingresso" : "d'uscita") spenti per EQPec su \(CA.string(dev, kAudioDevicePropertyDeviceUID) ?? "?"): \(n) (\(st == noErr ? "ok" : "errore \(st)"))")
+    }
+
     /// Ferma l'audio. Se restoreTo e' dato, rimette quell'uscita come uscita del Mac.
     func stop(restoreTo uid: String?) {
         if running { declareLatency(ms: 0) }
@@ -306,6 +395,9 @@ final class AudioEngine {
             AudioDeviceDestroyIOProcID(agg, pid)
             procID = nil
         }
+        if let p = procOut { AudioDeviceStop(splitOut, p); AudioDeviceDestroyIOProcID(splitOut, p); procOut = nil }
+        if let p = procIn { AudioDeviceStop(splitIn, p); AudioDeviceDestroyIOProcID(splitIn, p); procIn = nil }
+        split = false; splitIn = 0; splitOut = 0; outBufferFrames = 0
         destroyAggregate()
         if let h = hal { eqc_hal_destroy(h); hal = nil }
         running = false

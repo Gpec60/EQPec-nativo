@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.6"
+let appVersion = "0.13.7"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -345,6 +345,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             peakLabel.stringValue = "anti-distorsione −2,5 dB"; peakLabel.textColor = Theme.amber
             shot(window.contentView!, "dsp-protezione")
             d.set(false, forKey: "advisorDSP"); d.set(false, forKey: "advAll")
+            // 0.13.7: ritardo Bluetooth e Sincronia video
+            showTab(0); RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            latencyLabel.stringValue = "EQPec 22 ms"; latencyDetail.stringValue = "BT dichiarato 191 · video +40"
+            statusLabel.stringValue = "In funzione · ingresso 48 kHz → 48 kHz · 32 bit float (Bluetooth) · nessun fermo"
+            shot(window.contentView!, "bande-bluetooth")
+            showSync(syncButton); syncSlider.doubleValue = 40; syncValue.stringValue = "+40 ms"
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
+            syncPopover.close()
             // prova del lettore del registro di Musica con righe vere (come le scrive Musica)
             let mf = MusicFormat(); var lines: [String] = []
             let t0 = Date()
@@ -435,14 +444,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Dice al Mac quanto ritardo ha davvero l'uscita (EQPec + cuffie): i video restano in sincrono come senza EQPec.
     var declaredMs = -1.0
+    /// 0.13.7 Sincronia video (ms, per uscita): si aggiunge al ritardo dichiarato al Mac
+    var videoSync: Double {
+        get { (d.dictionary(forKey: "videoSync") as? [String: Double])?[audio.output?.uid ?? ""] ?? 0 }
+        set { var m = d.dictionary(forKey: "videoSync") as? [String: Double] ?? [:]; if let u = audio.output?.uid { m[u] = newValue }; d.set(m, forKey: "videoSync") }
+    }
+    let syncPopover = NSPopover()
+    let syncButton = NSButton(title: "", target: nil, action: nil)
+    let syncSlider = NSSlider(value: 0, minValue: -200, maxValue: 400, target: nil, action: nil)
+    let syncValue = label("", 12, Theme.text)
+    @objc func showSync(_ b: NSButton) {
+        if syncPopover.contentViewController == nil {
+            let v = FlippedView(frame: NSRect(x: 0, y: 0, width: 320, height: 132))
+            let t = label("Sincronia video", 13, Theme.text); t.frame = NSRect(x: 14, y: 10, width: 200, height: 18); v.addSubview(t)
+            syncValue.frame = NSRect(x: 220, y: 10, width: 86, height: 18); syncValue.alignment = .right; v.addSubview(syncValue)
+            syncSlider.frame = NSRect(x: 12, y: 34, width: 296, height: 22); syncSlider.target = self; syncSlider.action = #selector(syncMoved(_:))
+            syncSlider.isContinuous = true; syncSlider.numberOfTickMarks = 13; v.addSubview(syncSlider)
+            let h = label("Se nei video la voce arriva dopo le labbra, sposta a destra (+): il Mac ritarda un po' le immagini. Vale per questa uscita. Dopo un cambio riavvia il video.", 10, Theme.dim)
+            h.frame = NSRect(x: 14, y: 62, width: 292, height: 44); h.maximumNumberOfLines = 3; h.lineBreakMode = .byWordWrapping; v.addSubview(h)
+            let z = NSButton(title: "Azzera", target: self, action: #selector(syncZero)); z.bezelStyle = .rounded; z.controlSize = .small
+            z.frame = NSRect(x: 236, y: 104, width: 74, height: 22); v.addSubview(z)
+            let vc = NSViewController(); vc.view = v
+            syncPopover.contentViewController = vc; syncPopover.behavior = .transient
+        }
+        syncSlider.doubleValue = videoSync; syncText()
+        syncPopover.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY)
+    }
+    func syncText() { syncValue.stringValue = (videoSync == 0 ? "0" : String(format: "%+.0f", videoSync).replacingOccurrences(of: "-", with: "−")) + " ms" }
+    @objc func syncMoved(_ s: NSSlider) { videoSync = (s.doubleValue / 10).rounded() * 10; syncText(); declareLatency() }
+    @objc func syncZero() { videoSync = 0; syncSlider.doubleValue = 0; syncText(); declareLatency() }
     var preVolume: Float?
     func declareLatency(force: Bool = false) {
         guard audio.running else { return }
         let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
-        if force || abs(lp.total - declaredMs) > 3 {
-            if audio.declareLatency(ms: lp.total) {
-                if abs(lp.total - declaredMs) > 3 || force { Log.write(String(format: "ritardo dichiarato al Mac: %.0f ms (EQPec %.0f + uscita %.0f)", lp.total, lp.ours, lp.device)) }
-                declaredMs = lp.total
+        let total = max(0, lp.total + videoSync)   // 0.13.7 Sincronia video: correzione a mano (cuffie che hanno piu' ritardo di quanto dichiarano)
+        if force || abs(total - declaredMs) > 3 {
+            if audio.declareLatency(ms: total) {
+                if abs(total - declaredMs) > 3 || force { Log.write(String(format: "ritardo dichiarato al Mac: %.0f ms (EQPec %.0f + uscita %.0f%@)", total, lp.ours, lp.device, videoSync == 0 ? "" : String(format: " + sincronia video %+.0f", videoSync))) }
+                declaredMs = total
             } else if force { Log.write("ritardo: il driver installato non lo accetta (serve il driver 4)") }
         }
     }
@@ -2262,9 +2301,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
         let bt = audio.output?.isBluetooth ?? false
         latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
-        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) : String(format: "EQPec %.0f + uscita %.0f", lp.ours, lp.device)) : ""
-        latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, anticipo del limitatore) e' misurato. Quello dell'uscita e' il valore che il Mac dichiara: "
-            + "con il Bluetooth e' una stima prudente del Mac, non un ritardo misurato, e di solito nella pratica e' molto piu' basso. Qui si mostra solo la parte di EQPec."
+        let vs = videoSync == 0 ? "" : " · video " + String(format: "%+.0f", videoSync).replacingOccurrences(of: "-", with: "−")
+        latencyDetail.stringValue = audio.running ? (bt ? String(format: "BT dichiarato %.0f", lp.device) + vs : String(format: "EQPec %.0f + uscita %.0f", lp.ours, lp.device) + vs) : ""
+        let si = audio.splitInfo()
+        latencyDetail.toolTip = "Il ritardo di EQPec (ponte, buffer, coda, anticipo del limitatore) è calcolato. Quello dell'uscita è il valore che il Mac dichiara per la cuffia: con il Bluetooth è il codec, uguale con ogni app."
+            + (audio.split ? String(format: " Bluetooth: ponte e cuffia separati, coda %.0f campioni, correzione orologio %+.0f ppm%@.", si.fill, si.ppm, si.under > 0 ? ", vuoti \(si.under)" : "") : "")
+            + " Clic per la Sincronia video."
         let hard = UInt(eqc_hard_clips(audio.dsp))
         clipLabel.stringValue = hard == 0 ? "nessun clip" : "clip: \(hard) da quando è acceso"
         clipLabel.toolTip = "Campioni tagliati oltre 0 dB in uscita, contati da quando EQPec è acceso. Rosso = ce ne sono di nuovi adesso: abbassa il Livello o la soglia del limitatore (−0,5 dB)."
@@ -2364,6 +2406,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         DispatchQueue.main.async { [weak self] in
             self?.flash("\(name): rimesso il tuo setup" + (st.name.isEmpty ? "" : " «\(st.name)»") + note)
         }
+    }
+    @objc func toggleBtAggregate(_ m: NSMenuItem) {
+        let on = !d.bool(forKey: "btAggregate"); d.set(on, forKey: "btAggregate"); m.state = on ? .on : .off
+        Log.write("Bluetooth: \(on ? "collegamento combinato" : "separato")")
+        flash(on ? "Bluetooth: collegamento combinato (come prima)" : "Bluetooth: ponte e cuffia separati (meno ritardo)")
+        if powered && (audio.output?.isBluetooth ?? false) { startAudio() }
     }
     @objc func togglePerOutput(_ m: NSMenuItem) {
         d.set(!perOutput, forKey: "perOutputSetup"); m.state = perOutput ? .on : .off
@@ -2474,6 +2522,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         po.target = self; po.state = perOutput ? .on : .off
         po.toolTip = "Cuffie, AirPods, DAC: ognuna ritrova l'ultimo setup (bande, preset, DSP) che hai usato con lei"
         au.addItem(po)
+        let ba = NSMenuItem(title: "Bluetooth: collegamento combinato (come fino alla 0.13.6)", action: #selector(toggleBtAggregate(_:)), keyEquivalent: "")
+        ba.target = self; ba.state = d.bool(forKey: "btAggregate") ? .on : .off
+        ba.toolTip = "Di solito spento: con il Bluetooth EQPec legge il ponte e scrive alla cuffia separatamente (meno ritardo). Accendilo solo se il Bluetooth ha problemi."
+        au.addItem(ba)
         au.addItem(.separator())
         au.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
         au.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
@@ -2581,6 +2633,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(label("RITARDO", 9, Theme.inkDim), 704, 38, 100, 12, in: head)
         put(latencyLabel, 704, 56, 80, 18, in: head)
         put(latencyDetail, 704, 76, 90, 12, in: head)
+        syncButton.target = self; syncButton.action = #selector(showSync(_:))   // 0.13.7 clic sul ritardo: Sincronia video
+        syncButton.isBordered = false; syncButton.isTransparent = true; syncButton.toolTip = "Sincronia video: clic per regolare"
+        put(syncButton, 700, 34, 88, 56, in: head)
         put(label("PONTE", 9, Theme.inkDim), 792, 38, 120, 12, in: head)
         driverButton.isBordered = false
         driverButton.target = self; driverButton.action = #selector(driverClicked)

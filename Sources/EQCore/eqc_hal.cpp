@@ -6,6 +6,7 @@
 #include <cstring>
 #include <chrono>
 #include <new>
+#include "split.h"
 
 namespace { const int kChunk = 1024; const int kRing = 8192; const int kCap = 1 << 18; }
 
@@ -32,7 +33,12 @@ struct eqc_hal {
     std::atomic<unsigned> wpos;
     double rate;
     std::atomic<float> volTarget; float volNow; float G[kChunk];   // volume (tasti del Mac) applicato qui, con rampa
+    // 0.13.7 modo separato (Bluetooth): coda fra l'IOProc del ponte e quello dell'uscita
+    eqsplit::Queue q;
+    float sx[2 * 16384];
+    float tL[kChunk], tR[kChunk];
 };
+static eqsplit::Table gSplitTable;
 
 extern "C" {
 
@@ -81,6 +87,20 @@ float eqc_hal_take_max_ms(eqc_hal *h) { return h ? h->maxMs.exchange(0.f) : 0.f;
 unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 3 ? h->guards : out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
+void eqc_hal_split_setup(eqc_hal *h, int inB, int outB) {
+    if (!h) return;
+    h->q.tab = &gSplitTable;
+    // obiettivo: un blocco d'ingresso + uno d'uscita + margine (i due IOProc non sono allineati); se la coda si svuota sale da solo
+    h->q.reset(h->rate, (double)(inB > 0 ? inB : 512) + (outB > 0 ? outB : 512) + 128);
+}
+void eqc_hal_split_info(eqc_hal *h, double *fill, double *target, double *ppm, unsigned long *under, unsigned long *over) {
+    if (!h) return;
+    if (fill) *fill = h->q.fillShow.load(std::memory_order_relaxed);
+    if (target) *target = h->q.targetShow.load(std::memory_order_relaxed);
+    if (ppm) *ppm = h->q.ppmShow.load(std::memory_order_relaxed);
+    if (under) *under = h->q.under.load(std::memory_order_relaxed);
+    if (over) *over = h->q.over.load(std::memory_order_relaxed);
+}
 
 // trova (buffer, canale) del canale logico `ch` partendo dallo stream `first`
 static bool locate(const AudioBufferList *bl, int first, int ch, int &buf, int &sub) {
@@ -224,6 +244,47 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     if (opk > h->outPeak.load(std::memory_order_relaxed)) h->outPeak.store(opk, std::memory_order_relaxed);
     h->callbacks.fetch_add(1, std::memory_order_relaxed);
     return noErr;
+}
+
+// 0.13.7 ponte: legge l'ingresso e lo mette in coda (nient'altro: l'EQ gira dalla parte dell'uscita)
+OSStatus eqc_hal_ioproc_in(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in,
+                           const AudioTimeStamp *, AudioBufferList *out, const AudioTimeStamp *, void *ctx) {
+    eqc_hal *h = (eqc_hal *)ctx;
+    if (!h) return noErr;
+    if (out) for (UInt32 b = 0; b < out->mNumberBuffers; b++) if (out->mBuffers[b].mData) std::memset(out->mBuffers[b].mData, 0, out->mBuffers[b].mDataByteSize);
+    int ib[2], is[2];
+    bool l = locate(in, 0, 0, ib[0], is[0]), r = locate(in, 0, 1, ib[1], is[1]);
+    if (!l) return noErr;
+    if (!r) { ib[1] = ib[0]; is[1] = is[0]; }
+    const AudioBuffer &a0 = in->mBuffers[ib[0]], &a1 = in->mBuffers[ib[1]];
+    int st0 = (int)a0.mNumberChannels, st1 = (int)a1.mNumberChannels;
+    if (!a0.mData || !a1.mData || st0 <= 0 || st1 <= 0) return noErr;
+    int frames = std::min((int)(a0.mDataByteSize / (sizeof(float) * st0)), (int)(a1.mDataByteSize / (sizeof(float) * st1)));
+    const float *s0 = (const float *)a0.mData, *s1 = (const float *)a1.mData;
+    for (int done = 0; done < frames; done += kChunk) {
+        int n = std::min(kChunk, frames - done);
+        for (int t = 0; t < n; t++) { h->tL[t] = s0[(done + t) * st0 + is[0]]; h->tR[t] = s1[(done + t) * st1 + is[1]]; }
+        h->q.write(h->tL, h->tR, n);
+    }
+    return noErr;
+}
+// 0.13.7 uscita: prende dalla coda (ricampionato), poi tutto come sempre (volume, guardia, EQ, misure)
+OSStatus eqc_hal_ioproc_out(AudioObjectID dev, const AudioTimeStamp *now, const AudioBufferList *,
+                            const AudioTimeStamp *inTime, AudioBufferList *out, const AudioTimeStamp *outTime, void *ctx) {
+    eqc_hal *h = (eqc_hal *)ctx;
+    if (!h || !out) return noErr;
+    int ob, os;
+    if (!locate(out, 0, 0, ob, os)) return eqc_hal_ioproc(dev, now, nullptr, inTime, out, outTime, ctx);
+    const AudioBuffer &a = out->mBuffers[ob];
+    int frames = a.mNumberChannels ? (int)(a.mDataByteSize / (sizeof(float) * a.mNumberChannels)) : 0;
+    if (frames > 16384) frames = 16384;
+    h->q.read(h->sx, frames);
+    AudioBufferList fake;
+    fake.mNumberBuffers = 1;
+    fake.mBuffers[0].mNumberChannels = 2;
+    fake.mBuffers[0].mDataByteSize = (UInt32)(frames * 2 * sizeof(float));
+    fake.mBuffers[0].mData = h->sx;
+    return eqc_hal_ioproc(dev, now, &fake, inTime, out, outTime, ctx);
 }
 
 }  // extern "C"
