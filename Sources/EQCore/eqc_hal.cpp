@@ -91,7 +91,8 @@ void eqc_hal_split_setup(eqc_hal *h, int inB, int outB) {
     if (!h) return;
     h->q.tab = &gSplitTable;
     // obiettivo: un blocco d'ingresso + uno d'uscita + margine (i due IOProc non sono allineati); se la coda si svuota sale da solo
-    h->q.reset(h->rate, (double)(inB > 0 ? inB : 512) + (outB > 0 ? outB : 512) + 128);
+    // margine 12 ms: i due IOProc girano su thread diversi e il Mac a volte li ritarda (il Bluetooth ha comunque ~200 ms suoi)
+    h->q.reset(h->rate, (double)(inB > 0 ? inB : 512) + (outB > 0 ? outB : 512) + std::max(128.0, 0.012 * (h->rate > 0 ? h->rate : 48000.0)));
 }
 void eqc_hal_split_info(eqc_hal *h, double *fill, double *target, double *ppm, unsigned long *under, unsigned long *over) {
     if (!h) return;

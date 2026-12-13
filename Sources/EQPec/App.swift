@@ -3091,6 +3091,9 @@ func runSplitSelfTest(outputName: String) -> Int32 {
     if let err = a.startForTest(outputUID: out.uid) { print("ERRORE avvio:", err); return 1 }
     check(a.split, "percorso separato attivo (niente aggregato)")
     a.setVolumeGain(1)
+    let bhVol = bh.outputVolume
+    if bh.volumeSettable { _ = bh.setVolumeScalar(1) }   // BlackHole scala con il suo volume (le prove prima lo lasciano basso)
+    defer { if let v = bhVol, bh.volumeSettable { _ = bh.setVolumeScalar(v) } }
     // un'altra app (come Musica) suona nel ponte: tono 1 kHz a -12 dBFS
     var ph = 0.0; let rate = a.sampleRate
     var pid: AudioDeviceIOProcID?
