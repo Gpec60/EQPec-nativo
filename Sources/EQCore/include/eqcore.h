@@ -104,6 +104,8 @@ typedef struct {
     int bark_on;                           // 31 bande su scala di Bark (dell'udito) invece di 1/3 d'ottava
     double ceiling_db;                     // 0.10.1 tetto: il guadagno totale (curva + Livello) non supera mai questo valore (0, -3, -6...)
     double resp_air_db, resp_body_db;      // 0.13.1 Respiro: Aria (scaffale 12 kHz) e Corpo (scaffale 90 Hz + passa-alto 22 Hz), 0..4 dB
+    int prot_on;                           // 0.13.6 protezione distorsione: abbassa piano solo il livello d'ingresso quando i picchi
+                                           //   prima del limitatore lo farebbero lavorare troppo (o tagliare); mai sotto -12 dB
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
@@ -132,6 +134,10 @@ double eqc_take_dyn_db(eqc_engine *e);
 double eqc_lim_makeup_db(eqc_engine *e);
 // abbassamento automatico (dB, <= 0) perche' la somma di tutto non superi il tetto
 double eqc_headroom_db(eqc_engine *e);
+// 0.13.6 protezione distorsione: quanto e' abbassato adesso il livello d'ingresso (dB, <= 0) e il picco prima del limitatore
+// che la guida (dBFS, senza la protezione) e il limite che vuole rispettare (dBFS)
+double eqc_protect_db(eqc_engine *e);
+void eqc_protect_info(eqc_engine *e, double *peak_db, double *target_db);
 
 void eqc_set_user(eqc_engine *e, const eqc_ufilter *filters, int count);
 // Risposta (dB) di un solo gruppo, per le miniature: 0 bande + profilo, 1 DSP, 2 Filtri, 3 Impianto (casse + elettronica)

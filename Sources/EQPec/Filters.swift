@@ -118,7 +118,16 @@ final class Advisor {
         var hasProfile = false
         var elecOn = false, elecAmount = 1.0, spkOn = false, dessOn = false
         var voiceMode = false     // 0.13.4 interruttore «Voce»: con il parlato, chiarezza
+        // 0.13.6 «Tutto il DSP»
+        var all = false
+        var macVolume = 1.0       // volume del Mac 0..1 (basso: Loudness, Compressore dolce)
+        var crestDb = 14.0        // picco meno livello medio del brano (dB, media lunga): basso = brano molto compresso
+        var limWorkDb = 0.0       // quanto ha lavorato il limitatore negli ultimi 15 s (dB, massimo)
+        var protDb = 0.0          // protezione distorsione adesso (dB, <= 0)
+        var owned: Set<String> = []   // funzioni DSP gia' accese dal Consigliere (restano finche' servono: niente accendi-spegni)
     }
+    /// le funzioni in piu' con «Tutto il DSP» (oltre a De-esser, EQ dinamico, Brillantezza, Bassi+, Calore, Voce)
+    static let allExtra = ["Presenza", "Bassi", "Acuti", "Loudness", "Respiro", "Punch", "Compressore", "Livello intelligente", "Protezione distorsione"]
     /// 5 posti fissi: passa-alto, scaffale bassi, campana medi-alti, scaffale alti, campana sibilanti.
     /// Posti fissi = nel motore ogni filtro resta al suo posto e cambia piano (niente clic).
     static func slots() -> [UserFilter] {
@@ -320,6 +329,18 @@ final class Advisor {
         if ![7, 9].contains(sc), corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
         if [0, 1, 2, 3, 4, 5, 10].contains(sc), cb > 0 { r.dsp["Bassi+"] = cb >= 1.5 ? 0.35 : 0.25 }
         if [6, 8].contains(sc), (min(0, corr(dP, 2, 0.6)) < 0 || corr(dA, 3, 0.5) < 0) { r.dsp["Calore"] = 2 }
+        if c.all {   // 0.13.6 Tutto il DSP: solo quando i filtri non bastano o la situazione lo chiede, sempre poco
+            if ![9].contains(sc), dP <= -3 { r.dsp["Presenza"] = dP <= -5 ? 1.5 : 1 }                       // medi-alti lontani
+            // scaffale dei bassi gia' al massimo (i Bassi accesi contano gia' nella misura: restano finche' i bassi non sono sopra il tipico)
+            if c.owned.contains("Bassi") ? cb >= 0 : (t[1].gain >= 3 && cb >= 2) { r.dsp["Bassi"] = 1.5 }
+            if t[3].gain >= 3, dA <= -6 { r.dsp["Acuti"] = 1 }                                               // scaffale degli alti gia' al massimo
+            if c.macVolume < 0.35 && sc != Self.voiceScene { r.dsp["Loudness"] = 0.3 }                      // volume basso: l'orecchio perde bassi e alti
+            if [6, 7, 8].contains(sc) && r.confident && dP <= 2 && dS <= 2.5 { r.dsp["Respiro"] = 0.3 }      // jazz, classica, acustica: un po' d'aria e spazio
+            if [1, 3, 4, 5].contains(sc) && c.crestDb < 9 { r.dsp["Punch"] = 0.2 }                         // brano molto compresso: attacchi un filo piu' netti
+            if [7, 10].contains(sc) && c.macVolume < 0.35 && c.crestDb > 16 { r.dsp["Compressore"] = 1 }    // classica/cinema a volume basso: pianissimi udibili
+            if sc == Self.voiceScene { r.dsp["Livello intelligente"] = 0.4 }                                // parlato: volume costante
+            if c.limWorkDb > 3 || c.protDb < -0.3 { r.dsp["Protezione distorsione"] = 1 }                   // il limitatore lavora troppo
+        }
         func sg(_ x: Double) -> String { (abs(x) < 0.5 ? "0" : String(format: "%+.0f", x)).replacingOccurrences(of: "-", with: "−") }
         r.measure = "Misura (media 15 s) rispetto al tipico di \(Self.sceneNames[sc]): bassi \(sg(dB)) dB · medi-alti \(sg(dP)) · sibilanti \(sg(dS)) · aria \(sg(dA))"
             + (abs(c.bassChainDb) >= 1 ? String(format: " · bassi già cambiati da bande/DSP/impianto: %+.0f dB", c.bassChainDb).replacingOccurrences(of: "-", with: "−") : "")
@@ -394,9 +415,12 @@ final class FiltersPanel: FlippedView {
     var onDSP: ((Bool) -> Void)?
     var onRestoreDSP: (() -> Void)?
     var onAllow: ((String, Bool) -> Void)?
+    var onAll: ((Bool) -> Void)?
     static let advDSPNames = ["De-esser", "EQ dinamico", "Brillantezza", "Bassi+", "Calore", "Voce"]
     private var allowChecks: [NSButton] = []
     let dspCheck = NSButton(checkboxWithTitle: "Anche il DSP", target: nil, action: nil)
+    let allCheck = NSButton(checkboxWithTitle: "Tutto il DSP", target: nil, action: nil)
+    let allLine = label("", 10, Theme.dim)
     let dspLine = label("", 10, Theme.accent)
     let restoreButton = NSButton(title: "Rimetti come prima", target: nil, action: nil)
     let copyButton = NSButton(title: "Copia nei miei filtri", target: nil, action: nil)
@@ -530,7 +554,17 @@ final class FiltersPanel: FlippedView {
             b.target = bx; b.action = #selector(ActionBox.fire(_:))
             put(b, x, 180, w, 22, in: advBox)
         }
-        onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton] + allowChecks
+        // 0.13.6 «Tutto il DSP»: anche le altre funzioni che cambiano il suono della musica, sempre a dosi piccole
+        allCheck.font = Theme.font(11, .regular)
+        let alb = box { [weak self] s in self?.onAll?((s as? NSButton)?.state == .on) }
+        allCheck.target = alb; allCheck.action = #selector(ActionBox.fire(_:))
+        allCheck.toolTip = "Il Consigliere può usare anche: " + Advisor.allExtra.joined(separator: ", ") + ". Sempre a dosi piccole e piano, mai sulle funzioni che hai acceso tu, mai il volume del Mac. Restano tue (non le tocca): cuffie, casse, elettronica, Suona come, crossfeed, ampiezza, bilanciamento, convoluzione e le funzioni Studio."
+        put(allCheck, 330, 182, 104, 18, in: advBox)
+        allLine.lineBreakMode = .byTruncatingTail
+        allLine.stringValue = "anche " + Advisor.allExtra.joined(separator: ", ")
+        allLine.toolTip = allCheck.toolTip
+        put(allLine, 436, 184, 322, 14, in: advBox)
+        onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton, allCheck, allLine] + allowChecks
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
         for v in onlyWhenOn { v.isHidden = true }
@@ -572,7 +606,8 @@ final class FiltersPanel: FlippedView {
         }
     }
 
-    func showAdvisorDSP(on: Bool, line: String, canRestore: Bool, allowed: Set<String>) {
+    func showAdvisorDSP(on: Bool, line: String, canRestore: Bool, allowed: Set<String>, all: Bool = false) {
+        allCheck.state = all ? .on : .off; allCheck.isEnabled = on; allLine.textColor = on && all ? Theme.accent : Theme.dim
         for (i, c) in allowChecks.enumerated() { let st: NSControl.StateValue = allowed.contains(Self.advDSPNames[i]) ? .on : .off; if c.state != st { c.state = st }; c.isEnabled = true }
         dspCheck.state = on ? .on : .off
         if dspLine.stringValue != line { dspLine.stringValue = line }

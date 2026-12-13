@@ -44,7 +44,10 @@ struct DSPSetup: Codable, Equatable {
     var slComp = false                      // 0.12.2 Suona come: volume percepito uguale (entro il Tetto)
     var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
+    var protOn = false                      // 0.13.6 protezione distorsione (abbassa piano solo il livello d'ingresso)
 
+    /// 0.13.6 per le funzioni solo accesa/spenta del Consigliere (Compressore, Protezione): nessun valore
+    var advNone: Double { get { 0 } set {} }
     init() {}
     // impostazioni salvate prima: i campi che mancano restano ai valori iniziali
     init(from dec: Decoder) throws {
@@ -66,7 +69,7 @@ struct DSPSetup: Codable, Equatable {
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
         g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn); g(.slComp, &slComp)
-        g(.respOn, &respOn); g(.respSize, &respSize); g(.respAir, &respAir); g(.respBody, &respBody); g(.respWidth, &respWidth); g(.respSpace, &respSpace)
+        g(.protOn, &protOn); g(.respOn, &respOn); g(.respSize, &respSize); g(.respAir, &respAir); g(.respBody, &respBody); g(.respWidth, &respWidth); g(.respSpace, &respSpace)
     }
 
     /// nomi delle funzioni accese (per l'avviso e il registro)
@@ -201,6 +204,7 @@ enum DSPData {
             if s.ambOn { d.amb = min(1, s.amb + a) } else if a > 0 { d.amb_on = 1; d.amb = a }
         }
         d.dess_on = s.dessOn ? 1 : 0; d.dess = s.dess
+        d.prot_on = s.protOn ? 1 : 0
         d.warm_on = s.warmOn ? 1 : 0; d.warm_db = s.warmDb
         d.exc_on = s.excOn ? 1 : 0; d.exc = s.exc
         d.punch_on = s.punchOn ? 1 : 0; d.punch = s.punch
@@ -350,6 +354,8 @@ final class DSPPanel: FlippedView {
                     get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
                 Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
                     get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
+                Row(title: "Protezione distorsione", help: "abbassa piano solo l'ingresso", kind: .none,
+                    get: { ($0.protOn, 0) }, set: { s, on, _ in if let on = on { s.protOn = on } }),
             ]),
             ("Spazio", [
                 Row(title: "Crossfeed", help: "in cuffia come con le casse", kind: .popup(["Leggero", "Medio", "Forte"]),
@@ -445,6 +451,7 @@ final class DSPPanel: FlippedView {
         "Compressore": "Abbassa solo i passaggi forti: non alza mai il fruscio.",
         "Punch": "Attacchi di batteria e corde più netti.",
         "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
+        "Protezione distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). I cursori non cambiano.",
         "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
         "Brillantezza": "Alti più vivi e aperti sopra 9 kHz (fino a +3 dB), pulito: nessuna distorsione.",
         "Bassi+": "Armoniche dei bassi: si sentono anche su cuffie piccole.",

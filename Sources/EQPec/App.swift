@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.5"
+let appVersion = "0.13.6"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -99,14 +99,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let outB = audio.outBits > 0 ? " · \(audio.outBits) bit\(audio.outFloat ? " float" : "")" : ""
         let bt = audio.output?.isBluetooth ?? false
         // ingresso: quello che Musica manda nel ponte (frequenza del ponte; bit letti dal segnale)
-        let inB: String
+        var inB: String
         switch inBits {
         case 16, 24: inB = " · \(inBits) bit"
         case 0: inB = " · bit ?"
         default: inB = ""
         }
-        let hi = inHF > -70 ? " · alta risoluzione" : ""
-        let src = trackRate > 0 ? "brano \(Self.khzText(trackRate))" : "ingresso \(o)"
+        if trackBits > 0 { inB = " · \(trackBits) bit" }   // 0.13.6 dal registro di Musica: il formato vero del brano
+        let hi = inHF > -70 && trackBits == 0 ? " · alta risoluzione" : ""
+        let src = trackRate > 0 ? "brano " + (trackCodec.isEmpty ? "" : trackCodec + " ") + Self.khzText(trackRate) : "ingresso \(o)"
         let text = "\(src)\(inB)\(hi) → \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
@@ -114,7 +115,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case 0: why += "Bit ?: il segnale non sta su una griglia di 16 o 24 bit. Succede con lo streaming normale (AAC compresso: non ha bit fissi, è normale), oppure con Lossless se il volume di Musica non è al massimo o è acceso Controllo volume (Sound Check). "
         default: break
         }
-        if trackRate <= 0 { why += "Musica non dice la frequenza originale dei brani in streaming. " }
+        if trackFromLog { why += "Il formato del brano (\(trackCodec.isEmpty ? "" : trackCodec + " ")\(Self.khzText(trackRate))\(trackBits > 0 ? " · \(trackBits) bit" : "")) viene dal registro di sistema di Musica. Attenzione: Musica sul Mac non cambia da sola la frequenza dell'uscita, converte tutto alla frequenza del dispositivo: perché il brano arrivi senza conversioni scegli «Frequenza: nativa». " }
+        else if trackRate <= 0 { why += musicFmt.failed.isEmpty ? "Formato del brano non ancora noto: Musica lo scrive nel suo registro quando parte un brano (serve Lossless acceso in Musica). " : "Il registro di Musica non si legge (\(musicFmt.failed)): serve un utente amministratore. " }
         why += bt ? "Il Bluetooth decide da solo frequenza e bit." : rateMode == 0 ? "Scegli «nativa» perché l'uscita segua il brano quando Musica ne dice la frequenza."
             : "L'uscita usa la stessa frequenza dell'ingresso e il massimo dei bit (un brano a 16 bit ci entra identico)."
         return (text, why)
@@ -145,6 +147,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var advScene = UserDefaults.standard.integer(forKey: "advisorScene2")
     var advSaveTicks = 0
     var lastGenre = "", lastTrack = "", lastAlbum = ""
+    // 0.13.6 formato del brano: AppleScript (file locali) o registro di Musica (anche streaming Lossless)
+    let musicFmt = MusicFormat()
+    var asRate = 0.0, trackStart = Date(), trackBits = 0, trackCodec = "", trackFromLog = false
+    var musicFailLogged = false
+    func updateTrackFormat() {
+        if !musicFmt.failed.isEmpty && !musicFailLogged { musicFailLogged = true; Log.write("registro di Musica non leggibile: \(musicFmt.failed)") }
+        var r = asRate, b = 0, c = "", fromLog = false
+        if !nowPlaying.isEmpty, let i = musicFmt.info(trackStart: trackStart) {
+            if r <= 0 { r = i.rate; fromLog = true }
+            if abs(i.rate - r) < 1 { b = i.bits; c = MusicFormat.codecName(i.codec) + (i.lossless && !["ALAC", "FLAC"].contains(MusicFormat.codecName(i.codec)) ? " lossless" : "") }
+        }
+        if nowPlaying.isEmpty { r = 0 }
+        trackBits = b; trackCodec = c; trackFromLog = fromLog
+        if r != trackRate { trackRate = r; if r > 0 { Log.write("brano a \(r) Hz" + (b > 0 ? ", \(b) bit" : "") + (c.isEmpty ? "" : " \(c)") + (fromLog ? " (dal registro di Musica)" : "")) }; nativeCheck() }
+    }
     var slNote = ""
     var lastPre = 0.0
     var tickCount2 = 0
@@ -230,6 +247,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         buildMenu()
         buildWindow()
         buildStatusItem()
+        musicFmt.onChange = { [weak self] in self?.updateTrackFormat() }
+        musicFmt.start()
         applySetup()
         audio.onRestartNeeded = { [weak self] why in self?.scheduleRestart(why) }
         audio.onNote = { [weak self] t in self?.flash(t) }
@@ -310,6 +329,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             bandMode = 1; showTab(0); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "bande-punti")
             var cut4: [String] = []; cutTexts(in: window.contentView!, &cut4); report += cut4.map { "bande-punti: \($0)" }
             bandMode = 0
+            // 0.13.6: Consigliere con «Tutto il DSP», protezione che lavora, formato del brano dal registro di Musica
+            advAuto = true; cur.advisor = Advisor.slots(); cur.advisor[1].freq = 150; cur.advisor[1].gain = -3; cur.advFrom = "Consigliere"
+            d.set(true, forKey: "advisorDSP"); d.set(true, forKey: "advAll")
+            cur.dsp.presOn = true; cur.dsp.presDb = 1; cur.dsp.dessOn = true; cur.dsp.dess = 0.25; cur.dsp.protOn = true
+            advOwned = ["Presenza", "De-esser", "Protezione distorsione"]
+            applyFilters(); applyDSP(); refreshCurve(); showAdvisorDSP()
+            showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            statusLabel.stringValue = "In funzione · brano ALAC 96 kHz · 24 bit → 96 kHz · 24 bit · nessun fermo"
+            peakLabel.stringValue = "protezione: ingresso −2,5 dB"; peakLabel.textColor = Theme.amber
+            shot(window.contentView!, "filtri-tutto")
+            var cut5: [String] = []; cutTexts(in: window.contentView!, &cut5); report += cut5.map { "filtri-tutto: \($0)" }
+            showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            statusLabel.stringValue = "In funzione · brano ALAC 96 kHz · 24 bit → 96 kHz · 24 bit · nessun fermo"
+            peakLabel.stringValue = "protezione: ingresso −2,5 dB"; peakLabel.textColor = Theme.amber
+            shot(window.contentView!, "dsp-protezione")
+            d.set(false, forKey: "advisorDSP"); d.set(false, forKey: "advAll")
+            // prova del lettore del registro di Musica con righe vere (come le scrive Musica)
+            let mf = MusicFormat(); var lines: [String] = []
+            let t0 = Date()
+            for (k, l) in ["2026-12-13 10:20:50.123456+0100 0x1 Default 0x0 777 0 Music: [ampplay] asbdFormatID = qlac, sdFormatID = alac, lossless, asbdNumChannels = 2,",
+                           "2026-12-13 10:20:50.124000+0100 0x1 Default 0x0 777 0 Music: [ampplay] sdBitDepth = 24 bit, asbdSampleRate = 96.0 kHz,",
+                           "Music: [ampplay] asbdFormatID = qlac, lossless, asbdNumChannels = 2, asbdSampleRate = 44.1 kHz, is not rendering spatial audio,",
+                           "Music: [ampplay] sdFormatID = aac , asbdSampleRate = 48 kHz,"].enumerated() {
+                let r = mf.feed(l, at: t0.addingTimeInterval(Double(k) * (k >= 2 ? 5 : 0.001)))
+                lines.append(r.map { "\($0.rate) Hz · \($0.bits) bit · \(MusicFormat.codecName($0.codec)) · lossless \($0.lossless)" } ?? "(niente)")
+            }
+            lines.append("data: " + (MusicFormat.stamp("2026-12-13 10:20:50.123456+0100 0x1").map { "\($0)" } ?? "non letta"))
+            let lp = Process(); lp.executableURL = URL(fileURLWithPath: "/usr/bin/log"); lp.arguments = ["show", "--last", "1m", "--predicate", MusicFormat.predicate]
+            let po = Pipe(); lp.standardOutput = po; lp.standardError = po
+            if (try? lp.run()) != nil { let dd = po.fileHandleForReading.readDataToEndOfFile(); lp.waitUntilExit(); lines.append("log show: uscita \(lp.terminationStatus) · " + String(String(decoding: dd, as: UTF8.self).prefix(300))) }
+            try? lines.joined(separator: "\n").write(toFile: dir + "/registro-musica.txt", atomically: true, encoding: .utf8)
             let uniq = Array(NSOrderedSet(array: report)) as! [String]
             print("testi tagliati: \(uniq.count)"); uniq.forEach { print("  " + $0) }
             try? uniq.joined(separator: "\n").write(toFile: dir + "/tagliati.txt", atomically: true, encoding: .utf8)
@@ -448,6 +498,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func shutdown() {
         guard !quitting else { return }
         quitting = true
+        musicFmt.stop()
         saveState()
         saveAutoState()
         if audio.running { stopAndRestore() } else { restoreSystemOutput() }
@@ -667,6 +718,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         c.hasProfile = !cur.profile.filters.isEmpty
         c.elecOn = cur.dsp.elecOn; c.elecAmount = cur.dsp.elecAmount; c.spkOn = cur.dsp.spkOn; c.dessOn = cur.dsp.dessOn
         c.voiceMode = advVoice
+        c.all = advAll; c.macVolume = macVolume; c.crestDb = advCrest; c.limWorkDb = advLimWork
+        c.protDb = eqc_protect_db(audio.dsp); c.owned = advOwned
         return c
     }
 
@@ -675,8 +728,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let visible = tabSeg.selectedSegment == 2 && window.isVisible
         guard visible || advAuto else { return }
         if audio.running && !bypass && powered {
-            advisor.feed(fft.bands(audio.recentIn(Spectrum.n), rate: audio.sampleRate, count: 160), dt: 0.5)
+            let x = audio.recentIn(Spectrum.n)
+            advisor.feed(fft.bands(x, rate: audio.sampleRate, count: 160), dt: 0.5)
+            // 0.13.6 per «Tutto il DSP»: quanto e' compresso il brano (picco - medio, media lunga) e quanto lavora il limitatore
+            var pk: Float = 0, ss = 0.0
+            for v in x { pk = max(pk, abs(v)); ss += Double(v) * Double(v) }
+            let rms = (ss / Double(max(1, x.count))).squareRoot()
+            if rms > 0.003 { let cr = 20 * log10(Double(pk) / rms); advCrest += (cr - advCrest) * 0.5 / 15 }
         }
+        advLimWork = max(advLimHold, advLimWork - 0.1); advLimHold = 0
         let r = advisor.analyse(advisorContext())
         if r.scene != advResult.scene && r.ready { Log.write("consigliere: \(r.scene) · \(r.why)") }
         advResult = r
@@ -700,7 +760,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // ---- 0.13.0 il Consigliere usa anche il DSP (solo se permesso, solo con Automatico) ----
     static let advMods: [(String, WritableKeyPath<DSPSetup, Bool>, WritableKeyPath<DSPSetup, Double>, Double)] = [
         ("De-esser", \.dessOn, \.dess, 0.02), ("EQ dinamico", \.dynOn, \.dynRange, 0.2), ("Brillantezza", \.excOn, \.exc, 0.02),
-        ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1), ("Voce", \.voiceOn, \.voiceDb, 0.1)]
+        ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1), ("Voce", \.voiceOn, \.voiceDb, 0.1),
+        // 0.13.6 «Tutto il DSP» (Advisor.allExtra): dosi piccole, piano
+        ("Presenza", \.presOn, \.presDb, 0.05), ("Bassi", \.bassOn, \.bassDb, 0.05), ("Acuti", \.trebleOn, \.trebleDb, 0.05),
+        ("Loudness", \.loudOn, \.loudStrength, 0.01), ("Respiro", \.respOn, \.respSize, 0.01), ("Punch", \.punchOn, \.punch, 0.01),
+        ("Compressore", \.compOn, \.advNone, 1), ("Livello intelligente", \.agcOn, \.agcAmount, 0.01),
+        ("Protezione distorsione", \.protOn, \.advNone, 1)]
+    /// 0.13.6 il Consigliere puo' usare anche le funzioni di «Tutto il DSP» (spento all'inizio)
+    var advAll: Bool { d.bool(forKey: "advAll") }
+    func advisorSetAll(_ on: Bool) {
+        d.set(on, forKey: "advAll")
+        Log.write("consigliere DSP: tutto \(on ? "permesso" : "non permesso")")
+        if !on {
+            let extra = advOwned.filter { Advisor.allExtra.contains($0) }.sorted()
+            if !extra.isEmpty { for n in extra { advRelease(n) }; saveAdvOwned(); applyDSP(); refreshCurve(); saveState() }
+        }
+        flash(on ? "Il Consigliere può usare tutto il DSP che cambia la musica (dosi piccole, piano; mai quello che accendi tu)" : "Il Consigliere usa solo le 6 funzioni di base")
+        showAdvisorDSP()
+    }
+    /// funzioni solo accesa/spenta: si spengono dopo 20 s che non servono (niente accendi-spegni)
+    var advOffTicks: [String: Int] = [:]
+    var advCrest = 14.0, advLimWork = 0.0, advLimHold = 0.0
     var advDSP: Bool { d.bool(forKey: "advisorDSP") }
     /// funzioni che non vuoi far toccare al Consigliere (caselle nel box): non le accende mai
     lazy var advExcluded: Set<String> = Set(d.stringArray(forKey: "advExcluded") ?? [])
@@ -723,11 +803,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorDSPStep(_ r: Advisor.Result) -> Bool {
         var changed = false
         for (name, on, val, step) in Self.advMods {
-            let target = r.dsp[name] ?? 0
+            let isSwitch = val == \DSPSetup.advNone
+            let usable = advAll || !Advisor.allExtra.contains(name)
+            let target = usable ? (r.dsp[name] ?? 0) : 0
             if advOwned.contains(name) {
                 if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)
                     advOwned.remove(name); advExcluded.insert(name); d.set(Array(advExcluded), forKey: "advExcluded"); changed = true; continue }
                 if advExcluded.contains(name) { advRelease(name); changed = true; continue }
+                if isSwitch {
+                    if target > 0 { advOffTicks[name] = 0; continue }
+                    advOffTicks[name, default: 0] += 1
+                    if advOffTicks[name, default: 0] >= 40 || !usable { advRelease(name); advOffTicks[name] = 0; changed = true; Log.write("consigliere DSP: spegne \(name)") }
+                    continue
+                }
                 let v = cur.dsp[keyPath: val]
                 var nv = v + max(-step, min(step, target - v)); if abs(nv - target) < step * 0.5 { nv = target }
                 if abs(nv - v) > 1e-9 { cur.dsp[keyPath: val] = nv; changed = true }
@@ -735,9 +823,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else if target > 0 && !cur.dsp[keyPath: on] && !advExcluded.contains(name) {   // accesa da te o esclusa: non si tocca
                 if advBackup == nil { advBackup = cur.dsp }
                 advOwned.insert(name)
-                cur.dsp[keyPath: on] = true; cur.dsp[keyPath: val] = 0
+                cur.dsp[keyPath: on] = true
+                if !isSwitch { cur.dsp[keyPath: val] = 0 }
                 if name == "EQ dinamico" { cur.dsp.dynPreset = 0; cur.dsp.dynThr = -30 }
-                Log.write("consigliere DSP: accende \(name) (fino a \(target))"); changed = true
+                if name == "Compressore" { cur.dsp.compPreset = 0 }   // sempre Dolce
+                if name == "Respiro" { cur.dsp.respAir = 0.5; cur.dsp.respBody = 0.5; cur.dsp.respWidth = 0.5; cur.dsp.respSpace = 0.5 }
+                advOffTicks[name] = 0
+                Log.write("consigliere DSP: accende \(name)" + (isSwitch ? "" : " (fino a \(target))")); changed = true
+                if name == "Protezione distorsione" { flash("Consigliere: accesa la Protezione distorsione (il limitatore lavorava più di 3 dB)") }
             }
         }
         if changed { saveAdvOwned() }
@@ -748,6 +841,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let b = advBackup ?? DSPSetup()
         cur.dsp[keyPath: m.1] = false; cur.dsp[keyPath: m.2] = b[keyPath: m.2]
         if name == "EQ dinamico" { cur.dsp.dynPreset = b.dynPreset; cur.dsp.dynThr = b.dynThr }
+        if name == "Compressore" { cur.dsp.compPreset = b.compPreset }
+        if name == "Respiro" { cur.dsp.respAir = b.respAir; cur.dsp.respBody = b.respBody; cur.dsp.respWidth = b.respWidth; cur.dsp.respSpace = b.respSpace }
         advOwned.remove(name)
         if advOwned.isEmpty { advBackup = nil }
     }
@@ -769,13 +864,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         showAdvisorDSP()
     }
     func advDSPText(_ name: String) -> String {
+        func pc(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
         switch name {
         case "EQ dinamico": return String(format: "EQ dinamico −%.1f dB", cur.dsp.dynRange)
         case "Calore": return String(format: "Calore %.1f dB", cur.dsp.warmDb)
         case "Voce": return String(format: "Voce %.1f dB", cur.dsp.voiceDb)
-        case "De-esser": return "De-esser \(Int((cur.dsp.dess * 100).rounded()))%"
-        case "Brillantezza": return "Brillantezza \(Int((cur.dsp.exc * 100).rounded()))%"
-        default: return "Bassi+ \(Int((cur.dsp.bplus * 100).rounded()))%"
+        case "De-esser": return "De-esser " + pc(cur.dsp.dess)
+        case "Brillantezza": return "Brillantezza " + pc(cur.dsp.exc)
+        case "Presenza": return String(format: "Presenza +%.1f dB", cur.dsp.presDb)
+        case "Bassi": return String(format: "Bassi +%.1f dB", cur.dsp.bassDb)
+        case "Acuti": return String(format: "Acuti +%.1f dB", cur.dsp.trebleDb)
+        case "Loudness": return "Loudness " + pc(cur.dsp.loudStrength)
+        case "Respiro": return "Respiro " + pc(cur.dsp.respSize)
+        case "Punch": return "Punch " + pc(cur.dsp.punch)
+        case "Compressore": return "Compressore Dolce"
+        case "Livello intelligente": return "Livello intelligente " + pc(cur.dsp.agcAmount)
+        case "Protezione distorsione":
+            let p = eqc_protect_db(audio.dsp)
+            return p < -0.1 ? String(format: "Protezione %.1f dB", p).replacingOccurrences(of: "-", with: "−") : "Protezione (ferma)"
+        default: return "Bassi+ " + pc(cur.dsp.bplus)
         }
     }
     func showAdvisorDSP() {
@@ -783,7 +890,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
         else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi il Consigliere per farlo lavorare" }
         else { line = "accese dal Consigliere: " + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
-        filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded))
+        filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded), all: advAll)
     }
 
     func advisorAccept() {
@@ -1132,8 +1239,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             lastAlbum = (!musicErr && r.components(separatedBy: "\t").count >= 4) ? r.components(separatedBy: "\t")[3] : ""
             let pr = r.components(separatedBy: "\t")
             let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
-            if sr != trackRate { trackRate = sr; if sr > 0 { Log.write("brano a \(sr) Hz") }; nativeCheck() }
-            if nowPlaying != lastTrack { lastTrack = nowPlaying; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
+            asRate = sr
+            if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
+            updateTrackFormat()
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
             if cur.dsp.followOn {
                 let gg = musicErr ? "?" : g
@@ -2043,6 +2151,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if tabSeg.selectedSegment == 4 { tickCompare() }
         if tabSeg.selectedSegment == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
         let l = eqc_take_limiter_db(audio.dsp)
+        advLimHold = max(advLimHold, -l)
         if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
         // indicatore vivo: sale subito, scende piano (circa 10 dB al secondo)
         limRed = max(-l, limRed - 0.5)
@@ -2058,8 +2167,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
         }
         limiterBox.needsDisplay = true
-        peakLabel.stringValue = "picco uscita " + Self.db(outPeakHold)
+        // 0.13.6 protezione distorsione: spia con i dB tolti all'ingresso, messaggio quando comincia
+        let pr = eqc_protect_db(audio.dsp)
+        if pr < -0.1 {
+            let t = "protezione: ingresso " + String(format: "%.1f dB", pr).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
+            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.amber }
+            var pk = 0.0, tg = 0.0; eqc_protect_info(audio.dsp, &pk, &tg)
+            peakLabel.toolTip = "Protezione distorsione: i picchi arriverebbero a \(Self.dbText(pk))FS prima del limitatore (limite \(Self.dbText(tg))FS). EQPec abbassa piano solo il livello d'ingresso; i tuoi cursori non cambiano. Si spegne nella scheda DSP › Dinamica. Picco uscita \(Self.db(outPeakHold))."
+            if pr < -1, !protWarned {
+                protWarned = true
+                Log.write(String(format: "protezione: ingresso %.1f dB (picco %.1f dBFS prima del limitatore, limite %.1f)", pr, pk, tg))
+                flash("Protezione distorsione: ingresso abbassato di " + String(format: "%.1f dB", -pr).replacingOccurrences(of: ".", with: ",") + " (i picchi facevano lavorare troppo il limitatore). I tuoi cursori non cambiano.")
+            }
+        } else {
+            if pr == 0 { protWarned = false }
+            let t = "picco uscita " + Self.db(outPeakHold)
+            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.dim; peakLabel.toolTip = cur.dsp.protOn ? "Protezione distorsione accesa: ferma, tutto ok" : nil }
+        }
     }
+    var protWarned = false
 
     func tick() {
         tickCount2 += 1
@@ -2563,6 +2689,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onDSP = { [weak self] on in self?.advisorSetDSP(on) }
         filtersPanel.onRestoreDSP = { [weak self] in self?.advisorRestoreDSP() }
         filtersPanel.onAllow = { [weak self] n, on in self?.advisorAllow(n, on) }
+        filtersPanel.onAll = { [weak self] on in self?.advisorSetAll(on) }
         showAdvisorDSP()
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)

@@ -67,6 +67,7 @@ struct Params {
     double balL, balR;                              // bilanciamento
     double fadeStep;
     int agc; double agcAmt, agcCeilDb;              // livello intelligente
+    int prot; double protTarget;                    // 0.13.6 protezione distorsione: picco massimo voluto prima del limitatore (dBFS)
     int dlyN[2]; int swap;                          // casse vere: ritardo (campioni) e scambio
     // Studio
     int lin, ms;                                    // Preciso, Mid/Side (0, 1 centro, 2 lati)
@@ -213,6 +214,7 @@ struct eqc_engine {
     double convFade, cdly[eqconv::B][2]; int cpos;
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
+    double protG, protEnv, protHold, prPk; int prN; std::atomic<float> protDb, protPkDb, protTgDb;   // 0.13.6 protezione
     std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
     double chd[kChN][2]; int chPos, chCur[2], chOld[2], chXf[2];   // ritardo per canale (con dissolvenza al cambio)
     double swapMix;
@@ -344,6 +346,14 @@ static void publish(eqc_engine *e) {
     for (int c = 0; c < 2; c++) p.dlyN[c] = std::max(0, std::min(kChN - 1, (int)std::lround(std::fmax(0, std::fmin(20, c ? d.delay_r_ms : d.delay_l_ms)) * fs / 1000)));
     p.swap = d.swap_lr ? 1 : 0;
     p.agc = d.agc_on; p.agcAmt = std::fmax(0, std::fmin(1, d.agc_amount)); p.agcCeilDb = e->limThr;
+    {   // protezione: quanto puo' lavorare il limitatore prima che la protezione abbassi l'ingresso
+        p.prot = d.prot_on ? 1 : 0;
+        const int lt = e->limType; const double th = e->limThr;
+        p.protTarget = lt == EQC_LIM_OFF ? -1.0                                  // senza limitatore: niente taglio (anche fra i campioni)
+                     : (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) ? th + 1.0      // saturazione: solo un filo
+                     : lt == EQC_LIM_DENSE ? th + 4.0 : lt == EQC_LIM_NIGHT ? th + 8.0
+                     : th + 2.0;                                                // true-peak/morbido/lento: fino a 2 dB, trasparente
+    }
     // moduli dopo il Livello
     const double REF_A = std::pow(10.0, -12 / 20.0);
     p.on[M_ELEC] = d.elec_on && (d.elec_h2 > 0 || d.elec_h3 > 0) && ek > 0;
@@ -482,6 +492,7 @@ static void reset_state(eqc_engine *e) {
     for (double &v : e->need) v = 1;
     e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0;
+    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f);
     if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
     std::memset(e->cdly, 0, sizeof(e->cdly)); std::memset(e->chd, 0, sizeof(e->chd));
     e->lin.clear(); e->lin.k = e->linCur; std::memset(e->linDry, 0, sizeof(e->linDry));
@@ -522,7 +533,8 @@ eqc_engine *eqc_create(double fs) {
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0; e->ambPos = 0;
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
-    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
+    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
+    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f); e->protPkDb.store(-120.f); e->protTgDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
     std::memset(e->chd, 0, sizeof(e->chd)); e->chPos = 0; e->swapMix = 0;
     for (int c = 0; c < 2; c++) { e->chCur[c] = e->chOld[c] = 0; e->chXf[c] = 0; }
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
@@ -581,6 +593,8 @@ int eqc_extra_latency(eqc_engine *e) {
 double eqc_take_dyn_db(eqc_engine *e) { return e->dynMin.exchange(0.f, std::memory_order_relaxed); }
 double eqc_lim_makeup_db(eqc_engine *e) { return e->lcDb.load(std::memory_order_relaxed); }
 double eqc_headroom_db(eqc_engine *e) { return e->headroom; }
+double eqc_protect_db(eqc_engine *e) { return e->protDb.load(std::memory_order_relaxed); }
+void eqc_protect_info(eqc_engine *e, double *pk, double *tg) { if (pk) *pk = e->protPkDb.load(std::memory_order_relaxed); if (tg) *tg = e->protTgDb.load(std::memory_order_relaxed); }
 int eqc_conv_latency(void) { return eqconv::B; }
 int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     eqc_housekeeping(e);
@@ -758,6 +772,24 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         e->agcDb.store((float)g1, std::memory_order_relaxed);
     }
     e->blkSs = 0; e->blkPk = 0; e->blkN = 0;
+    // 0.13.6 protezione distorsione: picco (prima del limitatore, senza la protezione) con tenuta 2 s e discesa 1 dB/s;
+    // l'ingresso scende al massimo 6 dB/s, risale 0,5 dB/s, mai sotto -12 dB. I cursori non si toccano.
+    double pr0 = e->protG, pr1 = e->protG;
+    if (e->prN > 0) {
+        double dt = e->prN / e->fs, g = 20 * std::log10(e->protG);
+        double pk = 20 * std::log10(e->prPk + 1e-9) - g;
+        if (pk >= e->protEnv) { e->protEnv = pk; e->protHold = 2.0; }
+        else if (e->protHold > 0) e->protHold -= dt;
+        else e->protEnv = std::fmax(pk, e->protEnv - 1.0 * dt);
+        double want = p.prot ? std::fmin(0.0, std::fmax(-12.0, p.protTarget - e->protEnv)) : 0.0;
+        double ng = want < g ? g - std::fmin(g - want, 6.0 * dt) : g + std::fmin(want - g, (p.prot ? 0.5 : 1.0) * dt);
+        if (ng > -0.01 && want >= 0) ng = 0;
+        pr1 = std::pow(10.0, ng / 20); e->protG = pr1;
+        e->protDb.store((float)ng, std::memory_order_relaxed);
+        e->protPkDb.store((float)e->protEnv, std::memory_order_relaxed); e->protTgDb.store((float)p.protTarget, std::memory_order_relaxed);
+    }
+    e->prPk = 0; e->prN = 0;
+    const bool protActive = p.prot || pr0 != 1.0 || pr1 != 1.0;
     // compensazione del limitatore: il livello (pesato come l'orecchio) dopo il limitatore torna uguale a quello prima
     double lc0 = e->lcG, lc1 = e->lcG;
     {
@@ -840,6 +872,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         else if (e->sFade < 1) e->sFade = std::fmin(1.0, e->sFade + limFStep);
         double u[2] = {dry[0], dry[1]};
         if (e->msNow) { u[0] = 0.5 * (dry[0] + dry[1]); u[1] = 0.5 * (dry[0] - dry[1]); }
+        if (protActive) { double g = pr0 + (pr1 - pr0) * (double)t / frames; u[0] *= g; u[1] *= g; }   // solo il ramo con EQPec (il Bypass resta com'e')
         if (e->linNow) {   // Preciso: FIR a fase lineare; il diretto (bypass) si ritarda uguale
             eqlin::Kernel *retire = nullptr;
             if (e->lin.pos == eqconv::B - 1 && e->linPending.load(std::memory_order_acquire) && !e->linRetired.load(std::memory_order_acquire)) {
@@ -1105,6 +1138,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double g = lc0 + (lc1 - lc0) * (double)t / frames;
             xs[0] *= g; xs[1] *= g;
         }
+        if (protActive) { double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1])); if (pk > e->prPk) e->prPk = pk; e->prN++; }
         double ys[2] = {xs[0], xs[1]}, dr[2] = {dry[0], dry[1]};
         if (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) {
             // saturazione morbida sopra la soglia: guadagno 1 per i segnali piccoli
