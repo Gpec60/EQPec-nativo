@@ -259,6 +259,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        window.makeFirstResponder(nil)   // 0.13.5: la ricerca cuffia non prende i tasti premuti per sbaglio (es. «ù»)
     }
     var signalSource: DispatchSourceSignal?
 
@@ -455,7 +456,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ n: Notification) { shutdown() }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
-    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); if window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
 
     // MARK: dispositivi
 
