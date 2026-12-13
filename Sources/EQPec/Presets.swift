@@ -34,7 +34,7 @@ private struct PresetFile: Codable {
                              var level: Double?; var q_index: Int?; var layout: Int?
                              var presence: Double?; var lim_type: Int?; var lim_thr: Double?
                              var band_q: [Double]?; var dsp: DSPSetup?
-                             var user_filters: [UserFilter]?; var advisor_filters: [UserFilter]? }
+                             var user_filters: [UserFilter]?; var advisor_filters: [UserFilter]?; var points: [EQPoint]? }
 }
 
 /// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
@@ -52,6 +52,7 @@ struct Setup: Codable, Equatable {
     var dsp = DSPSetup()
     var filters: [UserFilter] = []       // 0.11.0 scheda Filtri: i miei filtri
     var advisor: [UserFilter] = []       // 0.11.0 filtri del Consigliere (5 posti fissi, vuoto = nessuno)
+    var points = EQPoint.defaults        // 0.13.4 modo Punti della scheda Bande (tutti a 0 = suono identico)
     var advFrom = ""                     // 0.13.3 da dove vengono: "" / "Consigliere" = lui, altrimenti "preset «nome»" ecc.
     static let flat = Setup()
     init() {}
@@ -71,6 +72,7 @@ struct Setup: Codable, Equatable {
         filters = (try? c.decodeIfPresent([UserFilter].self, forKey: .filters)) ?? []
         advisor = (try? c.decodeIfPresent([UserFilter].self, forKey: .advisor)) ?? []
         advFrom = (try? c.decodeIfPresent(String.self, forKey: .advFrom)) ?? ""
+        if let pts = try? c.decodeIfPresent([EQPoint].self, forKey: .points), !pts.isEmpty { points = pts }
         if let d = try c.decodeIfPresent(DSPSetup.self, forKey: .dsp) { dsp = d }
         else if presence != 0 { dsp.presOn = true; dsp.presDb = presence }   // 0.3.0: Presenza era un cursore a parte
     }
@@ -129,6 +131,7 @@ enum Presets {
                 if let t = n.lim_thr { st.limThr = t }
                 st.filters = n.user_filters ?? []
                 st.advisor = n.advisor_filters ?? []
+                if let pts = n.points, !pts.isEmpty { st.points = pts }
                 return st
             }
             let bands = p.bands ?? []
@@ -151,7 +154,7 @@ enum Presets {
     /// Salva un preset completo (bande, profilo, Livello, Q, numero di bande).
     /// Il campo "bands" resta leggibile anche da EQPec Python.
     static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], qs: [Double]) throws {
-        var bands = st.profile.filters
+        var bands = st.profile.filters + st.points.filter { !$0.isFlat }.map { $0.filter }
         for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
             bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: qs[i]))
         }
@@ -161,7 +164,8 @@ enum Presets {
                                                presence: st.presence, lim_type: st.limType, lim_thr: st.limThr,
                                                band_q: st.bandQ, dsp: st.dsp,
                                                user_filters: st.filters.isEmpty ? nil : st.filters,
-                                               advisor_filters: st.advisor.isEmpty ? nil : st.advisor))
+                                               advisor_filters: st.advisor.isEmpty ? nil : st.advisor,
+                                               points: st.points.allSatisfy({ $0.isFlat }) ? nil : st.points))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)

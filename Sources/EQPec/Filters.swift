@@ -117,11 +117,12 @@ final class Advisor {
         var bassChainDb = 0.0     // quanto alzano gia' i bassi (70 Hz) bande, profilo, DSP e impianto
         var hasProfile = false
         var elecOn = false, elecAmount = 1.0, spkOn = false, dessOn = false
+        var voiceMode = false     // 0.13.4 interruttore «Voce»: con il parlato, chiarezza
     }
     /// 5 posti fissi: passa-alto, scaffale bassi, campana medi-alti, scaffale alti, campana sibilanti.
     /// Posti fissi = nel motore ogni filtro resta al suo posto e cambia piano (niente clic).
     static func slots() -> [UserFilter] {
-        [UserFilter(type: 3, freq: 15, gain: 0, q: 0.7071, slope: 0.7, order: 24, enabled: false),
+        [UserFilter(type: 3, freq: 15, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: false),
          UserFilter(type: 1, freq: 100, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
          UserFilter(type: 0, freq: 3000, gain: 0, q: 1.0, slope: 0.7, order: 12, enabled: true),
          UserFilter(type: 2, freq: 8000, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
@@ -230,7 +231,7 @@ final class Advisor {
     /// valori di partenza prudenti di una scena (anche per i preset rapidi): passa-alto, scaffale bassi, campana 3 kHz, scaffale alti
     static func sceneTargets(_ sc: Int) -> [UserFilter] {
         var t = slots()
-        func hp(_ f: Double) { t[0].enabled = true; t[0].freq = f }
+        func hp(_ f: Double) { t[0].enabled = true; t[0].freq = min(40, f); t[0].order = 12 }   // 0.13.4: mai passa-alto ripido o alto
         // valori di partenza prudenti per ogni scena (hp, scaffale bassi, campana 3 kHz, scaffale alti)
         switch sc {
         case 1: hp(30); t[1].gain = 1.5                                     // Rock
@@ -241,7 +242,7 @@ final class Advisor {
         case 6: hp(25); t[1].gain = 2; t[2].freq = 2500; t[2].gain = -1; t[3].gain = 1.5   // Jazz: contrabbasso caldo, ottoni meno duri, piatti ariosi
         case 7: hp(20)                                                      // Classica: quasi piatto
         case 8: hp(40); t[2].gain = 1; t[3].gain = 1                        // Acustica / Folk
-        case 9: hp(80); t[2].gain = 2                                       // Voce
+        case 9: t[1].freq = 120; t[1].gain = -2; t[2].gain = 2                // Voce: bassi giu' con uno scaffale, niente passa-alto
         case 10: hp(25); t[1].freq = 80; t[1].gain = 3; t[3].gain = 1.5     // Cinema
         default: hp(25)
         }
@@ -296,6 +297,16 @@ final class Advisor {
             let ca = max(-1.5, corr(dA, 3, 0.5))  // alti: un tocco d'aria se spenti, poco meno se molto brillanti
             if ca != 0 { t[3].gain = max(-3, min(3, t[3].gain + ca)); notes.append(ca > 0 ? "alti spenti" : "alti molto brillanti") }
         }
+        // 0.13.4 Voce: con il parlato riconosciuto (o scelto), voce chiara e bassi puliti senza passa-alto
+        if c.voiceMode && sc == Self.voiceScene {
+            t[0].enabled = false
+            t[1].type = 1; t[1].freq = 120; t[1].gain = -2.5
+            t[2].freq = 3000; t[2].gain = 2.5; t[2].q = 0.9
+            t[3].gain = 0
+            t[4].freq = 7000; t[4].q = 2; t[4].gain = min(t[4].gain, -1.5)
+            r.dsp["De-esser"] = max(r.dsp["De-esser"] ?? 0, 0.3); r.dsp["Voce"] = 2
+            notes.append("Voce: parlato più chiaro")
+        }
         for i in [2, 4] where t[i].gain > 0 { t[i].q = min(t[i].q, 0.9) }   // le aggiunte sempre larghe e dolci
         for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
         // DSP (solo se l'utente lo permette): poche funzioni sicure, a dosi piccole
@@ -310,6 +321,7 @@ final class Advisor {
             + (abs(c.bassChainDb) >= 1 ? String(format: " · bassi già cambiati da bande/DSP/impianto: %+.0f dB", c.bassChainDb).replacingOccurrences(of: "-", with: "−") : "")
         r.balanced = cb == 0 && dP <= 2 && dS <= 2.5 && abs(dA) <= 3
         if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
+        t[0].order = 12; t[0].freq = min(40, t[0].freq)   // 0.13.4: niente tagli profondi dei bassi
         r.targets = t
         r.lines = t.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { f -> String in
             let why: String
@@ -339,6 +351,7 @@ final class Advisor {
         let gStep = 0.4 * dt
         for i in 0..<c.count {
             if c[i].isPass {
+                c[i].order = t[i].order
                 let want = t[i].enabled ? t[i].freq : 15
                 if !c[i].enabled && t[i].enabled { c[i].enabled = true; c[i].freq = 15 }
                 let r = want / c[i].freq
@@ -376,7 +389,7 @@ final class FiltersPanel: FlippedView {
     var onDSP: ((Bool) -> Void)?
     var onRestoreDSP: (() -> Void)?
     var onAllow: ((String, Bool) -> Void)?
-    static let advDSPNames = ["De-esser", "EQ dinamico", "Brillantezza", "Bassi+", "Calore"]
+    static let advDSPNames = ["De-esser", "EQ dinamico", "Brillantezza", "Bassi+", "Calore", "Voce"]
     private var allowChecks: [NSButton] = []
     let dspCheck = NSButton(checkboxWithTitle: "Anche il DSP", target: nil, action: nil)
     let dspLine = label("", 10, Theme.accent)
@@ -401,6 +414,8 @@ final class FiltersPanel: FlippedView {
     let advInUse = label("", 10, Theme.dim)
     let scenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let advSwitch = NSSwitch()
+    let voiceCheck = NSButton(checkboxWithTitle: "Voce (parlato)", target: nil, action: nil)
+    var onVoice: ((Bool) -> Void)?
     let advState = label("", 11, Theme.text)
     let clearButton = NSButton(title: "Togli", target: nil, action: nil)
     private var onlyWhenOn: [NSView] = []
@@ -460,7 +475,12 @@ final class FiltersPanel: FlippedView {
         advSwitch.toolTip = "Acceso: il Consigliere ascolta la musica e regola da solo i suoi filtri, piano (0,4 dB al secondo, al massimo ±3 dB). Spento: toglie i suoi filtri e non propone niente."
         put(advSwitch, 122, 5, 40, 22, in: advBox)
         advState.lineBreakMode = .byTruncatingTail
-        put(advState, 168, 9, 410, 16, in: advBox)
+        put(advState, 168, 9, 300, 16, in: advBox)
+        voiceCheck.font = Theme.font(11, .regular)
+        let vb = box { [weak self] s in self?.onVoice?((s as? NSButton)?.state == .on) }
+        voiceCheck.target = vb; voiceCheck.action = #selector(ActionBox.fire(_:))
+        voiceCheck.toolTip = "Con il parlato (podcast, audiolibri, interviste), riconosciuto da solo o scelto in Scena: voce più chiara (+2,5 dB a 3 kHz), bassi puliti (scaffale −2,5 dB sotto 120 Hz, niente passa-alto), S meno taglienti. Con «Anche il DSP»: anche Voce al centro e De-esser leggero."
+        put(voiceCheck, 474, 8, 106, 18, in: advBox)
         scenePopup.addItems(withTitles: Advisor.scenes); scenePopup.controlSize = .small; scenePopup.font = Theme.font(11, .regular)
         let sb = box { [weak self] s in self?.onScene?((s as? NSPopUpButton)?.indexOfSelectedItem ?? 0) }
         scenePopup.target = sb; scenePopup.action = #selector(ActionBox.fire(_:))
@@ -497,7 +517,7 @@ final class FiltersPanel: FlippedView {
             let bx = box { [weak self] s in self?.onAllow?(n, (s as? NSButton)?.state == .on) }
             c.target = bx; c.action = #selector(ActionBox.fire(_:))
             c.toolTip = "Togli la spunta: il Consigliere non accende \(n) (e la spegne se l'aveva accesa lui)"
-            put(c, 96 + CGFloat(i) * 104, 156, 102, 18, in: advBox); allowChecks.append(c)
+            put(c, 96 + CGFloat(i) * 110, 156, 108, 18, in: advBox); allowChecks.append(c)
         }
         for (b, x, w, f) in [(copyButton, 8.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 164.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
             b.bezelStyle = .rounded; b.controlSize = .small
@@ -505,7 +525,7 @@ final class FiltersPanel: FlippedView {
             b.target = bx; b.action = #selector(ActionBox.fire(_:))
             put(b, x, 180, w, 22, in: advBox)
         }
-        onlyWhenOn = [scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton] + allowChecks
+        onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton] + allowChecks
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
         for v in onlyWhenOn { v.isHidden = true }
@@ -515,7 +535,8 @@ final class FiltersPanel: FlippedView {
     }
 
     /// from: da dove vengono i filtri nei posti del Consigliere ("" o "Consigliere" = lui, altrimenti un preset)
-    func showAdvisor(_ r: Advisor.Result, inUse: [UserFilter], auto: Bool, scene: Int, from: String = "") {
+    func showAdvisor(_ r: Advisor.Result, inUse: [UserFilter], auto: Bool, scene: Int, from: String = "", total: String = "", voice: Bool = false) {
+        voiceCheck.state = voice ? .on : .off
         let used = inUse.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
         let mine = from.isEmpty || from == "Consigliere"
         advSwitch.state = auto ? .on : .off
@@ -530,7 +551,7 @@ final class FiltersPanel: FlippedView {
         }
         let src = mine ? "messi dal Consigliere" : "dal " + from
         advInUse.stringValue = used.isEmpty ? (auto ? "Filtri in uso: nessuno per ora (aspetta la musica…)" : "")
-            : "Filtri in uso (\(src)): " + used.map { $0.summary }.joined(separator: " · ")
+            : "Filtri in uso (\(src)): " + used.map { $0.summary }.joined(separator: " · ") + (total.isEmpty ? "" : "  ·  totale " + total)
         advInUse.textColor = mine ? Theme.dim : Theme.accent
         advInUse.toolTip = advInUse.stringValue
         clearButton.isHidden = used.isEmpty || (auto && mine)

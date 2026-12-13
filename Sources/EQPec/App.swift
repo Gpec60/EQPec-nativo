@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.3"
+let appVersion = "0.13.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -157,6 +157,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let dspSummary = label("DSP: tutti spenti", 11, Theme.dim)
     let dspOffButton = NSButton(title: "Spegni tutte", target: nil, action: nil)
     var bandViews: [NSView] = []
+    // 0.13.4 Bande: Cursori (31 bande) o Punti (pochi punti grandi)
+    let pointsView = PointsView()
+    let modeSeg = NSSegmentedControl(labels: ["Cursori", "Punti"], trackingMode: .selectOne, target: nil, action: nil)
+    let pointsMore = NSPopUpButton(frame: .zero, pullsDown: true)
+    var sliderOnly: [NSView] = [], pointsOnly: [NSView] = []
+    let bandsNote = label("", 10, Theme.dim)
+    var bandMode: Int { get { d.integer(forKey: "bandMode") } set { d.set(newValue, forKey: "bandMode") } }
+    /// curva da seguire (dalla misura della cuffia importata), mostrata nel modo Punti se scelto
+    var measureRef: [Double]? {
+        guard d.bool(forKey: "showMeasureRef"), let a = d.array(forKey: "measureNeed") as? [Double], a.count == Measure.grid.count else { return nil }
+        return a
+    }
     var macVolume = 1.0
     var loadedIR = ""
     var slProfiles: [Int: Profile] = [:]
@@ -290,6 +302,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             applyFilters(); refreshCurve()
             showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-acceso")
             var cut3: [String] = []; cutTexts(in: window.contentView!, &cut3); report += cut3.map { "filtri-acceso: \($0)" }
+            // 0.13.4: modo Punti
+            cur.points = EQPoint.defaults; cur.points[0].gain = -2.5; cur.points[1].gain = -1; cur.points[2].gain = 0.5; cur.points[3].gain = 2; cur.points[4].gain = 1.5
+            cur.advisor = []; cur.advFrom = ""; advAuto = false
+            pointsView.points = cur.points; pointsView.select(3); applyParam(); applyFilters(); refreshCurve()
+            bandMode = 1; showTab(0); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "bande-punti")
+            var cut4: [String] = []; cutTexts(in: window.contentView!, &cut4); report += cut4.map { "bande-punti: \($0)" }
+            bandMode = 0
             let uniq = Array(NSOrderedSet(array: report)) as! [String]
             print("testi tagliati: \(uniq.count)"); uniq.forEach { print("  " + $0) }
             try? uniq.joined(separator: "\n").write(toFile: dir + "/tagliati.txt", atomically: true, encoding: .utf8)
@@ -545,6 +564,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applyDSP()
         applyFilters()
         sliders.bandQ = cur.bandQ
+        if pointsView.points != cur.points { pointsView.points = cur.points }
+        pointsView.reference = measureRef
         limPopup.selectItem(at: max(0, min(7, cur.limType)))
         thrSlider.doubleValue = cur.limThr
         thrLabel.stringValue = Self.dbText(cur.limThr)
@@ -585,6 +606,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var fo = [Double](repeating: 0, count: filtersPanel.graph.freqs.count)
         eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), filtersPanel.graph.freqs, &fo, Int32(fo.count))
         filtersPanel.graph.response = fo
+        refreshBandsNote()
     }
 
     /// 0.13.3: nel punto piu' basso della curva, quale parte taglia di piu' (per la scritta sotto il grafico)
@@ -621,7 +643,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var c = a.map { $0.c }
         eqc_set_user(audio.dsp, &c, Int32(c.count))
         if filtersPanel.filters != cur.filters { filtersPanel.filters = cur.filters }
-        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom)
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom, total: advTotal(), voice: advVoice)
     }
 
     func filtersChanged(_ f: [UserFilter], _ end: Bool) {
@@ -643,6 +665,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         c.bassChainDb = sum
         c.hasProfile = !cur.profile.filters.isEmpty
         c.elecOn = cur.dsp.elecOn; c.elecAmount = cur.dsp.elecAmount; c.spkOn = cur.dsp.spkOn; c.dessOn = cur.dsp.dessOn
+        c.voiceMode = advVoice
         return c
     }
 
@@ -670,13 +693,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             advSaveTicks += 1
             if advSaveTicks % 20 == 0 { saveState() }
         }
-        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom); showAdvisorDSP() }
+        if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom, total: advTotal(), voice: advVoice); showAdvisorDSP() }
     }
 
     // ---- 0.13.0 il Consigliere usa anche il DSP (solo se permesso, solo con Automatico) ----
     static let advMods: [(String, WritableKeyPath<DSPSetup, Bool>, WritableKeyPath<DSPSetup, Double>, Double)] = [
         ("De-esser", \.dessOn, \.dess, 0.02), ("EQ dinamico", \.dynOn, \.dynRange, 0.2), ("Brillantezza", \.excOn, \.exc, 0.02),
-        ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1)]
+        ("Bassi+", \.bplusOn, \.bplus, 0.02), ("Calore", \.warmOn, \.warmDb, 0.1), ("Voce", \.voiceOn, \.voiceDb, 0.1)]
     var advDSP: Bool { d.bool(forKey: "advisorDSP") }
     /// funzioni che non vuoi far toccare al Consigliere (caselle nel box): non le accende mai
     lazy var advExcluded: Set<String> = Set(d.stringArray(forKey: "advExcluded") ?? [])
@@ -748,6 +771,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         switch name {
         case "EQ dinamico": return String(format: "EQ dinamico −%.1f dB", cur.dsp.dynRange)
         case "Calore": return String(format: "Calore %.1f dB", cur.dsp.warmDb)
+        case "Voce": return String(format: "Voce %.1f dB", cur.dsp.voiceDb)
         case "De-esser": return "De-esser \(Int((cur.dsp.dess * 100).rounded()))%"
         case "Brillantezza": return "Brillantezza \(Int((cur.dsp.exc * 100).rounded()))%"
         default: return "Bassi+ \(Int((cur.dsp.bplus * 100).rounded()))%"
@@ -768,6 +792,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Log.write("consigliere accettato: " + cur.advisor.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }.map { $0.summary }.joined(separator: ", "))
         applyFilters(); refreshCurve(); saveState()
         flash("Consigliere: filtri messi")
+    }
+    /// 0.13.4 interruttore Voce del Consigliere (spento all'inizio)
+    var advVoice: Bool { d.bool(forKey: "advVoice") }
+    func advisorSetVoice(_ on: Bool) {
+        d.set(on, forKey: "advVoice")
+        Log.write("consigliere voce: \(on ? "acceso" : "spento")")
+        advResult = advisor.analyse(advisorContext())
+        flash(on ? "Voce: con il parlato il Consigliere rende la voce più chiara (da solo, piano)" : "Voce spenta")
+    }
+    /// totale dei filtri nei posti del Consigliere (da quanto a quanto cambia la curva)
+    private var advTotalCache: ([UserFilter], String) = ([], "")
+    func advTotal() -> String {
+        if advTotalCache.0 == cur.advisor { return advTotalCache.1 }
+        var txt = ""
+        if cur.advisor.contains(where: { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }), let tmp = eqc_create(48000) {
+            var a = [eqc_ufilter](repeating: { var o = UserFilter(); o.enabled = false; return o.c }(), count: FiltersPanel.maxMine)
+            a += cur.advisor.prefix(5).map { $0.c }
+            eqc_set_user(tmp, &a, Int32(a.count))
+            let fr: [Double] = (0..<120).map { 20 * pow(1000, Double($0) / 119) }
+            var o = [Double](repeating: 0, count: fr.count)
+            eqc_group_response(tmp, Int32(EQC_GROUP_FILTERS), fr, &o, Int32(o.count))
+            eqc_destroy(tmp)
+            let lo = o.min() ?? 0, hi = o.max() ?? 0
+            txt = "da \(Self.dbText(min(0, lo))) a \(Self.dbText(max(0, hi)))"
+        }
+        advTotalCache = (cur.advisor, txt)
+        return txt
     }
     /// i filtri nei posti del Consigliere sono suoi (non di un preset)
     var advMine: Bool { cur.advFrom.isEmpty || cur.advFrom == "Consigliere" }
@@ -932,7 +983,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorScene(_ k: Int) {
         advScene = max(0, min(Advisor.scenes.count - 1, k)); d.set(advScene, forKey: "advisorScene2")
         advResult = advisor.analyse(advisorContext())
-        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom)
+        filtersPanel.showAdvisor(advResult, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom, total: advTotal(), voice: advVoice)
     }
 
     static func dbText(_ v: Double) -> String {
@@ -980,7 +1031,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         var cf = filters.map { $0.c }
-        eqc_set_param(audio.dsp, &cf, Int32(cf.count), pre)
+        // 0.13.4: i Punti della scheda Bande si sommano al profilo (sono gusto, come le bande: il Consigliere li conta)
+        var all = Array((filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
+        eqc_set_param(audio.dsp, &all, Int32(all.count), pre)
         lastPre = pre
         if paramProbe == nil { paramProbe = eqc_create(48000) }   // solo profilo cuffia (+ Suona come): il Consigliere non lo conta nei bassi
         eqc_set_param(paramProbe, &cf, Int32(cf.count), 0)
@@ -1225,6 +1278,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func showTab(_ k: Int) {
         tabSeg.selectedSegment = k
         for v in bandViews { v.isHidden = k != 0 }
+        if k == 0 {
+            for v in sliderOnly { v.isHidden = bandMode != 0 }
+            for v in pointsOnly { v.isHidden = bandMode != 1 }
+            modeSeg.selectedSegment = bandMode
+            refreshBandsNote()
+        }
         graph.isHidden = k != 0
         dspScroll.isHidden = k != 1
         filtersPanel.isHidden = k != 2
@@ -1234,6 +1293,46 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         d.set(k, forKey: "tab4")
     }
     @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
+    // ---- 0.13.4 modo Punti ----
+    @objc func bandModePicked(_ s: NSSegmentedControl) { bandMode = s.selectedSegment; showTab(0) }
+    /// una riga che dice se l'altro modo sta cambiando qualcosa (si sommano)
+    func refreshBandsNote() {
+        let ptsOn = cur.points.contains { !$0.isFlat }, bandsOn = cur.gains.contains { abs($0) > 0.05 }
+        bandsNote.stringValue = bandMode == 0 ? (ptsOn ? "anche i Punti sono attivi" : "") : (bandsOn ? "anche i Cursori sono attivi" : "")
+    }
+    @objc func pointsFlat() {
+        pushUndo()
+        cur.points = EQPoint.defaults
+        pointsView.points = cur.points; pointsView.select(-1)
+        applyParam(); refreshCurve(); saveState(); refreshBandsNote()
+        flash("Punti: tutti a 0 dB")
+    }
+    @objc func pointsAdd() {
+        guard cur.points.count < 10 else { flash("Al massimo 10 punti"); return }
+        pushUndo()
+        // nel buco piu' grande fra i punti che ci sono
+        let fs = ([20.0] + cur.points.map { $0.freq }.sorted() + [20000.0])
+        var best = (0.0, 1000.0)
+        for i in 0..<(fs.count - 1) { let gap = log2(fs[i + 1] / fs[i]); if gap > best.0 { best = (gap, sqrt(fs[i] * fs[i + 1])) } }
+        cur.points.append(EQPoint(name: "", type: "peaking", freq: PointsView.snapFreq(best.1), gain: 0, q: 1.4))
+        pointsView.points = cur.points; pointsView.select(cur.points.count - 1)
+        saveState()
+        flash("Punto aggiunto a \(DSPPanel.hz(best.1)): trascinalo (doppio clic per toglierlo)")
+    }
+    @objc func pointsRemove() {
+        let i = pointsView.selected
+        guard i >= 0 && i < cur.points.count else { flash("Tocca prima un punto"); return }
+        pushUndo()
+        if cur.points[i].name.isEmpty { cur.points.remove(at: i) } else { cur.points[i].gain = 0; cur.points[i].freq = EQPoint.defaults.first { $0.name == cur.points[i].name }?.freq ?? cur.points[i].freq }
+        pointsView.points = cur.points; pointsView.select(-1)
+        applyParam(); refreshCurve(); saveState(); refreshBandsNote()
+    }
+    @objc func toggleMeasureRef(_ it: NSMenuItem) {
+        guard d.array(forKey: "measureNeed") != nil else { flash("Prima importa la misura della cuffia (Altro › Importa misura della cuffia…)"); return }
+        d.set(!d.bool(forKey: "showMeasureRef"), forKey: "showMeasureRef")
+        pointsView.reference = measureRef
+        flash(measureRef != nil ? "Tratteggio: quello che servirebbe alla tua cuffia (dalla misura)" : "Curva della misura nascosta")
+    }
 
     /// Clic sul numero di una banda: il suo Q.
     func bandQMenu(_ i: Int, _ view: NSView, _ p: NSPoint) {
@@ -1737,6 +1836,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_graphic_qs(audio.dsp, &qs)
         var fl = cur.profile.filters
         for i in 0..<31 where abs(gf[i]) > 0.001 { fl.append(Filter(type: "peaking", freq: Presets.bandFreqs[i], gain: gf[i], q: qs[i])) }
+        fl += cur.points.filter { !$0.isFlat }.map { $0.filter }
         guard fl.count <= Int(EQC_MAX_PARAM) else { return nil }
         return Profile(name: name, preamp: cur.profile.preamp, filters: fl)
     }
@@ -1746,14 +1846,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pushUndo()
         cur.profile = p
         cur.gains = [Double](repeating: 0, count: 31)
+        cur.points = EQPoint.defaults
         applySetup(); saveState()
-        flash("Profilo cuffia salvato: \(name) · bande di nuovo piatte, stesso suono")
+        flash("Profilo cuffia salvato: \(name) · bande e punti di nuovo piatti, stesso suono")
     }
     @objc func saveMyHeadphone() {
         let base = cur.profile.name == HeadphoneCatalog.standard.name ? "" : cur.profile.name
         let parts = base.split(separator: " ", maxSplits: 1).map(String.init)
         let a = NSAlert(); a.messageText = "Salva profilo cuffia"
-        a.informativeText = "Salvo il profilo cuffia attuale più le tue bande. Poi le bande tornano piatte: il suono resta identico e le bande restano libere per il tuo gusto.\n\nLo ritrovi cercando la cuffia, in cima: «I miei profili cuffie»."
+        a.informativeText = "Salvo il profilo cuffia attuale più le tue bande e i tuoi punti. Poi bande e punti tornano piatti: il suono resta identico e le bande restano libere per il tuo gusto.\n\nLo ritrovi cercando la cuffia, in cima: «I miei profili cuffie»."
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 60))
         let brand = NSTextField(frame: NSRect(x: 70, y: 32, width: 230, height: 24)); brand.stringValue = parts.first ?? ""; brand.placeholderString = "es. Sennheiser"
         let model = NSTextField(frame: NSRect(x: 70, y: 2, width: 230, height: 24)); model.stringValue = parts.count > 1 ? parts[1] : ""; model.placeholderString = "es. HD 567"
@@ -1805,25 +1906,61 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         try? FileManager.default.removeItem(at: MyHeadphones.url(n))
         refreshHPLabel(); flash("Eliminato: \(n)")
     }
+    /// Importa: profilo AutoEQ / Equalizer APO (righe Filter), GraphicEQ, oppure MISURA della cuffia ("frequenza,dB", anche
+    /// due file sinistro/destro: si fa la media) -> correzione calcolata verso il target Harman. Dice sempre cosa ha letto.
     @objc func importMyHeadphone() {
         let p = NSOpenPanel()
-        p.allowedFileTypes = ["txt"]
-        p.message = "Scegli un profilo cuffia in formato AutoEQ (ParametricEQ.txt) o Equalizer APO"
-        guard p.runModal() == .OK, let u = p.url, let t = try? String(contentsOf: u, encoding: .utf8) else { return }
-        let start = u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "")
-        let prof = Presets.parseAutoEQ(t, name: start)
-        guard !prof.filters.isEmpty else { flash("Nel file non ci sono filtri leggibili"); return }
+        p.allowedFileTypes = ["txt", "csv", "tsv", "dat"]
+        p.allowsMultipleSelection = true
+        p.message = "Scegli un profilo cuffia (AutoEQ / Equalizer APO / GraphicEQ) o la misura della cuffia (frequenza,dB: puoi scegliere due file, sinistro e destro)"
+        guard p.runModal() == .OK, !p.urls.isEmpty else { return }
+        var texts: [(URL, String)] = []
+        for u in p.urls {
+            guard let t = Measure.text(u) else { alert("Non riesco a leggere «\(u.lastPathComponent)»", "Il file è vuoto o non è testo."); return }
+            texts.append((u, t))
+        }
+        let u0 = texts[0].0
+        var start = u0.deletingPathExtension().lastPathComponent.replacingOccurrences(of: " ParametricEQ", with: "")
+        if texts.count > 1 { start = start.replacingOccurrences(of: " L", with: "").replacingOccurrences(of: " R", with: "").trimmingCharacters(in: .whitespaces) }
+        var prof = Presets.parseAutoEQ(texts[0].1, name: start)
+        var what = "", fileText = texts[0].1
+        if !prof.filters.isEmpty {
+            what = "profilo con \(prof.filters.count) filtri"
+        } else if let ge = Measure.graphicEQ(texts[0].1) {
+            prof = Measure.fit(Measure.onGrid(ge)); what = "GraphicEQ (\(ge.count) punti) → \(prof.filters.count) filtri"
+        } else {
+            let ms = texts.map { Measure.pairs($0.1) }
+            guard ms.allSatisfy({ $0.count >= 20 && ($0.last?.0 ?? 0) / max(1, $0.first?.0 ?? 1) > 50 }) else {
+                alert("File non riconosciuto", "Leggo tre tipi di file:\n• profilo AutoEQ / Equalizer APO (righe «Preamp:» e «Filter 1: ON PK Fc …»)\n• GraphicEQ («GraphicEQ: 20 -3.2; 21 -3.1; …»)\n• misura della cuffia: righe «frequenza,dB» (es. «1000,92.5»), da 20 Hz a 20 kHz.\n\n«\(u0.lastPathComponent)» non è nessuno dei tre.")
+                return
+            }
+            guard let nd = Measure.need(fromMeasures: ms) else { alert("Manca il target", "Non trovo la curva di riferimento nell'app."); return }
+            prof = Measure.fit(nd)
+            d.set(nd, forKey: "measureNeed")
+            let span = "\(DSPPanel.hz(ms[0].first!.0))–\(DSPPanel.hz(ms[0].last!.0))"
+            what = (ms.count > 1 ? "misura: \(ms.count) file (media), " : "misura: ") + "\(ms[0].count) punti \(span) → correzione verso Harman (cuffie) con \(prof.filters.count) filtri"
+            fileText = ""
+        }
+        guard !prof.filters.isEmpty else { alert("Niente da correggere", "Ho letto il file (\(what)), ma non serve nessun filtro."); return }
         guard let n = askName("Nome del profilo cuffia (marca e modello)", start) else { return }
         if FileManager.default.fileExists(atPath: MyHeadphones.url(n).path) {
             let c = NSAlert(); c.messageText = "«\(n)» esiste già. Sostituirlo?"
             c.addButton(withTitle: "Sostituisci"); c.addButton(withTitle: "Annulla")
             guard c.runModal() == .alertFirstButtonReturn else { return }
         }
-        do { try t.write(to: MyHeadphones.url(n), atomically: true, encoding: .utf8) } catch { flash("Non riesco a salvare."); return }
+        let named = Profile(name: n, preamp: prof.preamp, filters: prof.filters)
+        do {
+            if fileText.isEmpty || !what.hasPrefix("profilo") { try MyHeadphones.save(named, as: n) } else { try fileText.write(to: MyHeadphones.url(n), atomically: true, encoding: .utf8) }
+        } catch { flash("Non riesco a salvare."); return }
         pushUndo()
-        cur.profile = Profile(name: n, preamp: prof.preamp, filters: prof.filters)
+        cur.profile = named
         applySetup(); saveState()
-        flash("Profilo cuffia importato: \(n) (\(prof.filters.count) filtri)")
+        Log.write("importato profilo cuffia \(n): \(what), volume \(prof.preamp) dB")
+        flash("Profilo cuffia «\(n)»: \(what) · volume \(Self.dbText(prof.preamp))")
+    }
+    func alert(_ title: String, _ text: String) {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.addButton(withTitle: "OK"); a.runModal()
+        flash(title)
     }
 
     @objc func pickStandard() {
@@ -2346,23 +2483,49 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             b.toolTip = tip
             put(b, 748 + CGFloat(i) * 18, 104, 18, 20)
         }
+        modeSeg.controlSize = .small; modeSeg.font = Theme.font(11, .regular)
+        modeSeg.target = self; modeSeg.action = #selector(bandModePicked(_:))
+        modeSeg.toolTip = "Cursori: le 31 bande. Punti: cinque punti grandi da trascinare (Bassi, Calore, Medi, Voci, Alti). Si sommano."
+        put(modeSeg, 32, 375, 128, 22)
         popup(bandsPopup, SlidersView.layouts.map { $0.0 })
         bandsPopup.target = self; bandsPopup.action = #selector(bandsPicked(_:))
-        put(bandsPopup, 32, 374, 96, 24)
+        put(bandsPopup, 166, 374, 90, 24)
         popup(qPopup, Self.qChoices.map { $0.0 })
         qPopup.target = self; qPopup.action = #selector(qPicked(_:))
-        put(qPopup, 132, 374, 150, 24)
+        put(qPopup, 260, 374, 130, 24)
         drawCheck.target = self; drawCheck.action = #selector(drawToggled); drawCheck.font = Theme.font(11, .regular)
         drawCheck.toolTip = "Trascina sopra i cursori per disegnare la curva: ogni cursore prende l'altezza del mouse"
-        put(drawCheck, 292, 376, 78, 20)
-        let smooth = textButton("Leviga", Theme.accent, self, #selector(smoothCurve)); put(smooth, 372, 376, 52, 20)
+        put(drawCheck, 396, 376, 76, 20)
+        let smooth = textButton("Leviga", Theme.accent, self, #selector(smoothCurve)); put(smooth, 472, 376, 50, 20)
         smooth.toolTip = "Ammorbidisce picchi e valli della curva"
-        let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 428, 376, 58, 20)
-        let redoB = textButton("Ripeti", Theme.accent, self, #selector(redoEQ)); put(redoB, 488, 376, 50, 20)
-        let help = label("clic sul numero: Q · ⌥: un cursore solo", 10)
-        put(help, 544, 380, 196, 14)
+        let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 600, 376, 58, 20)
+        let redoB = textButton("Ripeti", Theme.accent, self, #selector(redoEQ)); put(redoB, 660, 376, 50, 20)
+        let help = label("", 10); help.isHidden = true
+        sliders.toolTip = "Clic sul numero di una banda: il suo Q · ⌥ trascina: un cursore solo"
         let reset = textButton("Reset", Theme.accent, self, #selector(resetBands))
         put(reset, 740, 376, 60, 20)
+        // modo Punti: Rimetti piatto + Altro
+        let flatB = textButton("Rimetti piatto", Theme.accent, self, #selector(pointsFlat)); put(flatB, 170, 376, 100, 20)
+        flatB.toolTip = "Tutti i punti a 0 dB, con la loro frequenza e larghezza di partenza"
+        pointsMore.addItem(withTitle: "Altro")
+        for (t, sel) in [("Aggiungi un punto", #selector(pointsAdd)), ("Togli il punto scelto", #selector(pointsRemove)),
+                         ("Salva come profilo cuffia…", #selector(saveMyHeadphone)), ("Importa misura della cuffia…", #selector(importMyHeadphone)),
+                         ("Mostra la curva della mia misura", #selector(toggleMeasureRef(_:)))] as [(String, Selector)] {
+            let it = NSMenuItem(title: t, action: sel, keyEquivalent: ""); it.target = self; pointsMore.menu?.addItem(it)
+        }
+        pointsMore.controlSize = .small; pointsMore.font = Theme.font(11, .regular)
+        put(pointsMore, 276, 374, 110, 24)
+        put(bandsNote, 396, 380, 200, 14)
+        pointsView.onBegin = { [weak self] in self?.pushUndo() }
+        pointsView.onChange = { [weak self] pts, end in
+            guard let self = self else { return }
+            self.cur.points = pts
+            self.applyParam(); self.refreshCurve()
+            if end { self.saveState() }
+        }
+        put(pointsView, 32, 404, 768, 214)
+        sliderOnly = [bandsPopup, qPopup, drawCheck, smooth, sliders]
+        pointsOnly = [pointsView, flatB, pointsMore]
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }
             self.cur.gains[i] = g
@@ -2372,7 +2535,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sliders.onEnd = { [weak self] in self?.saveState() }
         put(sliders, 32, 404, 768, 214)
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
-        bandViews = [bandsPopup, qPopup, help, reset, sliders, drawCheck, smooth, undoB, redoB]
+        bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, undoB, redoB, modeSeg, bandsNote] + pointsOnly
         sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
@@ -2391,6 +2554,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onAccept = { [weak self] in self?.advisorAccept() }
         filtersPanel.onClearAdvisor = { [weak self] in self?.advisorClear() }
         filtersPanel.onAuto = { [weak self] on in self?.advisorSetAuto(on) }
+        filtersPanel.onVoice = { [weak self] on in self?.advisorSetVoice(on) }
         filtersPanel.onScene = { [weak self] k in self?.advisorScene(k) }
         filtersPanel.onPreset = { [weak self] k in self?.advisorPreset(k) }
         filtersPanel.onCopyToMine = { [weak self] in self?.advisorCopyToMine() }
