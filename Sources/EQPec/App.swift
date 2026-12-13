@@ -333,16 +333,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             advAuto = true; cur.advisor = Advisor.slots(); cur.advisor[1].freq = 150; cur.advisor[1].gain = -3; cur.advFrom = "Consigliere"
             d.set(true, forKey: "advisorDSP"); d.set(true, forKey: "advAll")
             cur.dsp.presOn = true; cur.dsp.presDb = 1; cur.dsp.dessOn = true; cur.dsp.dess = 0.25; cur.dsp.protOn = true
-            advOwned = ["Presenza", "De-esser", "Protezione distorsione"]
+            advOwned = ["Presenza", "De-esser", "Anti-distorsione"]
             applyFilters(); applyDSP(); refreshCurve(); showAdvisorDSP()
             showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             statusLabel.stringValue = "In funzione · brano ALAC 96 kHz · 24 bit → 96 kHz · 24 bit · nessun fermo"
-            peakLabel.stringValue = "protezione: ingresso −2,5 dB"; peakLabel.textColor = Theme.amber
+            peakLabel.stringValue = "anti-distorsione −2,5 dB"; peakLabel.textColor = Theme.amber
             shot(window.contentView!, "filtri-tutto")
             var cut5: [String] = []; cutTexts(in: window.contentView!, &cut5); report += cut5.map { "filtri-tutto: \($0)" }
             showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             statusLabel.stringValue = "In funzione · brano ALAC 96 kHz · 24 bit → 96 kHz · 24 bit · nessun fermo"
-            peakLabel.stringValue = "protezione: ingresso −2,5 dB"; peakLabel.textColor = Theme.amber
+            peakLabel.stringValue = "anti-distorsione −2,5 dB"; peakLabel.textColor = Theme.amber
             shot(window.contentView!, "dsp-protezione")
             d.set(false, forKey: "advisorDSP"); d.set(false, forKey: "advAll")
             // prova del lettore del registro di Musica con righe vere (come le scrive Musica)
@@ -765,7 +765,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ("Presenza", \.presOn, \.presDb, 0.05), ("Bassi", \.bassOn, \.bassDb, 0.05), ("Acuti", \.trebleOn, \.trebleDb, 0.05),
         ("Loudness", \.loudOn, \.loudStrength, 0.01), ("Respiro", \.respOn, \.respSize, 0.01), ("Punch", \.punchOn, \.punch, 0.01),
         ("Compressore", \.compOn, \.advNone, 1), ("Livello intelligente", \.agcOn, \.agcAmount, 0.01),
-        ("Protezione distorsione", \.protOn, \.advNone, 1)]
+        ("Anti-distorsione", \.protOn, \.advNone, 1)]
     /// 0.13.6 il Consigliere puo' usare anche le funzioni di «Tutto il DSP» (spento all'inizio)
     var advAll: Bool { d.bool(forKey: "advAll") }
     func advisorSetAll(_ on: Bool) {
@@ -830,7 +830,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 if name == "Respiro" { cur.dsp.respAir = 0.5; cur.dsp.respBody = 0.5; cur.dsp.respWidth = 0.5; cur.dsp.respSpace = 0.5 }
                 advOffTicks[name] = 0
                 Log.write("consigliere DSP: accende \(name)" + (isSwitch ? "" : " (fino a \(target))")); changed = true
-                if name == "Protezione distorsione" { flash("Consigliere: accesa la Protezione distorsione (il limitatore lavorava più di 3 dB)") }
+                if name == "Anti-distorsione" { flash("Consigliere: accesa l'Anti-distorsione (il limitatore lavorava più di 3 dB)") }
             }
         }
         if changed { saveAdvOwned() }
@@ -879,9 +879,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case "Punch": return "Punch " + pc(cur.dsp.punch)
         case "Compressore": return "Compressore Dolce"
         case "Livello intelligente": return "Livello intelligente " + pc(cur.dsp.agcAmount)
-        case "Protezione distorsione":
+        case "Anti-distorsione":
             let p = eqc_protect_db(audio.dsp)
-            return p < -0.1 ? String(format: "Protezione %.1f dB", p).replacingOccurrences(of: "-", with: "−") : "Protezione (ferma)"
+            return p < -0.1 ? String(format: "Anti-distorsione %.1f dB", p).replacingOccurrences(of: "-", with: "−") : "Anti-distorsione (ferma)"
         default: return "Bassi+ " + pc(cur.dsp.bplus)
         }
     }
@@ -2170,19 +2170,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.13.6 protezione distorsione: spia con i dB tolti all'ingresso, messaggio quando comincia
         let pr = eqc_protect_db(audio.dsp)
         if pr < -0.1 {
-            let t = "protezione: ingresso " + String(format: "%.1f dB", pr).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
+            let t = "anti-distorsione " + String(format: "%.1f dB", pr).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
             if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.amber }
             var pk = 0.0, tg = 0.0; eqc_protect_info(audio.dsp, &pk, &tg)
-            peakLabel.toolTip = "Protezione distorsione: i picchi arriverebbero a \(Self.dbText(pk))FS prima del limitatore (limite \(Self.dbText(tg))FS). EQPec abbassa piano solo il livello d'ingresso; i tuoi cursori non cambiano. Si spegne nella scheda DSP › Dinamica. Picco uscita \(Self.db(outPeakHold))."
+            peakLabel.toolTip = "Anti-distorsione: i picchi arriverebbero a \(Self.dbText(pk))FS prima del limitatore (limite \(Self.dbText(tg))FS). EQPec abbassa piano solo il livello d'ingresso; i tuoi cursori non cambiano. Si spegne nella scheda DSP › Dinamica. Picco uscita \(Self.db(outPeakHold))."
             if pr < -1, !protWarned {
                 protWarned = true
                 Log.write(String(format: "protezione: ingresso %.1f dB (picco %.1f dBFS prima del limitatore, limite %.1f)", pr, pk, tg))
-                flash("Protezione distorsione: ingresso abbassato di " + String(format: "%.1f dB", -pr).replacingOccurrences(of: ".", with: ",") + " (i picchi facevano lavorare troppo il limitatore). I tuoi cursori non cambiano.")
+                flash("Anti-distorsione: ingresso abbassato di " + String(format: "%.1f dB", -pr).replacingOccurrences(of: ".", with: ",") + " (i picchi facevano lavorare troppo il limitatore). I tuoi cursori non cambiano.")
             }
         } else {
             if pr == 0 { protWarned = false }
             let t = "picco uscita " + Self.db(outPeakHold)
-            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.dim; peakLabel.toolTip = cur.dsp.protOn ? "Protezione distorsione accesa: ferma, tutto ok" : nil }
+            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.dim; peakLabel.toolTip = cur.dsp.protOn ? "Anti-distorsione accesa: ferma, tutto ok" : nil }
         }
     }
     var protWarned = false

@@ -354,7 +354,7 @@ final class DSPPanel: FlippedView {
                     get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
                 Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
                     get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
-                Row(title: "Protezione distorsione", help: "abbassa piano solo l'ingresso", kind: .none,
+                Row(title: "Anti-distorsione", help: "abbassa piano solo l'ingresso", kind: .none,
                     get: { ($0.protOn, 0) }, set: { s, on, _ in if let on = on { s.protOn = on } }),
             ]),
             ("Spazio", [
@@ -451,7 +451,7 @@ final class DSPPanel: FlippedView {
         "Compressore": "Abbassa solo i passaggi forti: non alza mai il fruscio.",
         "Punch": "Attacchi di batteria e corde più netti.",
         "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
-        "Protezione distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). I cursori non cambiano.",
+        "Anti-distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). I cursori non cambiano.",
         "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
         "Brillantezza": "Alti più vivi e aperti sopra 9 kHz (fino a +3 dB), pulito: nessuna distorsione.",
         "Bassi+": "Armoniche dei bassi: si sentono anche su cuffie piccole.",

@@ -127,7 +127,7 @@ final class Advisor {
         var owned: Set<String> = []   // funzioni DSP gia' accese dal Consigliere (restano finche' servono: niente accendi-spegni)
     }
     /// le funzioni in piu' con «Tutto il DSP» (oltre a De-esser, EQ dinamico, Brillantezza, Bassi+, Calore, Voce)
-    static let allExtra = ["Presenza", "Bassi", "Acuti", "Loudness", "Respiro", "Punch", "Compressore", "Livello intelligente", "Protezione distorsione"]
+    static let allExtra = ["Presenza", "Bassi", "Acuti", "Loudness", "Respiro", "Punch", "Compressore", "Livello intelligente", "Anti-distorsione"]
     /// 5 posti fissi: passa-alto, scaffale bassi, campana medi-alti, scaffale alti, campana sibilanti.
     /// Posti fissi = nel motore ogni filtro resta al suo posto e cambia piano (niente clic).
     static func slots() -> [UserFilter] {
@@ -339,7 +339,7 @@ final class Advisor {
             if [1, 3, 4, 5].contains(sc) && c.crestDb < 9 { r.dsp["Punch"] = 0.2 }                         // brano molto compresso: attacchi un filo piu' netti
             if [7, 10].contains(sc) && c.macVolume < 0.35 && c.crestDb > 16 { r.dsp["Compressore"] = 1 }    // classica/cinema a volume basso: pianissimi udibili
             if sc == Self.voiceScene { r.dsp["Livello intelligente"] = 0.4 }                                // parlato: volume costante
-            if c.limWorkDb > 3 || c.protDb < -0.3 { r.dsp["Protezione distorsione"] = 1 }                   // il limitatore lavora troppo
+            if c.limWorkDb > 3 || c.protDb < -0.3 { r.dsp["Anti-distorsione"] = 1 }                   // il limitatore lavora troppo
         }
         func sg(_ x: Double) -> String { (abs(x) < 0.5 ? "0" : String(format: "%+.0f", x)).replacingOccurrences(of: "-", with: "−") }
         r.measure = "Misura (media 15 s) rispetto al tipico di \(Self.sceneNames[sc]): bassi \(sg(dB)) dB · medi-alti \(sg(dP)) · sibilanti \(sg(dS)) · aria \(sg(dA))"
@@ -561,7 +561,7 @@ final class FiltersPanel: FlippedView {
         allCheck.toolTip = "Il Consigliere può usare anche: " + Advisor.allExtra.joined(separator: ", ") + ". Sempre a dosi piccole e piano, mai sulle funzioni che hai acceso tu, mai il volume del Mac. Restano tue (non le tocca): cuffie, casse, elettronica, Suona come, crossfeed, ampiezza, bilanciamento, convoluzione e le funzioni Studio."
         put(allCheck, 330, 182, 104, 18, in: advBox)
         allLine.lineBreakMode = .byTruncatingTail
-        allLine.stringValue = "anche " + Advisor.allExtra.joined(separator: ", ")
+        allLine.stringValue = "+ altre \(Advisor.allExtra.count) funzioni (Presenza, Bassi, Acuti…)"
         allLine.toolTip = allCheck.toolTip
         put(allLine, 436, 184, 322, 14, in: advBox)
         onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton, allCheck, allLine] + allowChecks
