@@ -281,10 +281,14 @@ final class Advisor {
             let x = abs(d) <= dead ? 0 : -(d - (d > 0 ? dead : -dead)) * k
             return (x * 2).rounded() / 2
         }
-        let cb = corr(dB, ref.bassDead, 0.6)
+        // 0.13.5 bassi: zona tranquilla piu' stretta (2 dB, classica 3,5), corregge l'80%, taglia a 150 Hz (prende anche il gonfio
+        // 100-250 Hz) fino a -5 dB; senza profilo cuffia 1 dB in piu' quando sono gonfi. Le aggiunte restano al massimo +3.
+        let bassDead = sc == Self.classicScene ? 3.5 : min(ref.bassDead, 2)
+        var cb = corr(dB, bassDead, 0.8)
+        if cb < 0 && !c.hasProfile { cb -= 1 }
         if cb != 0 {
-            t[1].freq = cb < 0 ? 100 : t[1].freq
-            t[1].gain = max(-3, min(3, t[1].gain + cb))
+            t[1].freq = cb < 0 ? 150 : t[1].freq
+            t[1].gain = max(-5, min(3, t[1].gain + cb))
             notes.append(cb < 0 ? (c.bassChainDb > 3 ? String(format: "bassi già alzati di %.0f dB", c.bassChainDb) : "bassi sopra il tipico") : "bassi sotto il tipico")
         }
         if sc != 9 {
@@ -308,7 +312,7 @@ final class Advisor {
             notes.append("Voce: parlato più chiaro")
         }
         for i in [2, 4] where t[i].gain > 0 { t[i].q = min(t[i].q, 0.9) }   // le aggiunte sempre larghe e dolci
-        for i in 1..<t.count { t[i].gain = max(-3, min(3, t[i].gain)) }   // limiti prudenti
+        for i in 1..<t.count { t[i].gain = max(i == 1 ? -5 : -3, min(3, t[i].gain)) }   // limiti prudenti (bassi: tagli fino a -5)
         // DSP (solo se l'utente lo permette): poche funzioni sicure, a dosi piccole
         if cs < 0 { r.dsp["De-esser"] = cs <= -2 ? 0.4 : 0.25 }
         let cp0 = min(0, corr(dP, 2, 0.6))
@@ -319,6 +323,7 @@ final class Advisor {
         func sg(_ x: Double) -> String { (abs(x) < 0.5 ? "0" : String(format: "%+.0f", x)).replacingOccurrences(of: "-", with: "−") }
         r.measure = "Misura (media 15 s) rispetto al tipico di \(Self.sceneNames[sc]): bassi \(sg(dB)) dB · medi-alti \(sg(dP)) · sibilanti \(sg(dS)) · aria \(sg(dA))"
             + (abs(c.bassChainDb) >= 1 ? String(format: " · bassi già cambiati da bande/DSP/impianto: %+.0f dB", c.bassChainDb).replacingOccurrences(of: "-", with: "−") : "")
+        if cb < 0 { r.measure += " → scaffale " + (String(format: "%.1f", t[1].gain).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")) + " dB sotto 150 Hz" }
         r.balanced = cb == 0 && dP <= 2 && dS <= 2.5 && abs(dA) <= 3
         if !notes.isEmpty { r.why += " · " + notes.joined(separator: ", ") }
         t[0].order = 12; t[0].freq = min(40, t[0].freq)   // 0.13.4: niente tagli profondi dei bassi
@@ -338,7 +343,7 @@ final class Advisor {
         if r.balanced { r.lines.append("Musica equilibrata per questa scena: tutte le misure sono vicine al tipico, quindi cambia solo i valori di partenza della scena.") }
         // consigli sugli altri gruppi (solo testo, non cambia niente da solo)
         if !c.hasProfile { r.hints.append("Cuffia: scegli il profilo della tua cuffia (cerca in basso a destra), è la correzione più importante.") }
-        if c.bassChainDb > 4 { r.hints.append(String(format: "Bande/Impianto: i bassi sono già +%.0f dB, meglio abbassarli lì che aggiungere filtri.", c.bassChainDb)) }
+        if c.bassChainDb >= 2 && cb < 0 { r.hints.insert(String(format: "Bassi già alzati di +%.0f dB da Cursori/Punti, DSP o Impianto: abbassali lì, è meglio che aggiungere tagli.", c.bassChainDb), at: 0) }
         if sib > -7 && !c.dessOn { r.hints.append("DSP: il De-esser aiuta con le S taglienti.") }
         if c.elecOn && c.elecAmount > 1.2 && [6, 7, 9].contains(sc) { r.hints.append("Impianto: con \(sc == 9 ? "le voci" : "classica e jazz") l'elettronica forte colora troppo, prova intensità 100%.") }
         if c.spkOn && sc == 9 { r.hints.append("Impianto: per il parlato le Casse in cuffia con meno stanza sono più chiare.") }
@@ -367,7 +372,7 @@ final class Advisor {
                 let d = t[i].gain - c[i].gain
                 c[i].gain += max(-gStep, min(gStep, d))
                 if abs(c[i].gain - t[i].gain) < 0.01 { c[i].gain = t[i].gain }
-                c[i].gain = max(-3, min(3, c[i].gain))
+                c[i].gain = max(i == 1 ? -5 : -3, min(3, c[i].gain))
             }
         }
         return c
@@ -545,7 +550,7 @@ final class FiltersPanel: FlippedView {
         if auto {
             advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
             var lines = r.ready ? r.lines.map { "•  " + $0 } : []
-            if let h = r.hints.first, lines.count < 3 { lines.append(h) }
+            if let h = r.hints.first { lines = Array(lines.prefix(2)) + [h] }   // il consiglio si vede sempre (terza riga)
             advLines.stringValue = lines.joined(separator: "\n")
             advMeasure.stringValue = r.ready ? r.measure : ""; advMeasure.toolTip = "Livelli del brano (prima dell'EQ) rispetto ai medi, confrontati con l'equilibrio tipico della scena. Zona tranquilla: bassi ±\(Int(Advisor.reference(scene).bassDead)) dB, il resto ±2-3 dB."
         }
