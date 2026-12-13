@@ -2434,7 +2434,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         // misure e limitatore
         // 0.13.3 ogni nome sopra le sue barre (IN: barre a 840-860, OUT: 880-900)
-        for (t, x, w) in [("ingresso", 820.0, 60.0), ("uscita", 872.0, 36.0)] as [(String, CGFloat, CGFloat)] {
+        for (t, x, w) in [("ingresso", 822.0, 56.0), ("uscita", 866.0, 48.0)] as [(String, CGFloat, CGFloat)] {
             let l = label(t, 10, Theme.dim); l.alignment = .center
             put(l, x, 344, w, 14)
         }
