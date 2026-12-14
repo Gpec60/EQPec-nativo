@@ -59,7 +59,6 @@ final class SoloView: FlippedView {
             clip.windingRule = .evenOdd; clip.addClip()
             Theme.c(0, 0, 0, 0.35).setFill(); NSRect(x: 14, y: top, width: bounds.width - 28, height: base - top).fill()
             NSGraphicsContext.restoreGraphicsState()
-            Theme.draw("spento", at: NSPoint(x: bounds.width - 40, y: top + 10), size: 9)
         }
         for w in wins.indices {
             let r = NSRect(x: x(wins[w].lo), y: top, width: max(2, x(wins[w].hi) - x(wins[w].lo)), height: base - top)
@@ -73,7 +72,6 @@ final class SoloView: FlippedView {
             for ex in [r.minX, r.maxX] { c.withAlphaComponent(live ? 1 : 0.5).setFill(); NSBezierPath(roundedRect: NSRect(x: ex - 3, y: r.midY - 14, width: 6, height: 28), xRadius: 3, yRadius: 3).fill() }
             Theme.draw("\(w + 1)", at: NSPoint(x: r.midX, y: top + 12), size: 12, color: c.withAlphaComponent(live ? 1 : 0.5), weight: .semibold)
         }
-        Theme.draw("trascina i bordi per allargare, il centro per spostare", at: NSPoint(x: 24, y: base - 8), size: 9, align: .left)
     }
 
     override func mouseDown(with ev: NSEvent) {
@@ -109,7 +107,7 @@ final class SoloView: FlippedView {
 final class SoloPanel: FlippedView {
     let view = SoloView()
     let powerSwitch = NSSwitch()
-    let stateLabel = label("", 12, Theme.text)
+    let stateLabel = label("", 12, Theme.ink)
     var onChange: (() -> Void)?
     var wins: [SoloWin] { get { view.wins } set { view.wins = newValue; refreshRows() } }
     var on: Bool { get { view.on } set { view.on = newValue; powerSwitch.state = newValue ? .on : .off; refreshState() } }
@@ -137,7 +135,7 @@ final class SoloPanel: FlippedView {
         stateLabel.lineBreakMode = .byTruncatingTail
         put(stateLabel, 158, 5, 330, 16)
         // ascolta: tutte le finestre accese, oppure una sola
-        put(label("Ascolta:", 11), 496, 5, 54, 16)
+        put(label("Ascolta:", 11, Theme.inkDim), 496, 5, 54, 16)
         for k in -1..<SoloWin.n {
             let b = box { [weak self] _ in self?.pickListen(k) }
             let btn = textButton(k < 0 ? "Tutte" : "\(k + 1)", Theme.dim, b, #selector(ActionBox.fire(_:)))
@@ -145,7 +143,7 @@ final class SoloPanel: FlippedView {
             put(btn, k < 0 ? 548 : 596 + CGFloat(k) * 42, 2, k < 0 ? 46 : 38, 22)
             listenButtons.append(btn)
         }
-        view.frame = NSRect(x: 0, y: 30, width: 768, height: 214); addSubview(view)
+        view.frame = NSRect(x: 0, y: 30, width: 768, height: 200); addSubview(view)
         view.onDrag = { [weak self] w, _, _ in self?.refreshRows(); self?.onChange?() }
         view.onSelect = { [weak self] _ in self?.refreshRows() }
         // una riga per finestra
@@ -163,7 +161,7 @@ final class SoloPanel: FlippedView {
             }
             cb.target = ub; cb.action = #selector(ActionBox.fire(_:)); cb.toolTip = "Spunta: la finestra \(w + 1) suona quando Solo bande è acceso"
             put(cb, 32, y + 2, 22, 18); useChecks.append(cb)
-            let rl = label("", 12, Theme.text)
+            let rl = label("", 12, Theme.ink)
             put(rl, 56, y + 3, 170, 16); rangeLabels.append(rl)
             for k in 0..<2 {
                 let s = NSSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -185,9 +183,10 @@ final class SoloPanel: FlippedView {
             let btn = textButton("Ascolta solo questa", Theme.accent, ob, #selector(ActionBox.fire(_:)))
             put(btn, 628, y, 136, 22); soloButtons.append(btn)
         }
-        put(label("da", 10), 232, 240, 30, 12); put(label("a", 10), 428, 240, 30, 12)
+        put(label("da", 10, Theme.inkDim), 232, 236, 30, 13); put(label("a", 10, Theme.inkDim), 428, 236, 30, 13)
+        put(label("Nel grafico: trascina i bordi di una finestra per allargarla, il centro per spostarla.", 10, Theme.inkDim, align: .right), 464, 236, 300, 13)
         // zone pronte: mettono la finestra selezionata
-        put(label("Zone pronte (finestra scelta):", 11), 4, 382, 190, 16)
+        put(label("Zone pronte (finestra scelta):", 11, Theme.inkDim), 4, 382, 190, 16)
         var px: CGFloat = 192
         for (n, lo, hi) in [("Sub", 20.0, 60.0), ("Bassi", 60, 250), ("Medio-bassi", 250, 500), ("Medi", 500, 2000), ("Presenza", 2000, 5000), ("Brillanza", 5000, 10000), ("Aria", 10000, 20000)] {
             let b = box { [weak self] _ in
@@ -201,7 +200,7 @@ final class SoloPanel: FlippedView {
             let w = CGFloat(n.count) * 7 + 14
             put(btn, px, 379, w, 22); px += w + 4
         }
-        let note = label("Serve ad ascoltare una zona per volta e trovare i difetti (rimbombi, voci dure, sibilanti). Bypass fa sentire sempre tutto il brano. Riaprendo EQPec, Solo bande è spento.", 10)
+        let note = label("Serve ad ascoltare una zona per volta e trovare i difetti (rimbombi, voci dure, sibilanti). Bypass fa sentire sempre tutto il brano. Riaprendo EQPec, Solo bande è spento.", 10, Theme.inkDim)
         note.lineBreakMode = .byWordWrapping; note.maximumNumberOfLines = 2
         put(note, 4, 410, 760, 30)
         refreshRows(); refreshListen(); refreshState()
@@ -217,7 +216,7 @@ final class SoloPanel: FlippedView {
             let s = view.wins[w]
             useChecks[w].state = s.use ? .on : .off
             rangeLabels[w].stringValue = "da \(SoloWin.hz(s.lo)) a \(SoloWin.hz(s.hi))"
-            rangeLabels[w].textColor = s.use ? Theme.text : Theme.dim
+            rangeLabels[w].textColor = s.use ? Theme.ink : Theme.inkDim
             rangeLabels[w].font = Theme.font(12, w == view.selected ? .semibold : .regular)
             loSliders[w].doubleValue = SoloWin.t(s.lo); hiSliders[w].doubleValue = SoloWin.t(s.hi)
             let mine = view.listen == w
@@ -229,12 +228,12 @@ final class SoloPanel: FlippedView {
         for (i, b) in listenButtons.enumerated() {
             let k = i - 1, sel = k == view.listen
             b.attributedTitle = NSAttributedString(string: k < 0 ? "Tutte" : "\(k + 1)",
-                attributes: [.foregroundColor: sel ? (k < 0 ? Theme.accent : SoloWin.colors[k]) : Theme.dim, .font: Theme.font(12, sel ? .semibold : .regular)])
+                attributes: [.foregroundColor: sel ? (k < 0 ? Theme.accent : SoloWin.colors[k]) : Theme.inkDim, .font: Theme.font(12, sel ? .semibold : .regular)])
         }
     }
     func refreshState() {
         let n = view.wins.filter { $0.use }.count
-        if !view.on { stateLabel.stringValue = "Spento: suona tutto il brano"; stateLabel.textColor = Theme.dim }
+        if !view.on { stateLabel.stringValue = "Spento: suona tutto il brano"; stateLabel.textColor = Theme.inkDim }
         else if n == 0 { stateLabel.stringValue = "Acceso, ma nessuna finestra spuntata: silenzio"; stateLabel.textColor = Theme.amber }
         else if view.listen >= 0 { let s = view.wins[view.listen]; stateLabel.stringValue = "Acceso: suona solo la finestra \(view.listen + 1) (\(SoloWin.hz(s.lo))–\(SoloWin.hz(s.hi)))"; stateLabel.textColor = Theme.amber }
         else { stateLabel.stringValue = "Acceso: suona" + (n == 1 ? " solo la finestra spuntata" : "no solo le \(n) finestre spuntate"); stateLabel.textColor = Theme.amber }
