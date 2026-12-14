@@ -215,6 +215,10 @@ struct eqc_engine {
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
     double protG, protEnv, protHold, prPk; int prN; std::atomic<float> protDb, protPkDb, protTgDb;   // 0.13.6 protezione
+    // 0.13.8 Solo bande (valori scritti dall'interfaccia, letti a ogni blocco)
+    std::atomic<int> soloOn, soloListen, soloUse[EQC_SOLO_N]; std::atomic<float> soloLoT[EQC_SOLO_N], soloHiT[EQC_SOLO_N];
+    double soloMix, soloG[EQC_SOLO_N], soloLo[EQC_SOLO_N], soloHi[EQC_SOLO_N];
+    Coef soloC[EQC_SOLO_N][4]; double soloZ[EQC_SOLO_N][4][2][2]; int soloLive[EQC_SOLO_N];
     std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
     double chd[kChN][2]; int chPos, chCur[2], chOld[2], chXf[2];   // ritardo per canale (con dissolvenza al cambio)
     double swapMix;
@@ -493,6 +497,7 @@ static void reset_state(eqc_engine *e) {
     e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0;
     e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f);
+    std::memset(e->soloZ, 0, sizeof(e->soloZ));
     if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
     std::memset(e->cdly, 0, sizeof(e->cdly)); std::memset(e->chd, 0, sizeof(e->chd));
     e->lin.clear(); e->lin.k = e->linCur; std::memset(e->linDry, 0, sizeof(e->linDry));
@@ -534,7 +539,10 @@ eqc_engine *eqc_create(double fs) {
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
-    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f); e->protPkDb.store(-120.f); e->protTgDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
+    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f); e->protPkDb.store(-120.f); e->protTgDb.store(0.f);
+    e->soloOn.store(0); e->soloListen.store(-1); e->soloMix = 0;
+    for (int w = 0; w < EQC_SOLO_N; w++) { e->soloUse[w].store(0); e->soloLoT[w].store(20.f); e->soloHiT[w].store(20000.f); e->soloG[w] = 0; e->soloLo[w] = 0; e->soloHi[w] = 0; e->soloLive[w] = 0; }
+    std::memset(e->soloZ, 0, sizeof(e->soloZ)); e->nanStage.store(0); e->nanCount.store(0);
     std::memset(e->chd, 0, sizeof(e->chd)); e->chPos = 0; e->swapMix = 0;
     for (int c = 0; c < 2; c++) { e->chCur[c] = e->chOld[c] = 0; e->chXf[c] = 0; }
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
@@ -593,6 +601,16 @@ int eqc_extra_latency(eqc_engine *e) {
 double eqc_take_dyn_db(eqc_engine *e) { return e->dynMin.exchange(0.f, std::memory_order_relaxed); }
 double eqc_lim_makeup_db(eqc_engine *e) { return e->lcDb.load(std::memory_order_relaxed); }
 double eqc_headroom_db(eqc_engine *e) { return e->headroom; }
+void eqc_set_solo(eqc_engine *e, int on, const double lo[EQC_SOLO_N], const double hi[EQC_SOLO_N], const int use[EQC_SOLO_N], int listen) {
+    if (!e) return;
+    for (int w = 0; w < EQC_SOLO_N; w++) {
+        double a = std::fmax(10.0, std::fmin(40000.0, lo[w])), b = std::fmax(10.0, std::fmin(40000.0, hi[w]));
+        if (b < a * 1.05) b = a * 1.05;
+        e->soloLoT[w].store((float)a); e->soloHiT[w].store((float)b); e->soloUse[w].store(use[w] ? 1 : 0);
+    }
+    e->soloListen.store(listen < -1 || listen >= EQC_SOLO_N ? -1 : listen);
+    e->soloOn.store(on ? 1 : 0);
+}
 double eqc_protect_db(eqc_engine *e) { return e->protDb.load(std::memory_order_relaxed); }
 void eqc_protect_info(eqc_engine *e, double *pk, double *tg) { if (pk) *pk = e->protPkDb.load(std::memory_order_relaxed); if (tg) *tg = e->protTgDb.load(std::memory_order_relaxed); }
 int eqc_conv_latency(void) { return eqconv::B; }
@@ -790,6 +808,29 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     }
     e->prPk = 0; e->prN = 0;
     const bool protActive = p.prot || pr0 != 1.0 || pr1 != 1.0;
+    // 0.13.8 Solo bande: obiettivi del blocco, frequenze che scivolano (50 ms), filtri ricalcolati solo se si muovono
+    const int soloOnNow = e->soloOn.load(std::memory_order_relaxed);
+    double soloGT[EQC_SOLO_N]; bool soloActive = soloOnNow || e->soloMix > 0;
+    {
+        const int lis = e->soloListen.load(std::memory_order_relaxed);
+        const double k = 1.0 - std::exp(-(double)frames / (0.050 * e->fs));
+        for (int w = 0; w < EQC_SOLO_N; w++) {
+            soloGT[w] = (soloOnNow && e->soloUse[w].load(std::memory_order_relaxed) && (lis < 0 || lis == w)) ? 1.0 : 0.0;
+            if (soloGT[w] > 0 || e->soloG[w] > 1e-5) soloActive = true;
+            if (!soloActive && soloGT[w] == 0) continue;
+            double lt = e->soloLoT[w].load(std::memory_order_relaxed), ht = e->soloHiT[w].load(std::memory_order_relaxed);
+            bool fresh = e->soloLo[w] <= 0;
+            double nl = fresh ? lt : std::exp(std::log(e->soloLo[w]) + (std::log(lt) - std::log(e->soloLo[w])) * k);
+            double nh = fresh ? ht : std::exp(std::log(e->soloHi[w]) + (std::log(ht) - std::log(e->soloHi[w])) * k);
+            if (fresh || std::fabs(nl / e->soloLo[w] - 1) > 1e-5 || std::fabs(nh / e->soloHi[w] - 1) > 1e-5) {
+                e->soloLo[w] = nl; e->soloHi[w] = nh;
+                Coef h = nl > 12 ? design_pass(EQC_HIGHPASS, e->fs, nl, M_SQRT1_2) : identity();
+                Coef l = design_pass(EQC_LOWPASS, e->fs, nh, M_SQRT1_2);
+                e->soloC[w][0] = h; e->soloC[w][1] = h; e->soloC[w][2] = l; e->soloC[w][3] = l;
+            }
+        }
+    }
+    const double soloMixT = soloOnNow ? 1.0 : 0.0, soloK = 1.0 - std::exp(-1.0 / (0.020 * e->fs));
     // compensazione del limitatore: il livello (pesato come l'orecchio) dopo il limitatore torna uguale a quello prima
     double lc0 = e->lcG, lc1 = e->lcG;
     {
@@ -1137,6 +1178,24 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             for (int ch = 0; ch < 2; ch++) { double k = bq(p.kwHS, e->lcZ[0][1][ch], bq(p.kwHP, e->lcZ[0][0][ch], xs[ch])); e->lcSsPre += 0.5 * k * k; }
             double g = lc0 + (lc1 - lc0) * (double)t / frames;
             xs[0] *= g; xs[1] *= g;
+        }
+        if (soloActive) {   // Solo bande: tutto -> solo le finestre (somma), con dissolvenze morbide
+            e->soloMix += (soloMixT - e->soloMix) * soloK; if (soloMixT == 0 && e->soloMix < 1e-6) e->soloMix = 0;
+            double sum[2] = {0, 0};
+            for (int w = 0; w < EQC_SOLO_N; w++) {
+                e->soloG[w] += (soloGT[w] - e->soloG[w]) * soloK;
+                if (soloGT[w] == 0 && e->soloG[w] < 1e-6) {   // spenta: stato a zero, cosi' riparte pulita
+                    if (e->soloLive[w]) { e->soloG[w] = 0; std::memset(e->soloZ[w], 0, sizeof(e->soloZ[w])); e->soloLive[w] = 0; }
+                    continue;
+                }
+                e->soloLive[w] = 1;
+                for (int ch = 0; ch < 2; ch++) {
+                    double v = xs[ch];
+                    for (int st = 0; st < 4; st++) v = bq(e->soloC[w][st], e->soloZ[w][st][ch], v);
+                    sum[ch] += e->soloG[w] * v;
+                }
+            }
+            for (int ch = 0; ch < 2; ch++) xs[ch] = xs[ch] * (1 - e->soloMix) + sum[ch] * e->soloMix;
         }
         if (protActive) { double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1])); if (pk > e->prPk) e->prPk = pk; e->prN++; }
         double ys[2] = {xs[0], xs[1]}, dr[2] = {dry[0], dry[1]};

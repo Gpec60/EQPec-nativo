@@ -140,6 +140,11 @@ double eqc_protect_db(eqc_engine *e);
 void eqc_protect_info(eqc_engine *e, double *peak_db, double *target_db);
 
 void eqc_set_user(eqc_engine *e, const eqc_ufilter *filters, int count);
+/* 0.13.8 Solo bande: suonano solo le finestre scelte (da lo a hi Hz, filtri Linkwitz-Riley 24 dB/ottava), il resto si spegne.
+   on 0/1; use[i] 1 = finestra i in uso; listen -1 = tutte quelle in uso, 0..3 = solo quella. Passaggi morbidi (20 ms),
+   le frequenze scivolano (50 ms): niente clic. Solo il ramo con EQPec (il Bypass resta com'e'). Thread interfaccia. */
+#define EQC_SOLO_N 4
+void eqc_set_solo(eqc_engine *e, int on, const double lo[EQC_SOLO_N], const double hi[EQC_SOLO_N], const int use[EQC_SOLO_N], int listen);
 // Risposta (dB) di un solo gruppo, per le miniature: 0 bande + profilo, 1 DSP, 2 Filtri, 3 Impianto (casse + elettronica)
 enum { EQC_GROUP_EQ = 0, EQC_GROUP_DSP = 1, EQC_GROUP_FILTERS = 2, EQC_GROUP_SYSTEM = 3 };
 void eqc_group_response(eqc_engine *e, int group, const double *freqs, double *out_db, int n);

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.7"
+let appVersion = "0.13.8"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -130,11 +130,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto", "Confronto"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto", "Confronto", "Solo"], trackingMode: .selectOne, target: nil, action: nil)
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let miniDSP = GroupMini("DSP"), miniFilt = GroupMini("Filtri"), miniSys = GroupMini("Impianto")
     let advisor = Advisor()
     let comparePanel = ComparePanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    let soloPanel = SoloPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.13.8
     let cmp = CompareMeter()
     var cmpTicks = 0, lastHardDiag: UInt = 0
     var diagOn = false
@@ -289,7 +290,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.center(); window.orderFrontRegardless()
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
-            let names = ["bande", "dsp", "filtri", "impianto", "confronto"]
+            let names = ["bande", "dsp", "filtri", "impianto", "confronto", "solo"]
             var report: [String] = []
             func shot(_ v: NSView, _ name: String) {
                 v.layoutSubtreeIfNeeded(); v.display()
@@ -299,7 +300,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
             // spettro finto (musica tipica) solo per la foto
             let fake = (0..<160).map { i -> Double in let f = Axis.f((Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
-            graph.spectrum = fake; filtersPanel.graph.spectrum = fake
+            graph.spectrum = fake; filtersPanel.graph.spectrum = fake; soloPanel.view.spectrum = fake
             let longStatus = "In funzione · ingresso 44,1 kHz · bit ? · alta risoluzione → 44,1 kHz · 24 bit · fermi: 12"
             for k in 0..<names.count {
                 showTab(k)
@@ -354,6 +355,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
             syncPopover.close()
+            // 0.13.8: Solo bande acceso, due finestre, poi una sola in ascolto
+            soloPanel.wins = [SoloWin(lo: 60, hi: 250, use: true), SoloWin(lo: 2000, hi: 5000, use: true), SoloWin(lo: 5000, hi: 10000, use: false), SoloWin(lo: 10000, hi: 20000, use: false)]
+            soloPanel.on = true; soloPanel.view.spectrum = fake
+            showTab(5); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            statusLabel.stringValue = "SOLO BANDE · ingresso 44,1 kHz → 44,1 kHz · 24 bit · nessun fermo"
+            shot(window.contentView!, "solo-acceso")
+            var c7: [String] = []; cutTexts(in: window.contentView!, &c7); report += c7.map { "solo-acceso: \($0)" }
+            soloPanel.listen = 1; soloPanel.refreshRows(); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            shot(window.contentView!, "solo-una")
+            soloPanel.listen = -1; soloPanel.on = false
             // prova del lettore del registro di Musica con righe vere (come le scrive Musica)
             let mf = MusicFormat(); var lines: [String] = []
             let t0 = Date()
@@ -654,6 +665,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
         applyDSP()
         applyFilters()
+        applySolo()
         sliders.bandQ = cur.bandQ
         if pointsView.points != cur.points { pointsView.points = cur.points }
         pointsView.reference = measureRef
@@ -725,6 +737,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         default: return best.1
         }
     }
+
+    /// 0.13.8 Solo bande: finestre e interruttore al motore (passaggi morbidi li fa il motore)
+    func applySolo() {
+        let w = soloPanel.wins
+        let lo = w.map { $0.lo }, hi = w.map { $0.hi }, use = w.map { Int32($0.use ? 1 : 0) }
+        eqc_set_solo(audio.dsp, soloPanel.on ? 1 : 0, lo, hi, use, Int32(soloPanel.listen))
+        if soloPanel.on != lastSoloLog { lastSoloLog = soloPanel.on; Log.write("solo bande: " + (soloPanel.on ? w.enumerated().filter { $0.element.use }.map { "\($0.offset + 1) \(Int($0.element.lo))-\(Int($0.element.hi)) Hz" }.joined(separator: ", ") : "spento")) }
+    }
+    var lastSoloLog = false
 
     /// Scheda Filtri: i miei filtri ai posti 0-6, il Consigliere ai posti fissi 7-11.
     func applyFilters() {
@@ -1437,6 +1458,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.isHidden = k != 2
         spkPanel.isHidden = k != 3
         comparePanel.isHidden = k != 4
+        soloPanel.isHidden = k != 5
         if k == 4 { cmp.reset() }
         d.set(k, forKey: "tab4")
     }
@@ -2188,6 +2210,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         graph.spectrum = spec
         if tabSeg.selectedSegment == 4 { tickCompare() }
+        if tabSeg.selectedSegment == 5 { soloPanel.view.spectrum = spec } else if !soloPanel.view.spectrum.isEmpty { soloPanel.view.spectrum = [] }
         if tabSeg.selectedSegment == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
         let l = eqc_take_limiter_db(audio.dsp)
         advLimHold = max(advLimHold, -l)
@@ -2350,9 +2373,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else {
             let (rate, why) = rateText()
             ratePopup.toolTip = why
-            text = (bypass ? "Bypass" : "In funzione") + " · \(rate)"
+            text = (bypass ? "Bypass" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
-            if audio.overloads > 0 { color = Theme.amber }
+            if audio.overloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
         statusLabel.stringValue = text
@@ -2649,6 +2672,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
+        for (i, w) in [50, 40, 46, 62, 72, 42].enumerated() { tabSeg.setWidth(CGFloat(w), forSegment: i) }
         put(tabSeg, 32, 102, 352, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
@@ -2759,7 +2783,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             Log.write("diagnosi distorsione: \(on ? "accesa" : "spenta")")
         }
         put(comparePanel, 32, 138, 768, 480)
-        showTab(max(0, min(4, savedTab)))
+        // 0.13.8 Solo bande: le finestre restano salvate, l'interruttore parte sempre spento
+        if let a = d.array(forKey: "soloWins") as? [[Double]], a.count == SoloWin.n, a.allSatisfy({ $0.count == 3 }) {
+            soloPanel.wins = a.map { SoloWin(lo: $0[0], hi: $0[1], use: $0[2] > 0.5) }
+        }
+        soloPanel.build()
+        soloPanel.onChange = { [weak self] in
+            guard let self = self else { return }
+            self.applySolo()
+            self.d.set(self.soloPanel.wins.map { [$0.lo, $0.hi, $0.use ? 1 : 0] }, forKey: "soloWins")
+        }
+        put(soloPanel, 32, 138, 768, 480)
+        showTab(max(0, min(5, savedTab)))
 
         // livello
         section("Livello", 830, 110)
