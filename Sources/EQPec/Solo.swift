@@ -184,7 +184,7 @@ final class SoloPanel: FlippedView {
             put(btn, 628, y, 136, 22); soloButtons.append(btn)
         }
         put(label("da", 10, Theme.inkDim), 232, 236, 30, 13); put(label("a", 10, Theme.inkDim), 428, 236, 30, 13)
-        put(label("Nel grafico: trascina i bordi di una finestra per allargarla, il centro per spostarla.", 10, Theme.inkDim, align: .right), 464, 236, 300, 13)
+        put(label("Nel grafico: trascina i bordi o il centro di una finestra", 10, Theme.inkDim, align: .right), 464, 236, 300, 13)
         // zone pronte: mettono la finestra selezionata
         put(label("Zone pronte (finestra scelta):", 11, Theme.inkDim), 4, 382, 190, 16)
         var px: CGFloat = 192
