@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.8"
+let appVersion = "0.13.9"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -355,6 +355,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
             syncPopover.close()
+            // 0.13.9: Filtri con piu' righe e Consigliere compatto; DSP Colore acceso
+            cur.filters = [UserFilter(type: 3, freq: 30, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
+                           UserFilter(type: 1, freq: 105, gain: 2, q: 0.7, slope: 0.7, order: 12, enabled: true),
+                           UserFilter(type: 0, freq: 250, gain: -1.5, q: 1.2, slope: 0.7, order: 12, enabled: true),
+                           UserFilter(type: 0, freq: 3200, gain: 1, q: 1.0, slope: 0.7, order: 12, enabled: true),
+                           UserFilter(type: 5, freq: 6500, gain: 0, q: 4, slope: 0.7, order: 12, enabled: true),
+                           UserFilter(type: 2, freq: 10000, gain: 1.5, q: 0.7, slope: 0.7, order: 12, enabled: true)]
+            advAuto = true; cur.advisor = Advisor.slots(); cur.advisor[1].freq = 150; cur.advisor[1].gain = -2; cur.advFrom = "Consigliere"
+            applyFilters(); refreshCurve()
+            showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-lista")
+            var c8: [String] = []; cutTexts(in: window.contentView!, &c8); report += c8.map { "filtri-lista: \($0)" }
+            cur.filters = []; cur.advisor = []; cur.advFrom = ""; advAuto = false; applyFilters(); refreshCurve()
+            cur.dsp.satOn = true; cur.dsp.satType = 1; cur.dsp.sat = 0.6; cur.dsp.airOn = true; cur.dsp.air = 0.4
+            cur.dsp.revOn = true; cur.dsp.revRoom = 2; cur.dsp.rev = 0.35; cur.dsp.colorOn = true; cur.dsp.colorPreset = 3; cur.dsp.colorAmount = 0.6
+            applyDSP(); showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            if let doc = dspScroll.documentView { shot(doc, "dsp-colore"); var c9: [String] = []; cutTexts(in: doc, &c9); report += c9.map { "dsp-colore: \($0)" } }
+            cur.dsp.satOn = false; cur.dsp.airOn = false; cur.dsp.revOn = false; cur.dsp.colorOn = false; applyDSP()
             // 0.13.8: Solo bande acceso, due finestre, poi una sola in ascolto
             soloPanel.wins = [SoloWin(lo: 60, hi: 250, use: true), SoloWin(lo: 2000, hi: 5000, use: true), SoloWin(lo: 5000, hi: 10000, use: false), SoloWin(lo: 10000, hi: 20000, use: false)]
             soloPanel.on = true; soloPanel.view.spectrum = fake
@@ -1103,6 +1120,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if limRed > 0.3 { causes.append(String(format: "limitatore che lavora (−%.1f dB)", limRed)) }
         let dsp = cur.dsp
         if dsp.warmOn { causes.append("Calore") }
+        if dsp.satOn || (dsp.colorOn && DSPData.colors[max(0, min(DSPData.colors.count - 1, dsp.colorPreset))].sat > 0) { causes.append("Saturazione (armoniche volute)") }
+        if dsp.airOn { causes.append("Aria (armoniche volute sopra 10 kHz)") }
         if dsp.elecOn && (dsp.elecPre >= 0 || dsp.elecFin >= 0) { causes.append("Elettronica (armoniche volute)") }
         if dsp.bplusOn { causes.append("Bassi+") }
         if dsp.punchOn { causes.append("Punch") }
@@ -2610,11 +2629,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         a.runModal()
     }
 
+    var designSize = NSSize(width: 1100, height: 720)
+    /// zoom (Opzione+clic sul pallino verde): la finestra piu' grande che entra nello schermo, stesse proporzioni; secondo clic torna com'era
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
+        let vis = window.screen?.visibleFrame ?? defaultFrame
+        let s = min(vis.width / designSize.width, vis.height / designSize.height)
+        let c = NSRect(x: 0, y: 0, width: designSize.width * s, height: designSize.height * s)
+        let f = window.frameRect(forContentRect: c)
+        return NSRect(x: vis.midX - f.width / 2, y: vis.midY - f.height / 2, width: f.width, height: f.height)
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }   // resta nella barra dei menu
 
     func buildWindow() {
         let W: CGFloat = 1100, H: CGFloat = 720
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: W, height: H), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: W, height: H), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "EQPec"
         window.titleVisibility = .hidden
@@ -2623,7 +2651,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.backgroundColor = Theme.bg
         window.delegate = self
         let v = FlippedView(frame: NSRect(x: 0, y: 0, width: W, height: H))
-        window.contentView = v
+        // 0.13.9: pallino verde funzionante (schermo intero; Opzione+clic = zoom), contenuto scalato in proporzione
+        window.contentView = ScaleHost(v, size: NSSize(width: W, height: H))
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.contentAspectRatio = NSSize(width: W, height: H)
+        window.contentMinSize = NSSize(width: W * 0.75, height: H * 0.75)
+        designSize = NSSize(width: W, height: H)
         func put(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in parent: NSView? = nil) {
             view.frame = NSRect(x: x, y: y, width: w, height: h); (parent ?? v).addSubview(view)
         }

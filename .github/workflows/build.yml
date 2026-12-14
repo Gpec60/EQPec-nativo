@@ -35,6 +35,8 @@ jobs:
           ./split_test
           clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/solo_test.cpp -o solo_test
           ./solo_test
+          clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/colore_test.cpp -o colore_test
+          ./colore_test
       - name: App e dmg (universale, macOS 11+)
         run: scripts/make_app.sh
       - name: Foto delle schede e testi tagliati

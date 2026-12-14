@@ -28,7 +28,8 @@ const int kUserSt = 4;   // stadi per ogni filtro della scheda Filtri (48 dB/ott
 const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + EQC_MAX_USER * kUserSt + kExtra;
 const int kAmbN = 16384;
 const int kChN = 4096;    // ritardo per canale: fino a 20 ms a 192 kHz   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
-enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_N };
+enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_SAT, M_AIR, M_REV, M_N };
+static const int kRevN = 32768, kRevPre = 8192;
 const int kLA = 192;                                     // anticipo del limitatore true-peak (campioni)
 const double kPresenceF = 3000, kPresenceQ = 0.7;
 const int kLinDly = 65536;   // ritardo del diretto quando Preciso e' acceso (potenza di 2)
@@ -38,6 +39,8 @@ const int kOsT = 24;         // true-peak: coefficienti per fase
 const int kOsF = 8;          // true-peak: sovracampionamento x8
 
 struct Coef { double b0, b1, b2, a1, a2; };
+struct RevP { int room; double mix, g[8], damp; int len[8], pre; Coef hp; };
+struct SatP { int type; double a, b; Coef lp1, lp2, dc, bump, hs; };
 
 struct Params {
     Coef c[kMaxStages];
@@ -61,6 +64,9 @@ struct Params {
     double ambA; int tapD[6]; Coef ambLP;           // ambiente
     double dThr, dEnv, dRel; Coef dHP;              // de-esser
     double warmD;                                   // calore
+    SatP sat;                                       // 0.13.9 saturazione
+    double airA; Coef airHP, airLP, airHP2, airHP3, airShelf; double airAtk, airRel; // 0.13.9 aria
+    RevP rev;                                       // 0.13.9 riverbero
     double excA; Coef exHP;                         // brillantezza
     double puAmt, puF, puS, puG; Coef puHP;         // punch
     int conv; double convMix;                       // convoluzione
@@ -207,6 +213,10 @@ struct eqc_engine {
     double fx[M_N];                     // dissolvenza acceso/spento di ogni modulo
     double zE[2][3][2], zV[2][2], zBM[2], zBP[4][2], bpE, zA[2][2], zD[2][2], dE, dG, zX[2][2], zP[2], pF, pS, pG;
     double amb[kAmbN][2]; int ambPos;
+    double satZ[2][5][2], airZ[2][5][2], airE[2];                  // 0.13.9
+    RevP revK;
+    SatP satK; int satTypeCur;                                     // saturazione in uso (il tipo cambia solo da fermo)
+    double rv[8][kRevN], rvPre[kRevPre], rvD[8], rvHz[2]; int rvPos, rvPrePos, revRoomCur; bool revClean;
     // convoluzione
     eqconv::FFT fft;
     eqconv::IR *convCur;
@@ -377,6 +387,39 @@ static void publish(eqc_engine *e) {
     p.on[M_DESS] = d.dess_on && d.dess > 0; p.dThr = -20 - 20 * std::fmax(0, std::fmin(1, d.dess));
     p.dHP = design_pass(EQC_HIGHPASS, fs, 5500, 0.7071); p.dEnv = onepole(fs, 0.005); p.dRel = onepole(fs, 0.08);
     p.on[M_WARM] = d.warm_on && d.warm_db > 0; p.warmD = std::pow(10, std::fmax(0, std::fmin(12, d.warm_db)) / 20);
+    {   // 0.13.9 Saturazione: armoniche solo dalla parte bassa (niente aliasing), poi via la continua
+        double k = std::fmax(0, std::fmin(1, d.sat)); int t = d.sat_type < 0 || d.sat_type > 2 ? 0 : d.sat_type;
+        p.on[M_SAT] = d.sat_on && k > 0; p.sat.type = t;
+        p.sat.a = t == 0 ? 0.08 * k : t == 1 ? 0.0 : 0.10 * k;      // 2a armonica
+        p.sat.b = t == 0 ? 0.02 * k : t == 1 ? 0.20 * k : 0.15 * k;  // 3a armonica
+        double fc = t == 2 ? 150 : 5000;
+        p.sat.lp1 = design_pass(EQC_LOWPASS, fs, fc, 0.7071); p.sat.lp2 = p.sat.lp1;
+        p.sat.dc = design_pass(EQC_HIGHPASS, fs, 12, 0.7071);
+        p.sat.bump = t == 1 ? design_any(EQC_PEAK, fs, 70, 1.0 * k, 1.0) : identity();
+        p.sat.hs = t == 1 ? design_any(EQC_HIGHSHELF, fs, 14000, -1.0 * k, 0.7071) : identity();
+    }
+    {   // 0.13.9 Aria: dalla banda 5-10 kHz nascono armoniche pari (10-20 kHz) a livello costante e basso
+        double k = std::fmax(0, std::fmin(1, d.air));
+        p.on[M_AIR] = d.air_on && k > 0; p.airA = 0.08 * k;
+        p.airHP = design_pass(EQC_HIGHPASS, fs, 5000, 0.7071); p.airLP = design_pass(EQC_LOWPASS, fs, std::fmin(10000, 0.22 * fs), 0.7071);
+        p.airHP2 = design_pass(EQC_HIGHPASS, fs, 9000, 0.7071); p.airHP3 = p.airHP2;
+        p.airShelf = design_any(EQC_HIGHSHELF, fs, 12000, 2.0 * k, 0.7071);
+        p.airAtk = onepole(fs, 0.005); p.airRel = onepole(fs, 0.05);
+    }
+    {   // 0.13.9 Riverbero: 8 linee di ritardo con matrice di Hadamard, coda smorzata negli alti, niente bassi (sotto 150 Hz)
+        static const double LEN[8] = {29.7, 37.1, 41.1, 43.7, 53.3, 59.9, 67.7, 73.1};
+        static const double SC[4] = {0.35, 0.8, 1.0, 1.5}, T60[4] = {0.5, 1.3, 1.9, 3.2}, PRE[4] = {4, 12, 20, 30}, DAMP[4] = {7000, 6000, 5000, 4000};
+        int r = d.rev_room < 0 || d.rev_room > 3 ? 0 : d.rev_room;
+        double k = std::fmax(0, std::fmin(1, d.rev));
+        p.on[M_REV] = d.rev_on && k > 0; p.rev.room = r; p.rev.mix = 0.32 * k;
+        for (int i = 0; i < 8; i++) {
+            p.rev.len[i] = std::max(1, std::min(kRevN - 1, (int)(LEN[i] * SC[r] * fs / 1000)));
+            p.rev.g[i] = std::pow(10.0, -3.0 * p.rev.len[i] / (T60[r] * fs));
+        }
+        p.rev.pre = std::max(1, std::min(kRevPre - 1, (int)(PRE[r] * fs / 1000)));
+        p.rev.damp = 1.0 - std::exp(-2 * M_PI * DAMP[r] / fs);
+        p.rev.hp = design_pass(EQC_HIGHPASS, fs, 150, 0.7071);
+    }
     p.on[M_EXC] = false;   // 0.13.2: Brillantezza non genera piu' armoniche (dava distorsione): ora e' uno scaffale pulito
     p.excA = 3.0 * std::fmax(0, std::fmin(1, d.exc)); p.exHP = design_pass(EQC_HIGHPASS, fs, 3500, 0.7071);
     p.on[M_PUNCH] = d.punch_on && d.punch > 0; p.puAmt = 0.6 * std::fmax(0, std::fmin(1, d.punch));
@@ -489,6 +532,7 @@ static void reset_state(eqc_engine *e) {
     std::memset(e->zE, 0, sizeof(e->zE)); std::memset(e->zV, 0, sizeof(e->zV)); std::memset(e->zBM, 0, sizeof(e->zBM));
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
+    std::memset(e->satZ, 0, sizeof(e->satZ)); std::memset(e->airZ, 0, sizeof(e->airZ)); std::memset(e->airE, 0, sizeof(e->airE)); e->revClean = false;
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0;
     e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1; e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200;
     e->compEnv = -120; std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
@@ -535,12 +579,14 @@ eqc_engine *eqc_create(double fs) {
     std::memset(e->zE, 0, sizeof(e->zE)); std::memset(e->zV, 0, sizeof(e->zV)); std::memset(e->zBM, 0, sizeof(e->zBM));
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
+    std::memset(e->satZ, 0, sizeof(e->satZ)); std::memset(e->airZ, 0, sizeof(e->airZ)); std::memset(e->airE, 0, sizeof(e->airE)); e->revClean = false;
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0; e->ambPos = 0;
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
     e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f); e->protPkDb.store(-120.f); e->protTgDb.store(0.f);
     e->soloOn.store(0); e->soloListen.store(-1); e->soloMix = 0;
+    e->revRoomCur = -1; e->revClean = false; e->satTypeCur = -1; e->rvPos = 0; e->rvPrePos = 0;
     for (int w = 0; w < EQC_SOLO_N; w++) { e->soloUse[w].store(0); e->soloLoT[w].store(20.f); e->soloHiT[w].store(20000.f); e->soloG[w] = 0; e->soloLo[w] = 0; e->soloHi[w] = 0; e->soloLive[w] = 0; }
     std::memset(e->soloZ, 0, sizeof(e->soloZ)); e->nanStage.store(0); e->nanCount.store(0);
     std::memset(e->chd, 0, sizeof(e->chd)); e->chPos = 0; e->swapMix = 0;
@@ -694,6 +740,10 @@ static double group_db(eqc_engine *e, int g, double f) {
           s += mag_db(design(EQC_HIGHSHELF, fs, 12000, ra, 0.7), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 90, rb, 0.7), fs, f);
           if (rb > 0) s += mag_db(design_pass(EQC_HIGHPASS, fs, 22, 0.7071), fs, f);
           if (d.exc_on) s += mag_db(design(EQC_HIGHSHELF, fs, 9000, 3.0 * std::fmax(0, std::fmin(1, d.exc)), 0.7), fs, f); }
+        // 0.13.9 Colore: la parte lineare di Aria (scaffale 12 kHz) e del Nastro (colpo di basso, alti morbidi)
+        if (d.air_on) s += mag_db(design(EQC_HIGHSHELF, fs, 12000, 2.0 * std::fmax(0, std::fmin(1, d.air)), 0.7071), fs, f);
+        if (d.sat_on && d.sat_type == 1) { double k = std::fmax(0, std::fmin(1, d.sat));
+            s += mag_db(design(EQC_PEAK, fs, 70, 1.0 * k, 1.0), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 14000, -1.0 * k, 0.7071), fs, f); }
         if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
@@ -981,10 +1031,17 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 1;
         // moduli: ognuno entra e esce con una dissolvenza di 20 ms (niente click)
         for (int m = 0; m < M_N; m++) {
-            if (p.on[m]) { if (e->fx[m] < 1) e->fx[m] = std::fmin(1, e->fx[m] + p.fadeStep); }
+            if (p.on[m] && (m != M_REV || p.rev.room == e->revRoomCur) && (m != M_SAT || p.sat.type == e->satTypeCur)) { if (e->fx[m] < 1) e->fx[m] = std::fmin(1, e->fx[m] + p.fadeStep); }
             else if (e->fx[m] > 0) e->fx[m] = std::fmax(0, e->fx[m] - p.fadeStep);
         }
         const double *fx = e->fx;
+        if (p.sat.type == e->satTypeCur) e->satK = p.sat;          // stesso tipo: la quantita' segue subito
+        else if (fx[M_SAT] == 0) { e->satK = p.sat; e->satTypeCur = p.sat.type; std::memset(e->satZ, 0, sizeof(e->satZ)); }
+        if (p.rev.room == e->revRoomCur) e->revK = p.rev;
+        if (fx[M_REV] == 0 && (!e->revClean || e->revRoomCur != p.rev.room)) {   // riverbero fermo: coda pulita; cambio ambiente da fermo
+            std::memset(e->rv, 0, sizeof(e->rv)); std::memset(e->rvPre, 0, sizeof(e->rvPre)); std::memset(e->rvD, 0, sizeof(e->rvD));
+            std::memset(e->rvHz, 0, sizeof(e->rvHz)); e->revRoomCur = p.rev.room; e->revK = p.rev; e->revClean = true;
+        }
         if (fx[M_ELEC] > 0) {   // armoniche di pre e finale, solo dalla parte sotto 5 kHz
             for (int ch = 0; ch < 2; ch++) {
                 double lo = bq(p.eLP2, e->zE[ch][1], bq(p.eLP1, e->zE[ch][0], xs[ch]));
@@ -1058,6 +1115,53 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         }
         if (fx[M_WARM] > 0) {   // calore: saturazione morbida tipo valvola
             for (int ch = 0; ch < 2; ch++) { double w = std::tanh(xs[ch] * p.warmD) / p.warmD; xs[ch] += (w - xs[ch]) * fx[M_WARM]; }
+        }
+        if (fx[M_SAT] > 0) {    // 0.13.9 saturazione (valvola / nastro / trasformatore)
+            for (int ch = 0; ch < 2; ch++) {
+                const SatP &k = e->satK;
+                double lo = bq(k.lp2, e->satZ[ch][1], bq(k.lp1, e->satZ[ch][0], xs[ch]));
+                lo = std::fmax(-1.5, std::fmin(1.5, lo));
+                double n = bq(k.dc, e->satZ[ch][2], k.a * lo * lo - k.b * lo * lo * lo);
+                double y = xs[ch] + n;
+                if (k.type == 1) y = bq(k.hs, e->satZ[ch][4], bq(k.bump, e->satZ[ch][3], y));
+                xs[ch] += (y - xs[ch]) * fx[M_SAT];
+            }
+        }
+        if (fx[M_AIR] > 0) {    // 0.13.9 aria: armoniche pari a livello costante (non crescono col volume) + scaffale
+            for (int ch = 0; ch < 2; ch++) {
+                double b = bq(p.airLP, e->airZ[ch][1], bq(p.airHP, e->airZ[ch][0], xs[ch]));
+                double en = b * b; e->airE[ch] += (en - e->airE[ch]) * (en > e->airE[ch] ? p.airAtk : p.airRel);
+                double g = b * b / (std::sqrt(e->airE[ch]) + 1e-4);
+                g = bq(p.airHP3, e->airZ[ch][3], bq(p.airHP2, e->airZ[ch][2], g));
+                double y = bq(p.airShelf, e->airZ[ch][4], xs[ch]) + g * p.airA;
+                xs[ch] += (y - xs[ch]) * fx[M_AIR];
+            }
+        }
+        if (fx[M_REV] > 0) {    // 0.13.9 riverbero (FDN 8 linee)
+            e->revClean = false;
+            const RevP &rk = e->revK;
+            double in = bq(rk.hp, e->rvHz, 0.5 * (xs[0] + xs[1]));
+            e->rvPre[e->rvPrePos] = in;
+            double pin = e->rvPre[(e->rvPrePos - rk.pre + kRevPre) % kRevPre];
+            e->rvPrePos = (e->rvPrePos + 1) % kRevPre;
+            double o[8];
+            for (int i = 0; i < 8; i++) {
+                double v = e->rv[i][(e->rvPos - rk.len[i] + kRevN) % kRevN];
+                e->rvD[i] += (v - e->rvD[i]) * rk.damp;   // alti che si spengono prima
+                o[i] = e->rvD[i];
+            }
+            // Hadamard 8 (veloce), normalizzata
+            double h[8]; for (int i = 0; i < 8; i++) h[i] = o[i];
+            for (int len = 1; len < 8; len <<= 1)
+                for (int i = 0; i < 8; i += len << 1)
+                    for (int j = i; j < i + len; j++) { double a = h[j], b2 = h[j + len]; h[j] = a + b2; h[j + len] = a - b2; }
+            const double nrm = 0.35355339059327373;
+            for (int i = 0; i < 8; i++) e->rv[i][e->rvPos] = pin * ((i & 1) ? -0.5 : 0.5) + h[i] * nrm * rk.g[i];
+            e->rvPos = (e->rvPos + 1) % kRevN;
+            double wl = (o[0] - o[2] + o[4] - o[6] + o[1] * 0.5 - o[7] * 0.5) * 0.45;
+            double wr = (o[1] - o[3] + o[5] - o[7] + o[0] * 0.5 - o[6] * 0.5) * 0.45;
+            double a = rk.mix * fx[M_REV];
+            xs[0] += wl * a; xs[1] += wr * a;
         }
         if (fx[M_EXC] > 0) {    // brillantezza: armoniche delicate sopra 3,5 kHz
             for (int ch = 0; ch < 2; ch++) {
@@ -1325,7 +1429,7 @@ double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const fl
     sc->presence = src->presence; sc->profile_pre = 0; sc->level = 0; sc->bypass = 0;
     sc->dsp = src->dsp;
     eqc_dsp &d = sc->dsp;
-    d.elec_h2 = d.elec_h3 = 0; d.voice_on = 0; d.bmono_on = 0; d.bplus_on = 0; d.amb_on = 0; d.dess_on = 0; d.warm_on = 0;
+    d.elec_h2 = d.elec_h3 = 0; d.voice_on = 0; d.bmono_on = 0; d.bplus_on = 0; d.amb_on = 0; d.dess_on = 0; d.warm_on = 0; d.sat_on = 0; d.air_on = 0; d.rev_on = 0;
     d.punch_on = 0; d.conv_on = 0; d.comp_on = 0; d.agc_on = 0; d.xfeed_on = 0; d.width_on = 0; d.bal_on = 0;
     d.lin_on = 0; d.dyn_n = 0; d.align_on = 0; d.ms_mode = 0; d.lim_comp = 0; d.dither_bits = 0; d.ceiling_db = 99;
     d.delay_l_ms = d.delay_r_ms = 0; d.swap_lr = 0;

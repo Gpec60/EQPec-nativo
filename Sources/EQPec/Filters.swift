@@ -448,7 +448,7 @@ final class FiltersPanel: FlippedView {
     let advState = label("", 11, Theme.text)
     let clearButton = NSButton(title: "Togli", target: nil, action: nil)
     private var onlyWhenOn: [NSView] = []
-    static let advHOn: CGFloat = 208, advHOffBare: CGFloat = 32, advHOffUsed: CGFloat = 54
+    static let advHOn: CGFloat = 160, advHOffBare: CGFloat = 32, advHOffUsed: CGFloat = 54
     private(set) var advOn = false
     private var advHasUsed = false
     var advH: CGFloat { advOn ? Self.advHOn : (advHasUsed ? Self.advHOffUsed : Self.advHOffBare) }
@@ -525,46 +525,46 @@ final class FiltersPanel: FlippedView {
         put(clearButton, 688, 28, 70, 22, in: advBox)
         // da qui in giu' solo con il Consigliere acceso
         advScene.lineBreakMode = .byTruncatingTail
-        put(advScene, 12, 54, 744, 16, in: advBox)
-        put(advMeasure, 12, 72, 744, 14, in: advBox)
-        advLines.maximumNumberOfLines = 3; advLines.lineBreakMode = .byTruncatingTail
-        put(advLines, 12, 88, 744, 44, in: advBox)
+        put(advScene, 12, 50, 444, 16, in: advBox)
+        put(advMeasure, 12, 70, 744, 14, in: advBox)
+        advLines.maximumNumberOfLines = 2; advLines.lineBreakMode = .byTruncatingTail
+        put(advLines, 12, 86, 744, 30, in: advBox)
         dspCheck.font = Theme.font(11, .regular)
         let dcb = box { [weak self] s in self?.onDSP?((s as? NSButton)?.state == .on) }
         dspCheck.target = dcb; dspCheck.action = #selector(ActionBox.fire(_:))
         dspCheck.toolTip = "Il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole (quelle spuntate qui sotto). Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu."
-        put(dspCheck, 8, 136, 110, 18, in: advBox)
-        put(dspLine, 122, 138, 470, 14, in: advBox)
+        put(dspCheck, 8, 118, 108, 18, in: advBox)
+        put(dspLine, 230, 120, 364, 14, in: advBox)
         restoreButton.bezelStyle = .rounded; restoreButton.controlSize = .small
         let rb = box { [weak self] _ in self?.onRestoreDSP?() }
         restoreButton.target = rb; restoreButton.action = #selector(ActionBox.fire(_:))
         restoreButton.toolTip = "Spegne le funzioni DSP accese dal Consigliere e rimette i valori di prima"
-        put(restoreButton, 600, 134, 156, 22, in: advBox)
-        let canUse = label("può usare:", 10, Theme.dim); put(canUse, 24, 158, 70, 14, in: advBox)
+        put(restoreButton, 600, 115, 156, 22, in: advBox)
+        let canUse = label("può usare:", 10, Theme.dim); put(canUse, 24, 140, 70, 14, in: advBox)
         for (i, n) in Self.advDSPNames.enumerated() {   // casella per funzione: sempre cliccabile, quella tolta il Consigliere non la accende
             let c = NSButton(checkboxWithTitle: n, target: nil, action: nil); c.font = Theme.font(10, .regular); c.state = .on
             let bx = box { [weak self] s in self?.onAllow?(n, (s as? NSButton)?.state == .on) }
             c.target = bx; c.action = #selector(ActionBox.fire(_:))
             c.toolTip = "Togli la spunta: il Consigliere non accende \(n) (e la spegne se l'aveva accesa lui)"
-            put(c, 96 + CGFloat(i) * 110, 156, 108, 18, in: advBox); allowChecks.append(c)
+            put(c, 96 + CGFloat(i) * 110, 138, 108, 18, in: advBox); allowChecks.append(c)
         }
-        for (b, x, w, f) in [(copyButton, 8.0, 150.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 164.0, 156.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
+        for (b, x, w, f) in [(copyButton, 462.0, 146.0, { [weak self] in self?.onCopyToMine?() }), (saveButton, 612.0, 146.0, { [weak self] in self?.onSavePreset?() })] as [(NSButton, CGFloat, CGFloat, () -> Void)] {
             b.bezelStyle = .rounded; b.controlSize = .small
             let bx = box { _ in f() }
             b.target = bx; b.action = #selector(ActionBox.fire(_:))
-            put(b, x, 180, w, 22, in: advBox)
+            put(b, x, 46, w, 22, in: advBox)
         }
         // 0.13.6 «Tutto il DSP»: anche le altre funzioni che cambiano il suono della musica, sempre a dosi piccole
         allCheck.font = Theme.font(11, .regular)
         let alb = box { [weak self] s in self?.onAll?((s as? NSButton)?.state == .on) }
         allCheck.target = alb; allCheck.action = #selector(ActionBox.fire(_:))
         allCheck.toolTip = "Il Consigliere può usare anche: " + Advisor.allExtra.joined(separator: ", ") + ". Sempre a dosi piccole e piano, mai sulle funzioni che hai acceso tu, mai il volume del Mac. Restano tue (non le tocca): cuffie, casse, elettronica, Suona come, crossfeed, ampiezza, bilanciamento, convoluzione e le funzioni Studio."
-        put(allCheck, 330, 182, 104, 18, in: advBox)
+        put(allCheck, 118, 118, 108, 18, in: advBox)
         allLine.lineBreakMode = .byTruncatingTail
         allLine.stringValue = "+ altre \(Advisor.allExtra.count) funzioni (Presenza, Bassi, Acuti…)"
         allLine.toolTip = allCheck.toolTip
-        put(allLine, 436, 184, 322, 14, in: advBox)
-        onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton, allCheck, allLine] + allowChecks
+        allLine.isHidden = true   // 0.13.9: riquadro piu' compatto, l'elenco e' nel suggerimento di «Tutto il DSP»
+        onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton, allCheck] + allowChecks
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
         for v in onlyWhenOn { v.isHidden = true }
@@ -650,9 +650,9 @@ final class FiltersPanel: FlippedView {
         boxes = Array(boxes.prefix(fixedBoxes))   // i primi sono dei pulsanti fissi
         emptyLabel.isHidden = !filters.isEmpty
         // niente buchi: il grafico prende lo spazio libero, i filtri subito sotto, il Consigliere attaccato
-        let rowH: CGFloat = 28, rowsH = CGFloat(max(1, filters.count)) * rowH
+        let rowH: CGFloat = 26, rowsH = CGFloat(max(1, filters.count)) * rowH
         let H = bounds.height
-        let gh = max(96, H - advH - 8 - 50 - rowsH - 6)
+        let gh = max(80, H - advH - 8 - 50 - rowsH - 6)
         graph.frame = NSRect(x: 0, y: 0, width: bounds.width, height: gh)
         for v in headerViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 10 - (v is NSButton ? 3 : 0))) }
         for v in presetViews { v.setFrameOrigin(NSPoint(x: v.frame.minX, y: gh + 32 - (v is NSButton ? 3 : 0))) }

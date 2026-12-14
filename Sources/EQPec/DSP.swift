@@ -45,6 +45,11 @@ struct DSPSetup: Codable, Equatable {
     var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
     var protOn = false                      // 0.13.6 protezione distorsione (abbassa piano solo il livello d'ingresso)
+    // 0.13.9 Colore: Saturazione, Aria, Riverbero, Colori pronti (tutto spento di default)
+    var satOn = false, satType = 0, sat = 0.5          // 0 valvola, 1 nastro, 2 trasformatore
+    var airOn = false, air = 0.5
+    var revOn = false, revRoom = 1, rev = 0.3          // 0 stanza, 1 sala, 2 teatro, 3 chiesa
+    var colorOn = false, colorPreset = 0, colorAmount = 0.5
 
     /// 0.13.6 per le funzioni solo accesa/spenta del Consigliere (Compressore, Protezione): nessun valore
     var advNone: Double { get { 0 } set {} }
@@ -69,6 +74,8 @@ struct DSPSetup: Codable, Equatable {
         g(.linOn, &linOn); g(.dynOn, &dynOn); g(.dynPreset, &dynPreset); g(.dynThr, &dynThr); g(.dynRange, &dynRange)
         g(.alignOn, &alignOn); g(.alignUs, &alignUs); g(.msOn, &msOn); g(.msMode, &msMode); g(.limComp, &limComp)
         g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn); g(.slComp, &slComp)
+        g(.satOn, &satOn); g(.satType, &satType); g(.sat, &sat); g(.airOn, &airOn); g(.air, &air)
+        g(.revOn, &revOn); g(.revRoom, &revRoom); g(.rev, &rev); g(.colorOn, &colorOn); g(.colorPreset, &colorPreset); g(.colorAmount, &colorAmount)
         g(.protOn, &protOn); g(.respOn, &respOn); g(.respSize, &respSize); g(.respAir, &respAir); g(.respBody, &respBody); g(.respWidth, &respWidth); g(.respSpace, &respSpace)
     }
 
@@ -80,13 +87,14 @@ struct DSPSetup: Codable, Equatable {
             (dessOn, "De-esser"), (warmOn, "Calore"), (excOn, "Brillantezza"), (bplusOn, "Bassi+"), (elecOn, "Elettronica"),
             (spkOn, "Casse"), (slOn, "Suona come"), (convOn, "Convoluzione"), (agcOn, "Livello intelligente"), (autoOn, "Auto-tono"),
             (followOn, "Segui la musica"), (linOn, "Preciso"), (dynOn, "EQ dinamico"), (alignOn, "Allinea canali"), (msOn, "Mid/Side"),
-            (limComp, "Compensa livello"), (ditherOn, "Dithering"), (respOn, "Respiro")]
+            (limComp, "Compensa livello"), (ditherOn, "Dithering"), (respOn, "Respiro"),
+            (satOn, "Saturazione"), (airOn, "Aria"), (revOn, "Riverbero"), (colorOn, "Colori pronti")]
         return l.filter { $0.0 }.map { $0.1 }
     }
     var anyOn: Bool {
         presOn || bassOn || trebleOn || loudOn || voiceOn || hpOn || lpOn || humOn || xfeedOn || widthOn || bmonoOn || ambOn || balOn
             || compOn || punchOn || dessOn || warmOn || excOn || bplusOn || elecOn || spkOn || slOn || convOn || agcOn || autoOn || followOn
-            || linOn || dynOn || alignOn || msOn || limComp || ditherOn || respOn
+            || linOn || dynOn || alignOn || msOn || limComp || ditherOn || respOn || satOn || airOn || revOn || colorOn
     }
     mutating func allOff() {
         presOn = false; bassOn = false; trebleOn = false; loudOn = false; voiceOn = false; hpOn = false; lpOn = false; humOn = false
@@ -94,6 +102,7 @@ struct DSPSetup: Codable, Equatable {
         warmOn = false; excOn = false; bplusOn = false; elecOn = false; spkOn = false; slOn = false; convOn = false
         agcOn = false; autoOn = false; followOn = false
         linOn = false; dynOn = false; alignOn = false; msOn = false; limComp = false; ditherOn = false; respOn = false
+        satOn = false; airOn = false; revOn = false; colorOn = false
     }
 }
 
@@ -179,6 +188,20 @@ enum DSPData {
         return "Adesso: " + parts.joined(separator: " · ") + String(format: " · armoniche 2ª %.1f%% 3ª %.1f%%", c.h2 * k, c.h3 * k)
     }
 
+    /// 0.13.9 Colori pronti: (nome, saturazione tipo e quantita', aria, ambiente e riverbero, Bassi+, ampiezza)
+    struct ColorPreset { let name: String, satType: Int, sat: Double, air: Double, room: Int, rev: Double, bplus: Double, width: Double, note: String }
+    static let colors: [ColorPreset] = [
+        ColorPreset(name: "Valvolare caldo", satType: 0, sat: 0.7, air: 0.2, room: 0, rev: 0, bplus: 0.3, width: 1, note: "valvola, un filo d'aria, bassi pieni"),
+        ColorPreset(name: "Nastro anni '70", satType: 1, sat: 0.8, air: 0, room: 0, rev: 0.2, bplus: 0.2, width: 1, note: "nastro, stanza piccola"),
+        ColorPreset(name: "Studio moderno", satType: 2, sat: 0.4, air: 0.6, room: 0, rev: 0, bplus: 0, width: 1.15, note: "trasformatore, aria, un po' più largo"),
+        ColorPreset(name: "Live in sala", satType: 0, sat: 0.3, air: 0, room: 1, rev: 0.5, bplus: 0, width: 1.2, note: "sala, più largo"),
+        ColorPreset(name: "Teatro", satType: 0, sat: 0, air: 0.2, room: 2, rev: 0.6, bplus: 0, width: 1.1, note: "teatro, un filo d'aria"),
+        ColorPreset(name: "Cattedrale", satType: 0, sat: 0, air: 0, room: 3, rev: 0.7, bplus: 0, width: 1.1, note: "chiesa, coda lunga"),
+        ColorPreset(name: "Cuffia aperta", satType: 0, sat: 0, air: 0.5, room: 0, rev: 0.15, bplus: 0, width: 1.25, note: "aria, più largo, stanza leggera"),
+    ]
+    static let satTypes = ["Valvola", "Nastro", "Trasformatore"]
+    static let rooms = ["Stanza", "Sala", "Teatro", "Chiesa"]
+
     /// Dai valori dell'interfaccia alla struttura del motore.
     static func engine(_ s: DSPSetup, macVolume: Double, autoBass: Double = 0, autoTreble: Double = 0) -> eqc_dsp {
         var d = eqc_dsp()
@@ -206,6 +229,18 @@ enum DSPData {
         d.dess_on = s.dessOn ? 1 : 0; d.dess = s.dess
         d.prot_on = s.protOn ? 1 : 0
         d.warm_on = s.warmOn ? 1 : 0; d.warm_db = s.warmDb
+        // 0.13.9 Colore
+        d.sat_on = s.satOn ? 1 : 0; d.sat_type = Int32(s.satType); d.sat = s.sat
+        d.air_on = s.airOn ? 1 : 0; d.air = s.air
+        d.rev_on = s.revOn ? 1 : 0; d.rev_room = Int32(s.revRoom); d.rev = s.rev
+        if s.colorOn, s.colorPreset >= 0, s.colorPreset < colors.count {   // Colori pronti: solo le funzioni che non hai acceso tu
+            let c = colors[s.colorPreset], k = max(0, min(1, s.colorAmount))
+            if !s.satOn, c.sat > 0 { d.sat_on = 1; d.sat_type = Int32(c.satType); d.sat = c.sat * k }
+            if !s.airOn, c.air > 0 { d.air_on = 1; d.air = c.air * k }
+            if !s.revOn, c.rev > 0 { d.rev_on = 1; d.rev_room = Int32(c.room); d.rev = c.rev * k }
+            if !s.bplusOn, c.bplus > 0 { d.bplus_on = 1; d.bplus = c.bplus * k }
+            if !s.widthOn, !s.respOn, c.width != 1 { d.width_on = 1; d.width = 1 + (c.width - 1) * k }
+        }
         d.exc_on = s.excOn ? 1 : 0; d.exc = s.exc
         d.punch_on = s.punchOn ? 1 : 0; d.punch = s.punch
         d.bal_on = s.balOn ? 1 : 0; d.balance = s.balance
@@ -382,6 +417,21 @@ final class DSPPanel: FlippedView {
                     get: { (false, Double($0.elecFin + 1)) }, set: { s, _, v in s.elecFin = Int(v) - 1 }),
                 Row(title: "", help: "intensità", kind: .slider(0, 2, Self.pct),
                     get: { (false, $0.elecAmount) }, set: { s, _, v in s.elecAmount = v }),
+                // 0.13.9
+                Row(title: "Saturazione", help: "tipo", kind: .popup(DSPData.satTypes),
+                    get: { ($0.satOn, Double($0.satType)) }, set: { s, on, v in if let on = on { s.satOn = on } else { s.satType = Int(v) } }),
+                Row(title: "", help: "quantità", kind: .slider(0, 1, Self.pct),
+                    get: { (false, $0.sat) }, set: { s, _, v in s.sat = v }),
+                Row(title: "Aria", help: "alti ariosi, armoniche leggere", kind: .slider(0, 1, Self.pct),
+                    get: { ($0.airOn, $0.air) }, set: { s, on, v in if let on = on { s.airOn = on } else { s.air = v } }),
+                Row(title: "Riverbero", help: "ambiente", kind: .popup(DSPData.rooms),
+                    get: { ($0.revOn, Double($0.revRoom)) }, set: { s, on, v in if let on = on { s.revOn = on } else { s.revRoom = Int(v) } }),
+                Row(title: "", help: "quantità", kind: .slider(0, 1, Self.pct),
+                    get: { (false, $0.rev) }, set: { s, _, v in s.rev = v }),
+                Row(title: "Colori pronti", help: "colore", kind: .popup(DSPData.colors.map { $0.name }),
+                    get: { ($0.colorOn, Double($0.colorPreset)) }, set: { s, on, v in if let on = on { s.colorOn = on } else { s.colorPreset = Int(v) } }),
+                Row(title: "", help: "quantità", kind: .slider(0, 1, Self.pct),
+                    get: { (false, $0.colorAmount) }, set: { s, _, v in s.colorAmount = v }),
             ]),
             ("Automatici", [
                 Row(title: "Livello intelligente", help: "volume costante fra brani (piano)", kind: .slider(0, 1, Self.pct),
@@ -453,6 +503,10 @@ final class DSPPanel: FlippedView {
         "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
         "Anti-distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). I cursori non cambiano.",
         "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
+        "Saturazione": "Armoniche calde: valvola (2a), nastro (3a, bassi rotondi, alti morbidi), trasformatore (solo i bassi). Al massimo ~1% a −12 dB.",
+        "Aria": "Alti ariosi sopra 10 kHz: armoniche pari leggere, uguali piano o forte, e +2 dB sopra 12 kHz. Voci e strumenti restano puliti.",
+        "Riverbero": "Uno spazio vero intorno alla musica: stanza, sala, teatro o chiesa. Niente bassi nel riverbero (resta pulito).",
+        "Colori pronti": "Un colore già fatto con un solo cursore: usa Saturazione, Aria, Riverbero, Bassi+ e Ampiezza, ma non tocca quelle che hai acceso tu. Le cuffie famose sono in «Suona come».",
         "Brillantezza": "Alti più vivi e aperti sopra 9 kHz (fino a +3 dB), pulito: nessuna distorsione.",
         "Bassi+": "Armoniche dei bassi: si sentono anche su cuffie piccole.",
         "Elettronica": "Il carattere di un pre e di un finale (ispirato, non misurato).",
@@ -473,9 +527,10 @@ final class DSPPanel: FlippedView {
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
     static let freqGraph: Set<String> = ["Presenza", "Bassi", "Acuti", "Loudness", "Voce", "Anti-rombo", "Alti morbidi", "Anti-ronzio",
-                                         "Elettronica", "Casse in cuffia", "EQ dinamico", "Respiro"]
+                                         "Elettronica", "Casse in cuffia", "EQ dinamico", "Respiro", "Aria"]
     static let dynGraph: [String: MiniGraph.Kind] = ["Compressore": .dyn(0.5), "De-esser": .dyn(0.3), "Punch": .dyn(-0.4),
-        "Livello intelligente": .dyn(0.8), "Compensa livello": .dyn(0.2), "Calore": .dyn(0.25), "Tetto volume": .dyn(0.0),
+        "Livello intelligente": .dyn(0.8), "Compensa livello": .dyn(0.2), "Calore": .dyn(0.25), "Saturazione": .dyn(0.3), "Tetto volume": .dyn(0.0),
+        "Riverbero": .space(1.4), "Colori pronti": .space(1.15),
         "Crossfeed": .space(0.55), "Ampiezza": .space(1.0), "Bassi mono": .space(0.35), "Ambiente": .space(1.3),
         "Bilanciamento": .space(0.8), "Allinea canali": .space(0.9), "Mid/Side": .space(0.6)]
     static let liveNames: Set<String> = ["EQ dinamico", "Tetto volume", "Livello intelligente", "Auto-tono", "Segui la musica", "De-esser", "Brillantezza", "Bassi+", "Calore"]

@@ -640,3 +640,25 @@ final class MarqueeLabel: FlippedView {
         NSGraphicsContext.restoreGraphicsState()
     }
 }
+
+/// 0.13.9 pallino verde: la finestra si ingrandisce (zoom e schermo intero) e tutto il contenuto
+/// si scala in proporzione, centrato; ai lati resta lo sfondo.
+final class ScaleHost: NSView {
+    let design: NSView
+    let size: NSSize
+    init(_ design: NSView, size: NSSize) {
+        self.design = design; self.size = size
+        super.init(frame: NSRect(origin: .zero, size: size))
+        wantsLayer = true; layer?.backgroundColor = Theme.bg.cgColor
+        addSubview(design)
+        fit()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func resizeSubviews(withOldSize oldSize: NSSize) { fit() }
+    private func fit() {
+        let s = max(0.3, min(bounds.width / size.width, bounds.height / size.height))
+        let w = size.width * s, h = size.height * s
+        design.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - h) / 2).rounded(), width: w, height: h)
+        design.bounds = NSRect(origin: .zero, size: size)
+    }
+}

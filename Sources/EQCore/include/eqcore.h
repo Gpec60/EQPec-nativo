@@ -106,6 +106,11 @@ typedef struct {
     double resp_air_db, resp_body_db;      // 0.13.1 Respiro: Aria (scaffale 12 kHz) e Corpo (scaffale 90 Hz + passa-alto 22 Hz), 0..4 dB
     int prot_on;                           // 0.13.6 protezione distorsione: abbassa piano solo il livello d'ingresso quando i picchi
                                            //   prima del limitatore lo farebbero lavorare troppo (o tagliare); mai sotto -12 dB
+    // 0.13.9 Colore (tutto 0 = spento, suono identico; limiti prudenti, armoniche solo da sotto 5 kHz / 150 Hz)
+    int sat_on;  int sat_type; double sat; // Saturazione: 0 valvola (2a armonica), 1 nastro (3a + colpo di basso + alti morbidi),
+                                           //   2 trasformatore (solo i bassi); quantita' 0..1 (al massimo ~1% a -12 dBFS)
+    int air_on;  double air;               // Aria: armoniche pari leggere da 5-10 kHz verso 10-20 kHz + scaffale 12 kHz (+2 dB), 0..1
+    int rev_on;  int rev_room; double rev; // Riverbero: 0 stanza, 1 sala, 2 teatro, 3 chiesa; quantita' 0..1 (riverbero max -10 dB)
 } eqc_dsp;
 void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d);
 // riduzione del compressore (dB, <= 0) dall'ultima lettura
