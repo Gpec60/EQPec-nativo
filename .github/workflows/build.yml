@@ -69,6 +69,23 @@ jobs:
             echo "uscita del processo: $?"
             echo "schede fotografate: $(ls /tmp/inst-shots 2>/dev/null | grep -c png)"
             echo "architettura in esecuzione: $(file /tmp/inst/EQPec.app/Contents/MacOS/EQPec | head -1)"
+            echo "--- caso di Giuseppe: dmg scaricato dal browser (quarantena), poi Gatekeeper"
+            cp "$DMG" /tmp/scaricato.dmg && xattr -w com.apple.quarantine "0083;$(printf '%x' $(date +%s));Safari;" /tmp/scaricato.dmg
+            VOL2=$(hdiutil attach -nobrowse /tmp/scaricato.dmg | grep -o '/Volumes/.*' | head -1)
+            rm -rf /tmp/q && mkdir /tmp/q && cp -R "$VOL2/EQPec.app" /tmp/q/ && hdiutil detach -quiet "$VOL2"
+            xattr -w com.apple.quarantine "0083;$(printf '%x' $(date +%s));Safari;" /tmp/q/EQPec.app
+            echo "attributi dell'app scaricata: $(xattr /tmp/q/EQPec.app | tr '\n' ' ')"
+            echo "spctl con quarantena (come dal browser, ci si aspetta RIFIUTATA: app non notarizzata):"; spctl --assess --type execute --verbose=4 /tmp/q/EQPec.app 2>&1; echo "esito: $?"
+            xattr -cr /tmp/q/EQPec.app; codesign --force --deep --sign - /tmp/q/EQPec.app 2>&1
+            echo "attributi dopo xattr -cr: '$(xattr /tmp/q/EQPec.app | tr '\n' ' ')'"
+            echo "spctl dopo lo sblocco (macchina di prova, solo informativo):"; spctl --assess --type execute --verbose=4 /tmp/q/EQPec.app 2>&1; echo "esito: $?"
+            echo "--- la riga del Terminale data a Giuseppe, parola per parola, con il dmg pubblicato"
+            ( curl -fL -o /tmp/EQPec.dmg https://github.com/Gpec60/EQPec-nativo/releases/download/v0.13.11/EQPec-0.13.11.dmg && hdiutil attach -nobrowse -quiet /tmp/EQPec.dmg && rm -rf /Applications/EQPec.app && cp -R "/Volumes/EQPec 0.13.11/EQPec.app" /Applications/ && hdiutil detach -quiet "/Volumes/EQPec 0.13.11" && xattr -cr /Applications/EQPec.app && codesign --force --deep --sign - /Applications/EQPec.app && open /Applications/EQPec.app ) 2>&1
+            echo "esito della riga: $?"
+            sleep 8
+            if pgrep -x EQPec >/dev/null; then echo "EQPEC IN ESECUZIONE dopo 8 secondi: $(ps -o pid,arch,command -p $(pgrep -x EQPec | head -1) | tail -1)"; else echo "EQPEC NON IN ESECUZIONE dopo 8 secondi"; fi
+            ls -la ~/Library/Logs/EQPec.log 2>&1 | head -2; tail -5 ~/Library/Logs/EQPec.log 2>&1
+            pkill -x EQPec || true
           } > "$V" 2>&1 || true
           cat "$V"
       - name: Prova audio con BlackHole
