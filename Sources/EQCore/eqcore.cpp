@@ -1485,6 +1485,16 @@ int eqc_pick_format(int n, const int *bits, const int *is_float, const double *r
 }
 
 // ---- 0.13.1 formato del segnale in ingresso ----
+void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzfrac) {
+    int nz = 0, on16 = 0, on24 = 0;
+    for (int i = 0; i < n; i++) {
+        double v = x[i]; if (std::fabs(v) < 1e-9) continue;
+        nz++; double a = v * 65536.0, b = v * 16777216.0;
+        if (std::fabs(a - std::round(a)) < 1e-4) on16++;
+        if (std::fabs(b - std::round(b)) < 1e-3) on24++;
+    }
+    if (f16) *f16 = nz ? (double)on16 / nz : 0; if (f24) *f24 = nz ? (double)on24 / nz : 0; if (nzfrac) *nzfrac = n ? (double)nz / n : 0;
+}
 int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
     if (hf_db) *hf_db = -200;
     if (!x || n < 1024) return -1;
@@ -1499,7 +1509,7 @@ int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
         if (std::fabs(b - std::round(b)) < 1e-3) on24++;
     }
     int bits = -1;
-    if (nz >= n / 4) bits = on16 >= nz * 0.99 ? 16 : on24 >= nz * 0.99 ? 24 : 0;
+    if (nz >= n / 4) bits = on16 >= nz * 0.9 ? 16 : on24 >= nz * 0.9 ? 24 : 0;   // 0.13.11: 90% (un caso a caso fuori griglia non cancella la misura; per caso ne cade ~0,02%)
     if (hf_db && fs >= 88200 && nz >= n / 4) {
         // 4 passa-alto a 22 kHz (Butterworth 8 poli) e confronto delle energie
         const double qs[4] = {0.5098, 0.6013, 0.9000, 2.5629};

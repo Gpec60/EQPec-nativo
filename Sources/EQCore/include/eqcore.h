@@ -171,6 +171,8 @@ double eqc_pick_rate(double want, const double *ranges, int nranges, double curr
    sotto il massimo, Sound Check, conversione di frequenza), -1 se silenzio. hf_db: energia sopra 22 kHz rispetto al
    totale (dB), solo se fs >= 88200 (altrimenti -200): oltre -70 dB = contenuto ad alta risoluzione. */
 int eqc_estimate_input(const float *x, int n, double fs, double *hf_db);
+// 0.13.11 diagnosi: quota di campioni (non zero) sulla griglia di 16 e di 24 bit, e quota di campioni non zero
+void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzfrac);
 int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
                     double rate, int channels_wanted);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.

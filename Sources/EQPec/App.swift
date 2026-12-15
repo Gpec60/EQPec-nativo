@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.10"
+let appVersion = "0.13.11"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -112,7 +112,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
-        case 0: why += "Bit ?: il segnale non sta su una griglia di 16 o 24 bit. Succede con lo streaming normale (AAC compresso: non ha bit fissi, è normale), oppure con Lossless se il volume di Musica non è al massimo o è acceso Controllo volume (Sound Check). "
+        case 0: why += String(format: "Bit ?: solo il %.0f%% dei campioni sta sulla griglia a 16 bit e il %.0f%% su quella a 24 (ne servono almeno 90%%). ", inGrid.0 * 100, inGrid.1 * 100) + "Il segnale non sta su una griglia di 16 o 24 bit. Succede con lo streaming normale (AAC compresso: non ha bit fissi, è normale), oppure con Lossless se il volume di Musica non è al massimo o è acceso Controllo volume (Sound Check). "
         default: break
         }
         if trackFromLog { why += "Il formato del brano (\(trackCodec.isEmpty ? "" : trackCodec + " ")\(Self.khzText(trackRate))\(trackBits > 0 ? " · \(trackBits) bit" : "")) viene dal registro di sistema di Musica. Attenzione: Musica sul Mac non cambia da sola la frequenza dell'uscita, converte tutto alla frequenza del dispositivo: perché il brano arrivi senza conversioni scegli «Frequenza: nativa». " }
@@ -355,6 +355,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
             syncPopover.close()
+            // 0.13.11: Confronto con un Livello basso e rialzi dei filtri (dati finti ma stessa catena di calcolo)
+            cur.level = -4.4; cur.advisor = Advisor.slots(); cur.advisor[3].gain = 2.5; cur.advisor[3].freq = 3000; cur.advFrom = "Consigliere"; advAuto = true
+            applyFilters(); applySetup(); refreshCurve()
+            do {
+                cmp.reset()
+                let fr = cmp.freqs
+                let inD = fr.map { f -> Double in -32 - 9 * log2(max(1, f / 200)) + (f < 40 ? -12 : 0) }
+                var ex = [Double](repeating: 0, count: fr.count)
+                eqc_response(audio.dsp, fr, &ex, Int32(ex.count))
+                let hrr = eqc_headroom_db(audio.dsp)
+                testCompare = (inD, zip(inD, ex).map { $0 + $1 + self.cur.level + hrr })
+                for _ in 0..<5 { tickCompare() }
+                bypass = false; powered = true
+                showTab(4); RunLoop.current.run(until: Date().addingTimeInterval(0.4)); shot(window.contentView!, "confronto-livello")
+                var c11: [String] = []; cutTexts(in: window.contentView!, &c11); report += c11.map { "confronto-livello: \($0)" }
+                testCompare = nil; powered = false
+            }
+            cur.level = 0; cur.advisor = []; cur.advFrom = ""; advAuto = false; applyFilters(); applySetup(); refreshCurve()
             // 0.13.10: Tetto volume e Anti-distorsione con Automatico / Manuale
             cur.dsp.ceilingOn = true; cur.dsp.ceilingAuto = false; cur.dsp.ceilingDb = -6; cur.dsp.protOn = true; cur.dsp.protManual = true; cur.dsp.protTargetDb = -3
             applyDSP(); showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.4))
@@ -1059,8 +1077,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Scheda Confronto: spettri medi di ingresso e uscita, differenza, diagnosi (20 volte al secondo, disegno 4 volte)
     func tickCompare() {
         let n = Spectrum.n, rate = audio.sampleRate
+        if let t = testCompare { cmp.feed(inDb: t.0, outDb: t.1, k: 1) }   // solo per la foto automatica
+        else {
         cmp.feed(inDb: fft.octave(audio.recentIn(n), rate: rate, fraction: CompareMeter.fraction),
                  outDb: fft.octave(audio.recent(n), rate: rate, fraction: CompareMeter.fraction), k: 0.05)
+        }
         cmpTicks += 1
         guard cmpTicks % 5 == 0 else { return }
         let fr = cmp.freqs, a = cmp.inDb, b0 = cmp.outDb
@@ -1074,7 +1095,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let shape = comparePanel.shapeOnly
         let g = shape ? median(valid.map { b0[$0] - a[$0] }) : 0
         let ge = shape ? median(valid.map { ex[$0] + lvl }) : 0
-        let b = b0.map { $0 - g }
+        // senza «Mostra anche il Livello»: tolgo il volume totale noto (Livello + profilo cuffia + Tetto), cosi' si vede la forma dei filtri
+        let levelOff = (!shape && !comparePanel.withLevel && !bypass && powered) ? cur.level + lastPre + hr : 0
+        let b = b0.map { $0 - g - levelOff }
         let v = comparePanel.view
         v.freqs = fr; v.inDb = a; v.outDb = b
         // differenza solo dove il brano ha suono: dove e' quasi vuoto (es. sopra 16 kHz nello streaming) non vuol dire niente
@@ -1082,7 +1105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         v.diff = fr.indices.map { i in a[i] > max(-85, inTop - 50) ? max(-30, min(30, b[i] - a[i])) : .nan }
         let empty = fr.indices.filter { fr[$0] > 8000 && v.diff[$0].isNaN }.first.map { fr[$0] }
         emptyAbove = empty
-        v.expected = (bypass || !powered) ? ex.map { _ in 0 } : ex.map { $0 + lvl - ge }   // in Bypass la curva applicata e' piatta
+        v.expected = (bypass || !powered) ? ex.map { _ in 0 } : ex.map { $0 + lvl - ge - levelOff }   // in Bypass la curva applicata e' piatta
         v.needsDisplay = true
         func avg(_ lo: Double, _ hi: Double) -> Double? {
             let idx = fr.indices.filter { fr[$0] >= lo && fr[$0] < hi && a[$0] > -85 }
@@ -1095,7 +1118,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var parts = ["Livello \(f1(cur.level))"]
             if abs(lastPre) >= 0.05 { parts.append("profilo cuffia \(f1(lastPre))") }
             if hr < -0.05 { parts.append("Tetto \(f1(hr))") }
-            let total = "Livello complessivo: \(f1(cur.level + lastPre + hr)) dB (" + parts.joined(separator: ", ") + ")"
+            let total = "Livello complessivo: \(f1(cur.level + lastPre + hr)) dB (" + parts.joined(separator: ", ") + ")" + (abs(levelOff) >= 0.05 ? " · tolto dal disegno: vedi solo cosa fanno filtri e DSP" : "")
             comparePanel.summary.stringValue = (shape
                 ? "Solo la forma (volume medio tolto): bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB rispetto al brano."
                 : "Rispetto al brano originale: bassi \(f1(lo)) dB · medi \(f1(mi)) dB · alti \(f1(hi)) dB (fra bassi e medi \(f1(lo - mi)), fra alti e medi \(f1(hi - mi))).")
@@ -2275,6 +2298,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
     var protWarned = false
+    var testCompare: ([Double], [Double])?
+    var inGrid = (0.0, 0.0)   // 0.13.11 quota di campioni sulla griglia 16 / 24 bit
 
     func tick() {
         tickCount2 += 1
@@ -2285,7 +2310,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if b >= 0 {
                 inBitsHist.append(b); if inBitsHist.count > 5 { inBitsHist.removeFirst() }
                 let m = Dictionary(grouping: inBitsHist, by: { $0 }).max { $0.value.count < $1.value.count }?.key ?? -1
-                if m != inBits { inBits = m; Log.write("ingresso: \(m == 0 ? "bit non noti" : "\(m) bit") a \(audio.sampleRate) Hz") }
+                var g16 = 0.0, g24 = 0.0, gnz = 0.0
+                eqc_input_grid(x, Int32(x.count), &g16, &g24, &gnz)
+                inGrid = (g16, g24)
+                if m != inBits { inBits = m; Log.write(String(format: "ingresso: %@ a %.0f Hz (su griglia 16 bit %.0f%%, 24 bit %.0f%%, campioni non nulli %.0f%%)", m == 0 ? "bit non noti" : "\(m) bit", audio.sampleRate, g16 * 100, g24 * 100, gnz * 100)) }
                 inHF = hf
             }
         }

@@ -65,7 +65,10 @@ final class ComparePanel: FlippedView {
     var onDiag: ((Bool) -> Void)?
     let shapeCheck = NSButton(checkboxWithTitle: "Confronta solo la forma", target: nil, action: nil)
     var shapeOnly: Bool { shapeCheck.state == .on }
-    private var box: ActionBox?, shapeBox: ActionBox?
+    // 0.13.11: di default il Livello (volume totale: Livello, profilo cuffia, Tetto) e' tolto dal disegno, cosi' i rialzi dei filtri si vedono
+    let levelCheck = NSButton(checkboxWithTitle: "Mostra anche il Livello", target: nil, action: nil)
+    var withLevel: Bool { levelCheck.state == .on }
+    private var box: ActionBox?, shapeBox: ActionBox?, levelBox: ActionBox?
 
     func build() {
         view.frame = NSRect(x: 0, y: 0, width: 768, height: 330); addSubview(view)
@@ -82,6 +85,12 @@ final class ComparePanel: FlippedView {
         let sb = ActionBox { s in UserDefaults.standard.set((s as? NSButton)?.state == .on, forKey: "compareShape") }; shapeBox = sb
         shapeCheck.target = sb; shapeCheck.action = #selector(ActionBox.fire(_:))
         shapeCheck.frame = NSRect(x: 210, y: 374, width: 220, height: 18); addSubview(shapeCheck)
+        levelCheck.font = Theme.font(11, .regular)
+        levelCheck.toolTip = "Acceso: le curve mostrano anche quanto il Livello, il profilo cuffia e il Tetto alzano o abbassano tutto. Spento: quel volume totale è tolto e vedi solo cosa alzano e abbassano i filtri e il DSP"
+        levelCheck.state = UserDefaults.standard.bool(forKey: "compareWithLevel") ? .on : .off
+        let lb = ActionBox { s in UserDefaults.standard.set((s as? NSButton)?.state == .on, forKey: "compareWithLevel") }; levelBox = lb
+        levelCheck.target = lb; levelCheck.action = #selector(ActionBox.fire(_:))
+        levelCheck.frame = NSRect(x: 440, y: 374, width: 220, height: 18); addSubview(levelCheck)
         diagText.maximumNumberOfLines = 5; diagText.lineBreakMode = .byWordWrapping
         diagText.frame = NSRect(x: 4, y: 396, width: 760, height: 84); addSubview(diagText)
     }

@@ -451,7 +451,16 @@ final class FiltersPanel: FlippedView {
     static let advHOn: CGFloat = 160, advHOffBare: CGFloat = 32, advHOffUsed: CGFloat = 54
     private(set) var advOn = false
     private var advHasUsed = false
-    var advH: CGFloat { advOn ? Self.advHOn : (advHasUsed ? Self.advHOffUsed : Self.advHOffBare) }
+    private var advExtra: CGFloat = 0           // 0.13.11: spazio in piu' quando il Consigliere ha piu' di 2 righe: nessuna riga tagliata
+    private var lowerBase: [(NSView, CGFloat)] = []
+    var advH: CGFloat { advOn ? Self.advHOn + advExtra : (advHasUsed ? Self.advHOffUsed : Self.advHOffBare) }
+    private func setAdvLines(_ n: Int) {
+        let extra = CGFloat(max(0, n - 2)) * 14
+        advLines.maximumNumberOfLines = max(2, n)
+        advLines.frame.size.height = 14 * CGFloat(max(2, n)) + 2
+        for (v, y) in lowerBase { v.frame.origin.y = y + extra }
+        if extra != advExtra { advExtra = extra; reload() }
+    }
 
     private func box(_ f: @escaping (Any) -> Void) -> ActionBox { let b = ActionBox(f); boxes.append(b); return b }
     private func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, in p: NSView? = nil) { v.frame = NSRect(x: x, y: y, width: w, height: h); (p ?? self).addSubview(v) }
@@ -564,6 +573,7 @@ final class FiltersPanel: FlippedView {
         allLine.stringValue = "+ altre \(Advisor.allExtra.count) funzioni (Presenza, Bassi, Acuti…)"
         allLine.toolTip = allCheck.toolTip
         allLine.isHidden = true   // 0.13.9: riquadro piu' compatto, l'elenco e' nel suggerimento di «Tutto il DSP»
+        lowerBase = ([dspCheck, dspLine, restoreButton, canUse, allCheck] + allowChecks).map { ($0, $0.frame.origin.y) }
         onlyWhenOn = [voiceCheck, scenePopup, advScene, advMeasure, advLines, dspCheck, dspLine, restoreButton, canUse, copyButton, saveButton, allCheck] + allowChecks
         copyButton.toolTip = "I filtri del Consigliere diventano filtri tuoi, da rifinire a mano: stesso suono, stessa curva"
         saveButton.toolTip = "Salva tutto come preset, compresi i filtri del Consigliere e i tuoi"
@@ -584,8 +594,9 @@ final class FiltersPanel: FlippedView {
         if auto {
             advScene.stringValue = r.ready ? "Ascolta: \(r.scene)  ·  \(r.why)" : r.why
             var lines = r.ready ? r.lines.map { "•  " + $0 } : []
-            if let h = r.hints.first { lines = Array(lines.prefix(2)) + [h] }   // il consiglio si vede sempre (terza riga)
+            if let h = r.hints.first { lines += [h] }   // 0.13.11: tutte le righe dei filtri, poi il consiglio (il riquadro si allunga)
             advLines.stringValue = lines.joined(separator: "\n")
+            setAdvLines(lines.count)
             advMeasure.stringValue = r.ready ? r.measure : ""; advMeasure.toolTip = "Livelli del brano (prima dell'EQ) rispetto ai medi, confrontati con l'equilibrio tipico della scena. Zona tranquilla: bassi ±\(Int(Advisor.reference(scene).bassDead)) dB, il resto ±2-3 dB."
         }
         let src = mine ? "messi dal Consigliere" : "dal " + from
