@@ -367,6 +367,7 @@ static void publish(eqc_engine *e) {
                      : (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) ? th + 1.0      // saturazione: solo un filo
                      : lt == EQC_LIM_DENSE ? th + 4.0 : lt == EQC_LIM_NIGHT ? th + 8.0
                      : th + 2.0;                                                // true-peak/morbido/lento: fino a 2 dB, trasparente
+        if (d.prot_manual) p.protTarget = std::fmax(-12.0, std::fmin(0.0, d.prot_target));   // 0.13.10 manuale: il tuo limite
     }
     // moduli dopo il Livello
     const double REF_A = std::pow(10.0, -12 / 20.0);

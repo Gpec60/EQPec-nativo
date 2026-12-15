@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.9"
+let appVersion = "0.13.10"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -355,6 +355,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
             syncPopover.close()
+            // 0.13.10: Tetto volume e Anti-distorsione con Automatico / Manuale
+            cur.dsp.ceilingOn = true; cur.dsp.ceilingAuto = false; cur.dsp.ceilingDb = -6; cur.dsp.protOn = true; cur.dsp.protManual = true; cur.dsp.protTargetDb = -3
+            applyDSP(); showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            if let doc = dspScroll.documentView { shot(doc, "dsp-tetto"); var c10: [String] = []; cutTexts(in: doc, &c10); report += c10.map { "dsp-tetto: \($0)" } }
+            cur.dsp.ceilingAuto = true; cur.dsp.protOn = false; cur.dsp.protManual = false; applyDSP()
             // 0.13.9: Filtri con piu' righe e Consigliere compatto; DSP Colore acceso
             cur.filters = [UserFilter(type: 3, freq: 30, gain: 0, q: 0.7071, slope: 0.7, order: 12, enabled: true),
                            UserFilter(type: 1, freq: 105, gain: 2, q: 0.7, slope: 0.7, order: 12, enabled: true),
@@ -1362,7 +1367,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
         for n in advOwned { ln[n] = "Consigliere" + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere: si vede
-        ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto" : hr < -0.05 ? "adesso abbassa " + f(hr) + " dB" : "adesso non serve abbassare"
+        let protNow = eqc_protect_db(audio.dsp)
+        ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto"
+            : cur.dsp.ceilingAuto ? (protNow < -0.1 ? "automatico: adesso abbassa " + f(protNow) + " dB" : "automatico: adesso non serve abbassare")
+            : hr < -0.05 ? "manuale: abbassa " + f(hr) + " dB fissi" : "manuale: adesso non serve abbassare"
         if ln != dspPanel.liveNote { dspPanel.liveNote = ln; dspPanel.refresh() }
         if live != dspPanel.live { dspPanel.live = live; dspPanel.refresh() }
         tickAdvisor()
@@ -2263,7 +2271,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else {
             if pr == 0 { protWarned = false }
             let t = "picco uscita " + Self.db(outPeakHold)
-            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.dim; peakLabel.toolTip = cur.dsp.protOn ? "Anti-distorsione accesa: ferma, tutto ok" : nil }
+            if peakLabel.stringValue != t { peakLabel.stringValue = t; peakLabel.textColor = Theme.dim; peakLabel.toolTip = cur.dsp.protOn || (cur.dsp.ceilingOn && cur.dsp.ceilingAuto) ? "Protezione automatica accesa: ferma, tutto ok" : nil }
         }
     }
     var protWarned = false

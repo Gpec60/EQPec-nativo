@@ -65,6 +65,22 @@ int main() {
     play(e, 200, -3, 25, ph);
     Stat s7 = play(e, 200, -3, 4, ph);
     CHECK(db(s7.peak) < -0.9 && db(s7.peak) > -1.6, "senza limitatore: uscita sotto -1 dBFS, niente taglio (%.2f dBFS)", db(s7.peak));
+    // 0.13.10 manuale: il picco massimo lo scegli tu; e Tetto automatico = nessun taglio fisso su un brano normale
+    {
+        eqc_engine *m = eqc_create(FS); double ph2 = 0;
+        eqc_set_limiter(m, EQC_LIM_TRUEPEAK, -1); eqc_set_level(m, 0);
+        eqc_dsp dm = base(); dm.prot_on = 1; dm.prot_manual = 1; dm.prot_target = -8; eqc_set_dsp(m, &dm);
+        play(m, 200, -3, 6, ph2); Stat sm = play(m, 200, -3, 3, ph2);
+        CHECK(fabs(db(sm.peak) + 8) < 0.7, "manuale, picco massimo -8 dBFS: uscita %.2f dBFS", db(sm.peak));
+        dm.prot_target = 5; eqc_set_dsp(m, &dm);   // fuori scala: limitato a 0 dBFS, brano a -3 non viene toccato
+        play(m, 200, -3, 30, ph2); Stat sn = play(m, 200, -3, 2, ph2);
+        CHECK(sn.lastProt == 0 && fabs(db(sn.peak) + 3) < 0.1, "manuale con limite alto: brano intatto (%.2f dBFS, %.2f dB)", db(sn.peak), sn.lastProt);
+        // automatico (tetto auto = prot_on senza tetto fisso): brano a -12 dBFS con curva piatta resta identico (non nasconde i suoni deboli)
+        eqc_dsp da = base(); da.prot_on = 1; da.ceiling_db = 99; eqc_set_dsp(m, &da);
+        Stat sq = play(m, 200, -40, 3, ph2);
+        CHECK(fabs(db(sq.peak) + 40) < 0.05 && sq.lastProt == 0, "automatico: suono debole intatto come in Bypass (%.2f dBFS)", db(sq.peak));
+        eqc_destroy(m);
+    }
     // Bypass: il diretto non viene abbassato
     eqc_set_bypass(e, 1);
     Stat s8 = play(e, 200, -3, 1, ph);

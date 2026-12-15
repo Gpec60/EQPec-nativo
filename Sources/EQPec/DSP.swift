@@ -45,6 +45,9 @@ struct DSPSetup: Codable, Equatable {
     var ceilingOn = true                    // 0.11.1 il tetto si puo' spegnere (resta acceso di default)
     var ceilingDb = 0.0                     // 0.10.1 tetto del guadagno totale: 0, -3, -6, -10 dB
     var protOn = false                      // 0.13.6 protezione distorsione (abbassa piano solo il livello d'ingresso)
+    // 0.13.10 Automatico / Manuale. Tetto volume automatico = nessun taglio fisso: la protezione adattiva abbassa solo quando i picchi veri lo chiedono.
+    var ceilingAuto = true                  // Tetto volume: Automatico (default) o Manuale (ceilingDb fisso)
+    var protManual = false, protTargetDb = -3.0   // Anti-distorsione: Automatico (limite dal limitatore) o Manuale (picco massimo prima del limitatore)
     // 0.13.9 Colore: Saturazione, Aria, Riverbero, Colori pronti (tutto spento di default)
     var satOn = false, satType = 0, sat = 0.5          // 0 valvola, 1 nastro, 2 trasformatore
     var airOn = false, air = 0.5
@@ -76,6 +79,7 @@ struct DSPSetup: Codable, Equatable {
         g(.ditherOn, &ditherOn); g(.ditherMode, &ditherMode); g(.barkOn, &barkOn); g(.ceilingDb, &ceilingDb); g(.ceilingOn, &ceilingOn); g(.slComp, &slComp)
         g(.satOn, &satOn); g(.satType, &satType); g(.sat, &sat); g(.airOn, &airOn); g(.air, &air)
         g(.revOn, &revOn); g(.revRoom, &revRoom); g(.rev, &rev); g(.colorOn, &colorOn); g(.colorPreset, &colorPreset); g(.colorAmount, &colorAmount)
+        g(.ceilingAuto, &ceilingAuto); g(.protManual, &protManual); g(.protTargetDb, &protTargetDb)
         g(.protOn, &protOn); g(.respOn, &respOn); g(.respSize, &respSize); g(.respAir, &respAir); g(.respBody, &respBody); g(.respWidth, &respWidth); g(.respSpace, &respSpace)
     }
 
@@ -273,7 +277,9 @@ enum DSPData {
         d.lim_comp = s.limComp ? 1 : 0
         d.dither_bits = s.ditherOn ? (s.ditherMode >= 2 ? 16 : 24) : 0; d.dither_shape = s.ditherMode % 2 == 1 ? 1 : 0
         d.bark_on = s.barkOn ? 1 : 0
-        d.ceiling_db = s.ceilingOn ? max(-20, min(0, s.ceilingDb)) : 99   // spento: nessun tetto (protegge solo il limitatore)
+        d.ceiling_db = s.ceilingOn && !s.ceilingAuto ? max(-20, min(0, s.ceilingDb)) : 99   // spento o automatico: nessun tetto fisso
+        if s.ceilingOn && s.ceilingAuto { d.prot_on = 1 }                  // automatico: la protezione adattiva fa il lavoro, solo sui picchi veri
+        d.prot_manual = s.protOn && s.protManual ? 1 : 0; d.prot_target = s.protTargetDb
         return d
     }
 
@@ -389,8 +395,10 @@ final class DSPPanel: FlippedView {
                     get: { ($0.punchOn, $0.punch) }, set: { s, on, v in if let on = on { s.punchOn = on } else { s.punch = v } }),
                 Row(title: "De-esser", help: "addolcisce le \"s\" taglienti", kind: .slider(0, 1, Self.pct),
                     get: { ($0.dessOn, $0.dess) }, set: { s, on, v in if let on = on { s.dessOn = on } else { s.dess = v } }),
-                Row(title: "Anti-distorsione", help: "abbassa piano solo l'ingresso", kind: .none,
-                    get: { ($0.protOn, 0) }, set: { s, on, _ in if let on = on { s.protOn = on } }),
+                Row(title: "Anti-distorsione", help: "abbassa piano solo l'ingresso", kind: .popup(["Automatico", "Manuale"]),
+                    get: { ($0.protOn, $0.protManual ? 1 : 0) }, set: { s, on, v in if let on = on { s.protOn = on } else { s.protManual = Int(v) == 1 } }),
+                Row(title: "", help: "picco massimo (manuale)", kind: .slider(-12, 0, { Self.db($0) }),
+                    get: { (false, $0.protTargetDb) }, set: { s, _, v in s.protTargetDb = (v * 2).rounded() / 2; s.protManual = true }),
             ]),
             ("Spazio", [
                 Row(title: "Crossfeed", help: "in cuffia come con le casse", kind: .popup(["Leggero", "Medio", "Forte"]),
@@ -460,9 +468,10 @@ final class DSPPanel: FlippedView {
                     get: { ($0.ditherOn, Double($0.ditherMode)) }, set: { s, on, v in if let on = on { s.ditherOn = on } else { s.ditherMode = Int(v) } }),
                 Row(title: "Bande Bark", help: "31 bande sulla scala dell'udito", kind: .none,
                     get: { ($0.barkOn, 0) }, set: { s, on, _ in if let on = on { s.barkOn = on } }),
-                Row(title: "Tetto volume", help: "acceso consigliato", kind: .popup(Self.ceilings.map { $0.0 }),
-                    get: { st in (st.ceilingOn, Double(Self.ceilings.firstIndex { abs($0.1 - st.ceilingDb) < 0.01 } ?? 0)) },
-                    set: { s, on, v in if let on = on { s.ceilingOn = on } else { s.ceilingDb = Self.ceilings[max(0, min(Self.ceilings.count - 1, Int(v)))].1 } }),
+                Row(title: "Tetto volume", help: "acceso consigliato", kind: .popup(["Automatico", "Manuale"]),
+                    get: { ($0.ceilingOn, $0.ceilingAuto ? 0 : 1) }, set: { s, on, v in if let on = on { s.ceilingOn = on } else { s.ceilingAuto = Int(v) == 0 } }),
+                Row(title: "", help: "tetto (manuale)", kind: .slider(-20, 0, { Self.db($0) }),
+                    get: { (false, $0.ceilingDb) }, set: { s, _, v in s.ceilingDb = (v * 2).rounded() / 2; s.ceilingAuto = false }),
             ]),
             ("Respiro", [
                 Row(title: "Respiro", help: "grandezza", kind: .slider(0, 1, Self.pct),
@@ -501,7 +510,7 @@ final class DSPPanel: FlippedView {
         "Compressore": "Abbassa solo i passaggi forti: non alza mai il fruscio.",
         "Punch": "Attacchi di batteria e corde più netti.",
         "De-esser": "Abbassa solo le \"s\" quando sono taglienti.",
-        "Anti-distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). I cursori non cambiano.",
+        "Anti-distorsione": "Se i picchi farebbero tagliare o lavorare troppo il limitatore, abbassa piano solo l'ingresso (max −12 dB). Automatico: il limite lo decide il limitatore. Manuale: scegli tu il picco massimo. I cursori non cambiano.",
         "Calore": "Leggera saturazione tipo valvola sui passaggi forti.",
         "Saturazione": "Armoniche calde: valvola (2a), nastro (3a, bassi rotondi, alti morbidi), trasformatore (solo i bassi). Al massimo ~1% a −12 dB.",
         "Aria": "Alti ariosi sopra 10 kHz: armoniche pari leggere, uguali piano o forte, e +2 dB sopra 12 kHz. Voci e strumenti restano puliti.",
@@ -522,7 +531,7 @@ final class DSPPanel: FlippedView {
         "Compensa livello": "Con il limitatore acceso il volume percepito non scende.",
         "Dithering": "Un fruscio minimo e invisibile che pulisce l'uscita a 16 o 24 bit.",
         "Bande Bark": "Le 31 bande seguono la scala dell'orecchio: più fitte nei medi.",
-        "Tetto volume": "Acceso: tutte le funzioni insieme restano sotto il tetto. Spento: protegge solo il limitatore.",
+        "Tetto volume": "Automatico: nessun taglio fisso, EQPec abbassa solo quando i picchi veri del brano lo chiedono (si vede in «anti-distorsione −x dB»): il resto, anche i suoni più deboli, resta come in Bypass. Manuale: un tetto fisso, tutta la musica scende di quei dB. Spento: protegge solo il limitatore.",
         "Respiro": "Suono più grande e aperto: aria sopra 12 kHz, corpo nei bassi (senza rombo), più largo, un filo di spazio.",
         "Convoluzione": "La risposta di una stanza o di una cassa presa da un file .wav.",
     ]
