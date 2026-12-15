@@ -358,6 +358,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             // 0.13.11: Confronto con un Livello basso e rialzi dei filtri (dati finti ma stessa catena di calcolo)
             cur.level = -4.4; cur.advisor = Advisor.slots(); cur.advisor[3].gain = 2.5; cur.advisor[3].freq = 3000; cur.advFrom = "Consigliere"; advAuto = true
             applyFilters(); applySetup(); refreshCurve()
+            do {   // Consigliere con tre righe di filtri + consiglio: nessuna riga tagliata
+                var r = Advisor.Result(); r.ready = true; r.scene = "Rock / Pop"; r.why = "bassi e alti nella norma"
+                r.lines = ["Low Shelf 150 Hz −2,0 dB: bassi più asciutti", "Peaking 3 kHz +2,5 dB: voci più chiare", "Peaking 7 kHz −1,5 dB: S meno taglienti"]
+                r.hints = ["Consiglio: la catena dei bassi alza già di 3 dB sotto 100 Hz"]; r.measure = "Misura (media 15 s) rispetto al tipico: bassi +3 dB · alti −1 dB"
+                filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: true, scene: 0, from: "Consigliere", total: "da −2,0 dB a +2,5 dB", voice: false)
+                showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-righe")
+                var c12: [String] = []; cutTexts(in: window.contentView!, &c12); report += c12.map { "filtri-righe: \($0)" }
+            }
             do {
                 cmp.reset()
                 let fr = cmp.freqs
@@ -366,8 +374,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 eqc_response(audio.dsp, fr, &ex, Int32(ex.count))
                 let hrr = eqc_headroom_db(audio.dsp)
                 testCompare = (inD, zip(inD, ex).map { $0 + $1 + self.cur.level + hrr })
-                for _ in 0..<5 { tickCompare() }
                 bypass = false; powered = true
+                for _ in 0..<5 { tickCompare() }
                 showTab(4); RunLoop.current.run(until: Date().addingTimeInterval(0.4)); shot(window.contentView!, "confronto-livello")
                 var c11: [String] = []; cutTexts(in: window.contentView!, &c11); report += c11.map { "confronto-livello: \($0)" }
                 testCompare = nil; powered = false
