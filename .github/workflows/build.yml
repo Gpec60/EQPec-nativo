@@ -46,6 +46,31 @@ jobs:
           mkdir -p shots
           dist/EQPec.app/Contents/MacOS/EQPec --snapshot "$PWD/shots" || true
           ls -la shots || true
+      - name: Verifica architettura, firma, installazione dal dmg e avvio
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          mkdir -p shots
+          V="shots/verifica-$(uname -m).txt"
+          {
+            echo "Mac di prova: $(uname -m) · $(sw_vers -productName) $(sw_vers -productVersion)"
+            echo "--- lipo"; lipo -info dist/EQPec.app/Contents/MacOS/EQPec
+            echo "--- codesign (verifica a fondo)"; codesign --verify --deep --strict --verbose=2 dist/EQPec.app 2>&1; echo "esito: $?"
+            echo "--- installazione dal dmg (come la riga del Terminale)"
+            DMG=$(ls dist/EQPec-*.dmg | head -1); VOL=$(hdiutil attach -nobrowse "$DMG" | grep -o '/Volumes/.*' | head -1)
+            echo "volume: $VOL"
+            rm -rf /tmp/inst && mkdir /tmp/inst && cp -R "$VOL/EQPec.app" /tmp/inst/ && hdiutil detach -quiet "$VOL"
+            echo "--- il dmg contiene:"; ls dist/dmg
+            xattr -cr /tmp/inst/EQPec.app && codesign --force --deep --sign - /tmp/inst/EQPec.app 2>&1
+            codesign --verify --deep --strict /tmp/inst/EQPec.app 2>&1; echo "firma dopo la reinstallazione, esito: $?"
+            echo "--- avvio dell'app installata (foto delle schede, senza audio)"
+            rm -rf /tmp/inst-shots
+            if [ "$(uname -m)" = "arm64" ]; then arch -arm64 /tmp/inst/EQPec.app/Contents/MacOS/EQPec --snapshot /tmp/inst-shots; else /tmp/inst/EQPec.app/Contents/MacOS/EQPec --snapshot /tmp/inst-shots; fi
+            echo "uscita del processo: $?"
+            echo "schede fotografate: $(ls /tmp/inst-shots 2>/dev/null | grep -c png)"
+            echo "architettura in esecuzione: $(file /tmp/inst/EQPec.app/Contents/MacOS/EQPec | head -1)"
+          } > "$V" 2>&1 || true
+          cat "$V"
       - name: Prova audio con BlackHole
         if: ${{ inputs.prove != 'false' }}
         continue-on-error: true
