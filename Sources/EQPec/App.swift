@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.13.11"
+let appVersion = "0.13.12"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -413,6 +413,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             soloPanel.listen = 1; soloPanel.refreshRows(); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             shot(window.contentView!, "solo-una")
             soloPanel.listen = -1; soloPanel.on = false
+            // 0.13.12: finestra Guida
+            Guida.show(); RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            if let gv = Guida.win?.contentView { shot(gv, "guida") }
+            Guida.win?.orderOut(nil)
             // prova del lettore del registro di Musica con righe vere (come le scrive Musica)
             let mf = MusicFormat(); var lines: [String] = []
             let t0 = Date()
@@ -2629,6 +2633,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for it in specItems { it.target = self; vm.addItem(it) }
         refreshSpecItems()
         viewItem.submenu = vm
+        let helpItem = NSMenuItem(); main.addItem(helpItem)
+        let hm = NSMenu(title: "Guida")
+        let gi = NSMenuItem(title: "Guida di EQPec", action: #selector(showGuida), keyEquivalent: "?")
+        gi.target = self; hm.addItem(gi)
+        helpItem.submenu = hm
+        NSApp.helpMenu = hm
         NSApp.mainMenu = main
     }
 
@@ -2665,6 +2675,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         try? p.run()
         NSApp.terminate(nil)
     }
+
+    @objc func showGuida() { Guida.show() }
 
     @objc func about() {
         let a = NSAlert()

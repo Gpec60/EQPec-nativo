@@ -79,8 +79,8 @@ jobs:
             xattr -cr /tmp/q/EQPec.app; codesign --force --deep --sign - /tmp/q/EQPec.app 2>&1
             echo "attributi dopo xattr -cr: '$(xattr /tmp/q/EQPec.app | tr '\n' ' ')'"
             echo "spctl dopo lo sblocco (macchina di prova, solo informativo):"; spctl --assess --type execute --verbose=4 /tmp/q/EQPec.app 2>&1; echo "esito: $?"
-            echo "--- la riga del Terminale data a Giuseppe, parola per parola, con il dmg pubblicato"
-            ( curl -fL -o /tmp/EQPec.dmg https://github.com/Gpec60/EQPec-nativo/releases/download/v0.13.11/EQPec-0.13.11.dmg && hdiutil attach -nobrowse -quiet /tmp/EQPec.dmg && rm -rf /Applications/EQPec.app && cp -R "/Volumes/EQPec 0.13.11/EQPec.app" /Applications/ && hdiutil detach -quiet "/Volumes/EQPec 0.13.11" && xattr -cr /Applications/EQPec.app && codesign --force --deep --sign - /Applications/EQPec.app && open /Applications/EQPec.app ) 2>&1
+            echo "--- la riga del Terminale data a Giuseppe, parola per parola, con il dmg appena costruito (stesso file che viene pubblicato)"
+            ( cp dist/EQPec-0.13.12.dmg /tmp/EQPec.dmg && hdiutil attach -nobrowse -quiet /tmp/EQPec.dmg && rm -rf /Applications/EQPec.app && cp -R "/Volumes/EQPec 0.13.12/EQPec.app" /Applications/ && hdiutil detach -quiet "/Volumes/EQPec 0.13.12" && xattr -cr /Applications/EQPec.app && codesign --force --deep --sign - /Applications/EQPec.app && open /Applications/EQPec.app ) 2>&1
             echo "esito della riga: $?"
             sleep 8
             if pgrep -x EQPec >/dev/null; then echo "EQPEC IN ESECUZIONE dopo 8 secondi: $(ps -o pid,arch,command -p $(pgrep -x EQPec | head -1) | tail -1)"; else echo "EQPEC NON IN ESECUZIONE dopo 8 secondi"; fi
