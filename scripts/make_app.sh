@@ -9,6 +9,7 @@ lipo -info "$BIN"
 APP=dist/EQPec.app
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/EQPec"
+strip -x "$APP/Contents/MacOS/EQPec"   # 0.13.12: niente nomi di cartelle e simboli di compilazione dentro il programma
 cp -R Resources/* "$APP/Contents/Resources/"
 scripts/make_driver.sh
 mkdir -p dist/drv && mv dist/EQPec.driver dist/drv/
@@ -29,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleEventsUsageDescription</key><string>Segui la musica legge solo il genere del brano in ascolto in Musica.</string>
-  <key>NSMicrophoneUsageDescription</key><string>EQPec ascolta l'audio che arriva da BlackHole per equalizzarlo. Non registra niente.</string>
+  <key>NSMicrophoneUsageDescription</key><string>EQPec ascolta l'audio del ponte audio per equalizzarlo. Non registra niente.</string>
 </dict></plist>
 PLIST
 codesign --force --deep --sign - "$APP"

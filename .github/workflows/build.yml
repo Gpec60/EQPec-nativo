@@ -69,6 +69,12 @@ jobs:
             echo "uscita del processo: $?"
             echo "schede fotografate: $(ls /tmp/inst-shots 2>/dev/null | grep -c png)"
             echo "architettura in esecuzione: $(file /tmp/inst/EQPec.app/Contents/MacOS/EQPec | head -1)"
+            echo "--- tracce di GitHub e simili dentro l'app (parole cercate: github, gpec60, runner, claude, anthropic, /Users/)"
+            for f in dist/EQPec.app/Contents/MacOS/EQPec dist/EQPec.app/Contents/Info.plist dist/EQPec.app/Contents/Resources/*.txt dist/EQPec.app/Contents/Resources/*.json; do
+              n=$(strings -a "$f" | grep -ciE 'github|gpec60|runner|claude|anthropic|/Users/' || true); echo "$n  $f"
+              strings -a "$f" | grep -iE 'github|gpec60|runner|claude|anthropic|/Users/' | sort -u | head -6 | sed 's/^/      /'
+            done
+            echo "nome del volume del dmg: $(basename "$VOL")"
             echo "--- caso di Giuseppe: dmg scaricato dal browser (quarantena), poi Gatekeeper"
             cp "$DMG" /tmp/scaricato.dmg && xattr -w com.apple.quarantine "0083;$(printf '%x' $(date +%s));Safari;" /tmp/scaricato.dmg
             VOL2=$(hdiutil attach -nobrowse /tmp/scaricato.dmg | grep -o '/Volumes/.*' | head -1)
