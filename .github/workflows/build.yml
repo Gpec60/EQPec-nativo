@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Mac da usare (macos-15-intel o macos-15)"
+        description: "Mac da usare: macos-15-intel (Intel), macos-15 (Apple Silicon), macos-26 (Apple Silicon, piu recente)"
         default: "macos-15-intel"
       prove:
         description: "Fare le prove audio (true/false)"
