@@ -134,6 +134,7 @@ final class GraphView: FlippedView {
     var onBandQ: ((Int, Int) -> Void)?              // banda, +1 piu' stretta / -1 piu' larga
     var onSelectRange: ((Double, Double) -> Void)?  // da Hz a Hz (0, 0 = togli la scelta)
     var selection: (Double, Double)? { didSet { needsDisplay = true } }
+    private var lastQ = Date.distantPast
     private var dragBand = -1, dragStartY: CGFloat = 0, selStart: Double = 0, selNow: Double = 0, selecting = false
     var dimmed = false { didSet { needsDisplay = true } }
     var softSpectrum = false
@@ -188,6 +189,9 @@ final class GraphView: FlippedView {
     }
     override func scrollWheel(with e: NSEvent) {
         guard interactive, abs(e.scrollingDeltaY) > 0.5 else { super.scrollWheel(with: e); return }
+        // il trackpad manda tanti scatti e l'inerzia: un passo di Q ogni 0,15 s, niente inerzia
+        guard e.momentumPhase == [], Date().timeIntervalSince(lastQ) > 0.15 else { return }
+        lastQ = Date()
         let i = nearestBand(fAt(convert(e.locationInWindow, from: nil).x))
         if i >= 0 { onBandQ?(i, e.scrollingDeltaY > 0 ? 1 : -1) }
     }
