@@ -135,7 +135,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
     }
 
     private func build(beside main: NSWindow) {
-        let w: CGFloat = 460, h: CGFloat = 790
+        let w: CGFloat = 460, h: CGFloat = 760
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         p.title = "Supervisore"
         p.isReleasedWhenClosed = false
@@ -169,12 +169,12 @@ final class Supervisor: NSObject, NSWindowDelegate {
             n.toolTip = Self.scenarioNotes[s]
             place(n, 274, top + 6, w - 290, 16)
             pops[s] = b
-            top += 32
+            top += 28
         }
         let leg = NSTextField(wrappingLabelWithString: "Spento fisso: resta spento. Decide lui: lo accende, lo spegne e lo regola. Acceso, dosa lui: sempre acceso, lui decide quanto. Acceso fisso: resta come lo regoli tu. Se muovi tu un controllo, quello scenario passa ad Acceso fisso.")
         leg.font = NSFont.systemFont(ofSize: 10); leg.textColor = .secondaryLabelColor
-        place(leg, 16, top + 2, w - 32, 44)
-        top += 52
+        place(leg, 16, top + 2, w - 32, 40)
+        top += 44
         hears.font = NSFont.systemFont(ofSize: 12, weight: .medium); hears.textColor = .systemBlue
         place(hears, 16, top, w - 32, 34); top += 36
         doing.font = NSFont.systemFont(ofSize: 11); doing.textColor = .labelColor
@@ -189,10 +189,10 @@ final class Supervisor: NSObject, NSWindowDelegate {
         reportView.isVerticallyResizable = true; reportView.autoresizingMask = [.width]
         reportView.textContainer?.widthTracksTextView = true
         rs.documentView = reportView
-        place(rs, 16, top, w - 32, 220)
-        reportView.frame = NSRect(x: 0, y: 0, width: w - 36, height: 220)
+        place(rs, 16, top, w - 32, 160)
+        reportView.frame = NSRect(x: 0, y: 0, width: w - 36, height: 160)
         reportView.textStorage?.setAttributedString(reportText)
-        top += 228
+        top += 168
         let lt = NSTextField(labelWithString: "Storia delle scelte")
         lt.font = NSFont.boldSystemFont(ofSize: 11)
         place(lt, 16, top, 200, 16); top += 18

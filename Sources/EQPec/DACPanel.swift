@@ -209,7 +209,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
 
     // ---------- costruzione ----------
     private func build(beside main: NSWindow) {
-        let w: CGFloat = 520, h: CGFloat = 620   // 0.18.0 piu' larga: sei schede, anche con «·S»
+        let w: CGFloat = 580, h: CGFloat = 620   // 0.18.0 piu' larga: sei schede, anche con «·S»
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         p.title = "DAC e Timbro"
         p.isReleasedWhenClosed = false
