@@ -208,7 +208,7 @@ extension AppController {
                           "harmType", "harmAmount", "harmBand", "harmOrder", "tapeOn", "tapeDrive", "tapeSpeed",
                           "pal0", "pal1", "pal2", "pal3", "pal4", "pal5", "aiTimbre", "advisorAuto", "advisorDSP", "advAll"]
     /// funzioni DSP che il Supervisore non accende mai: comprimono o cambiano il volume
-    static let supNoDSP: Set<String> = ["Compressore", "Livello intelligente", "Loudness", "Anti-distorsione", "Punch"]
+    static let supNoDSP: Set<String> = ["Compressore", "Livello intelligente", "Loudness", "Anti-distorsione", "Punch", "EQ dinamico", "De-esser"]
 
     var sup: Supervisor { Supervisor.shared }
     var supPaletteActive: Bool { sup.active("Palette") }

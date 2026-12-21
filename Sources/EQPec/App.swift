@@ -1012,7 +1012,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var changed = false
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
-            let usable = (advAll || !Advisor.allExtra.contains(name)) && !(sup.on && Self.supNoDSP.contains(name))   // 0.17.0 il Supervisore non comprime
+            // 0.18.0 ne' il Consigliere ne' il Supervisore accendono da soli funzioni che comprimono o cambiano il volume
+            // (prima, col volume del Mac basso, il Consigliere accendeva Loudness; con musica dura, EQ dinamico)
+            let usable = (advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name)
             let target = usable ? (r.dsp[name] ?? 0) : 0
             if advOwned.contains(name) {
                 if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)

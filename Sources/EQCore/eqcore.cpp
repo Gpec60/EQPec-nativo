@@ -7,6 +7,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
+#include <memory>
 #include <algorithm>
 #include "conv.h"
 #include "lin.h"
@@ -1844,4 +1845,178 @@ int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
         *hf_db = et > 0 ? 10 * std::log10(e / et + 1e-30) : -200;
     }
     return bits;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 0.18.0 Analizzatore del DAC: segnali di prova nel solo DAC virtuale, come al banco di misura
+namespace {
+struct AnRun {
+    double fs; eqc_dac set;
+    // suona x (mono, su tutti e due i canali) nel DAC e ritorna gli ultimi n campioni del canale sinistro
+    std::vector<double> run(const std::vector<double> &x, int n) const {
+        std::unique_ptr<eqdac::Dac> d(new eqdac::Dac());
+        d->publish(eqdac::make(fs, 1, 0, std::max(0, std::min(6, set.filter)), std::max(0, std::min(3, set.converter)), set.amount, set.world,
+                               std::max(0, std::min(5, set.shape)), set.dither ? 1 : 0, set.bits, set.stage, set.afilter, set.character));
+        std::vector<double> y(x.size());
+        for (size_t i = 0; i < x.size(); i++) { double f[2] = {x[i], x[i]}; d->tick(f, fs); y[i] = f[0]; }
+        return std::vector<double>(y.end() - n, y.end());
+    }
+    int warm() const { return 2 * eqdac::kMaxP + 2 * (int)(0.05 * fs) + 64; }
+};
+const int kAnN = 32768;
+// spettro di potenza con finestra Blackman-Harris a 4 termini
+std::vector<double> an_power(const std::vector<double> &y) {
+    const int n = (int)y.size();
+    std::vector<std::complex<double>> a(n);
+    for (int i = 0; i < n; i++) {
+        const double t = 2 * M_PI * i / n;
+        const double w = 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2 * t) - 0.01168 * std::cos(3 * t);
+        a[i] = y[i] * w;
+    }
+    eqdac::fft(a, false);
+    std::vector<double> p(n / 2);
+    for (int k = 0; k < n / 2; k++) p[k] = std::norm(a[k]);
+    return p;
+}
+double an_lobe(const std::vector<double> &p, int k, int half = 4) {
+    double s = 0; for (int j = std::max(1, k - half); j <= std::min((int)p.size() - 1, k + half); j++) s += p[j]; return s;
+}
+double an_db(double r) { return r > 1e-30 ? 10 * std::log10(r) : -300; }
+int an_bin(double f, double fs) { return (int)std::lround(f * kAnN / fs); }
+std::vector<double> an_tone(double fs, const std::vector<std::pair<int, double>> &bins, int len) {
+    std::vector<double> x(len);
+    for (int i = 0; i < len; i++) { double s = 0; for (auto &b : bins) s += b.second * std::sin(2 * M_PI * b.first * (double)i / kAnN); x[i] = s; }
+    (void)fs; return x;
+}
+// banda log 20 Hz - 20 kHz: il massimo in ogni banda, in dB rispetto a ref
+void an_logspec(const std::vector<double> &p, double fs, double ref, float *out, int nb) {
+    for (int b = 0; b < nb; b++) {
+        const double f0 = 20 * std::pow(1000.0, (double)b / nb), f1 = 20 * std::pow(1000.0, (double)(b + 1) / nb);
+        int k0 = std::max(1, (int)std::floor(f0 * kAnN / fs)), k1 = std::min((int)p.size() - 1, std::max(k0, (int)std::ceil(f1 * kAnN / fs)));
+        double m = 0; for (int k = k0; k <= k1; k++) m = std::max(m, p[k]);
+        out[b] = (float)std::max(-200.0, an_db(m / ref));
+    }
+}
+}  // namespace
+
+int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r) {
+    if (!e || !r || !e->dacSet.on) return 0;
+    *r = eqc_dac_report{};
+    AnRun R{e->fs, e->dacSet};
+    const double fs = e->fs; r->fs = fs;
+    const int W = R.warm(), L = W + kAnN;
+    const double nyq = fs / 2, top = std::min(20000.0, 0.48 * fs);
+    // riferimento: un seno a fondo scala senza DAC (per i dBFS)
+    const int k1k = an_bin(1000, fs);
+    const double refFS = an_lobe(an_power(an_tone(fs, {{k1k, 1.0}}, kAnN)), k1k);
+    // 1) tono 1 kHz a -1 dBFS: armoniche, THD, THD+N
+    {
+        const double A = std::pow(10.0, -1.0 / 20);
+        auto p = an_power(R.run(an_tone(fs, {{k1k, A}}, L), kAnN));
+        const double fund = an_lobe(p, k1k);
+        double hs = 0, ev = 0, od = 0;
+        for (int h = 2; h <= 9; h++) {
+            const int k = k1k * h;
+            const double v = k < (int)p.size() - 5 && h * 1000.0 < nyq ? an_lobe(p, k) : 0;
+            r->harm_db[h - 2] = std::max(-200.0, an_db(v / fund));
+            hs += v; (h % 2 ? od : ev) += v;
+        }
+        double nd = 0;
+        for (int k = std::max(1, an_bin(20, fs)); k <= an_bin(top, fs) && k < (int)p.size(); k++) if (std::abs(k - k1k) > 6) nd += p[k];
+        r->thd_pct = 100 * std::sqrt(hs / fund);
+        r->thdn_pct = 100 * std::sqrt(nd / fund);
+        r->thdn_db = an_db(nd / fund);
+        r->even_odd_db = an_db((ev + 1e-30) / (od + 1e-30));
+        an_logspec(p, fs, fund, r->spec1k, EQC_AN_BINS);
+    }
+    // 2) silenzio: rumore del DAC (20 Hz - 20 kHz, rispetto a un seno a fondo scala)
+    {
+        auto p = an_power(R.run(std::vector<double>(L, 0.0), kAnN));
+        double s = 0; for (int k = std::max(1, an_bin(20, fs)); k <= an_bin(top, fs) && k < (int)p.size(); k++) s += p[k];
+        r->noise_dbfs = std::max(-200.0, an_db(s / refFS));
+    }
+    // 3) piccoli segnali: gamma dinamica (AES17, -60 dBFS) e linearita' (-60, -80, -100 dBFS)
+    {
+        const double lv[3] = {-60, -80, -100};
+        for (int i = 0; i < 3; i++) {
+            const double A = std::pow(10.0, lv[i] / 20);
+            auto p = an_power(R.run(an_tone(fs, {{k1k, A}}, L), kAnN));
+            const double fund = an_lobe(p, k1k);
+            r->lin_err_db[i] = an_db(fund / refFS) - lv[i];
+            if (i == 0) {
+                double nd = 0;
+                for (int k = std::max(1, an_bin(20, fs)); k <= an_bin(top, fs) && k < (int)p.size(); k++) if (std::abs(k - k1k) > 6) nd += p[k];
+                r->dyn_range_db = -std::max(-200.0, an_db(nd / refFS));
+            }
+        }
+    }
+    // 4) intermodulazione CCIF: 19 + 20 kHz (solo se la frequenza lo permette)
+    if (nyq > 21500) {
+        const int a = an_bin(19000, fs), b = an_bin(20000, fs), A = 0;
+        (void)A;
+        const double amp = 0.5 * std::pow(10.0, -1.0 / 20);
+        auto p = an_power(R.run(an_tone(fs, {{a, amp}, {b, amp}}, L), kAnN));
+        const double tone = an_lobe(p, a);
+        const double prod = an_lobe(p, b - a) + an_lobe(p, 2 * a - b) + (2 * b - a < (int)p.size() - 5 ? an_lobe(p, 2 * b - a) : 0);
+        r->imd_ccif_db = std::max(-200.0, an_db(prod / tone));
+        an_logspec(p, fs, tone, r->specImd, EQC_AN_BINS);
+    } else { r->imd_ccif_db = -200; for (float &v : r->specImd) v = -200; }
+    // 5) intermodulazione SMPTE: 60 Hz + 7 kHz, 4:1
+    {
+        const int lo = an_bin(60, fs), hi = an_bin(7000, fs);
+        const double A = std::pow(10.0, -1.0 / 20);
+        auto p = an_power(R.run(an_tone(fs, {{lo, 0.8 * A}, {hi, 0.2 * A}}, L), kAnN));
+        const double tone = an_lobe(p, hi, 3);
+        double prod = 0; for (int m = 1; m <= 3; m++) prod += an_lobe(p, hi - m * lo, 3) + an_lobe(p, hi + m * lo, 3);
+        r->imd_smpte_db = std::max(-200.0, an_db(prod / tone));
+    }
+    // 6) risposta in frequenza (dal calcolo gia' usato per il grafico)
+    {
+        double f[66], v[66];
+        for (int i = 0; i < 64; i++) f[i] = 20 * std::pow(15000.0 / 20, i / 63.0);
+        f[64] = 10000; f[65] = std::min(20000.0, 0.499 * fs);
+        if (eqc_dac_response(e, f, v, 66)) {
+            double mx = -1e9, mn = 1e9; for (int i = 0; i < 64; i++) { mx = std::max(mx, v[i]); mn = std::min(mn, v[i]); }
+            r->resp_ripple_db = mx - mn; r->resp_10k_db = v[64]; r->resp_20k_db = v[65];
+        }
+    }
+    // 7) impulso: pre-eco e post-eco
+    {
+        const int n = 8192; std::vector<double> x(W + n, 0.0); x[W + 1024] = 0.5;
+        auto y = R.run(x, n);
+        int pk = 0; for (int i = 0; i < n; i++) if (std::fabs(y[i]) > std::fabs(y[pk])) pk = i;
+        const double P = std::fabs(y[pk]) + 1e-30, th = P * 1e-3;
+        int first = pk, last = pk;
+        for (int i = 0; i < pk; i++) if (std::fabs(y[i]) > th) { first = i; break; }
+        for (int i = n - 1; i > pk; i--) if (std::fabs(y[i]) > th) { last = i; break; }
+        double pre = 0, tot = 0; for (int i = 0; i < n; i++) { tot += y[i] * y[i]; if (i < pk - 1) pre += y[i] * y[i]; }
+        r->pre_ms = 1000.0 * (pk - first) / fs; r->post_ms = 1000.0 * (last - pk) / fs;
+        r->pre_db = std::max(-200.0, an_db(pre / tot));
+        for (int i = 0; i < EQC_AN_IMP; i++) { int j = pk - EQC_AN_IMP / 2 + i; r->imp[i] = (float)(j >= 0 && j < n ? y[j] / (y[pk] >= 0 ? P : -P) : 0.0); }
+    }
+    // 8) J-test: portante a fs/4 (-3 dBFS) + il bit meno significativo che cambia a fs/192
+    {
+        const int kc = kAnN / 4;
+        const int B = e->dacSet.bits >= 24 ? 24 : e->dacSet.bits >= 20 ? 20 : 16;
+        const double lsb = std::ldexp(1.0, 1 - B), A = std::pow(10.0, -3.0 / 20);
+        std::vector<double> x(L);
+        for (int i = 0; i < L; i++) x[i] = A * std::sin(2 * M_PI * kc * (double)i / kAnN) + ((i / 96) % 2 ? 0.5 : -0.5) * lsb;
+        auto p = an_power(R.run(x, kAnN));
+        const double car = an_lobe(p, kc);
+        const int span = (int)std::lround(2000.0 * kAnN / fs);
+        double spur = 0; std::vector<double> lv;
+        for (int k = kc - span; k <= kc + span; k++) if (std::abs(k - kc) > 6) { spur = std::max(spur, an_lobe(p, k, 0)); lv.push_back(p[k]); }
+        std::sort(lv.begin(), lv.end());
+        r->jt_spur_db = std::max(-200.0, an_db(spur / car));
+        r->jt_floor_db = lv.empty() ? -200 : std::max(-200.0, an_db(lv[lv.size() / 2] / car));
+        // una riga laterale di ampiezza s (rispetto alla portante) = jitter sinusoidale di picco s / (pi f0)
+        const double s = std::sqrt(spur / car);
+        r->jt_ps = 1e12 * s / (M_PI * fs / 4) / std::sqrt(2.0);
+        for (int i = 0; i < EQC_AN_JT; i++) {
+            const int k0 = kc - span + (2 * span * i) / EQC_AN_JT, k1 = kc - span + (2 * span * (i + 1)) / EQC_AN_JT;
+            double m = 0; for (int k = k0; k <= std::max(k0, k1 - 1); k++) m = std::max(m, p[k]);
+            r->jt[i] = (float)std::max(-200.0, an_db(m / car));
+        }
+    }
+    return 1;
 }

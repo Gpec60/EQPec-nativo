@@ -31,6 +31,8 @@ struct Cfg {
     int nch; double chq[2][5];        // carattere
     double ab[3][5];                  // b0 b1 b2 a1 a2
     double noise;                     // rumore del convertitore (LSB)
+    double jitR, jitP, jitW;          // 0.18.0 jitter dell'orologio: casuale (s rms), periodico (s di picco), pulsazione periodica per campione sovracampionato
+    double fo;                        // frequenza sovracampionata
     double top;                       // 2^bits - 1
     std::vector<float> up;            // osr fasi x (P+1)
     std::vector<float> dn;            // Pd*osr+1 coefficienti (decimatore Kaiser breve)
@@ -248,6 +250,10 @@ inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amo
     for (double &x : el) x = unit * (1.0 + std::max(-0.5, std::min(0.5, g.gauss() * su / 64.0)));
     c->cum[0] = 0; for (int i = 0; i < 30; i++) c->cum[i + 1] = c->cum[i] + el[i % 15];
     c->noise = amount > 0 ? 0.3 * std::ldexp(1.0, B - 16) : 0.0;
+    // 0.18.0 jitter: Ideale nessuno; Tipico 50 ps casuali + 20 ps periodici (sotto l'udibile, come un buon DAC); x10, x100, x300 di piu'
+    c->fo = fs * c->osr;
+    c->jitR = 50e-12 * amount; c->jitP = 20e-12 * amount;
+    c->jitW = 2 * M_PI * (300.0 + 170.0 * (world % 10)) / c->fo;
     return c;
 }
 
@@ -261,12 +267,13 @@ struct State {
     int ptr[2];                       // DEM DWA
     double sLow[2], sHf[2], sDc[2];   // stadio d'uscita
     double za[2][3][2];               // filtro analogico d'uscita
+    double jPrev[2]; double jPh;      // 0.18.0 jitter: campione sovracampionato precedente, fase del jitter periodico
     Rng rng;
     int fill;                         // campioni passati dall'ultimo azzeramento
     double fade, wDac, wDir, wDif;
     void clear() {
         std::memset(upH, 0, sizeof(upH)); std::memset(dnH, 0, sizeof(dnH)); std::memset(dly, 0, sizeof(dly));
-        ui = di = li = 0; e1[0] = e1[1] = e2[0] = e2[1] = 0; std::memset(eh, 0, sizeof(eh)); std::memset(zc, 0, sizeof(zc)); sLow[0] = sLow[1] = sHf[0] = sHf[1] = sDc[0] = sDc[1] = 0; std::memset(za, 0, sizeof(za)); ptr[0] = ptr[1] = 0; rng.s = 0x123456789ABCDEFULL;
+        ui = di = li = 0; e1[0] = e1[1] = e2[0] = e2[1] = 0; std::memset(eh, 0, sizeof(eh)); std::memset(zc, 0, sizeof(zc)); sLow[0] = sLow[1] = sHf[0] = sHf[1] = sDc[0] = sDc[1] = 0; std::memset(za, 0, sizeof(za)); jPrev[0] = jPrev[1] = 0; jPh = 0; ptr[0] = ptr[1] = 0; rng.s = 0x123456789ABCDEFULL;
         fill = 0; fade = 0; wDac = 1; wDir = 0; wDif = 0;
     }
 };
@@ -347,6 +354,12 @@ struct Dac {
                 }
                 if (c.noise > 0) a += (st.rng.uni() - st.rng.uni()) * c.noise * 2.449;
                 double av = (a / c.top - 0.5) * 2.0 / kHr;
+                if (c.jitR > 0 || c.jitP > 0) {   // 0.18.0 l'orologio campiona un po' prima o dopo: errore = ritardo x pendenza
+                    const double slope = (av - st.jPrev[ch]) * c.fo;
+                    const double dt = c.jitR * st.rng.gauss() + c.jitP * std::sin(st.jPh + c.jitW * p);
+                    st.jPrev[ch] = av;
+                    av += std::max(-0.01, std::min(0.01, dt * slope));
+                }
                 for (int k = 0; k < c.naf; k++) {   // filtro analogico d'uscita
                     const double *b = c.ab[k]; double *z = st.za[ch][k];
                     const double yv = b[0] * av + z[0]; z[0] = b[1] * av - b[3] * yv + z[1]; z[1] = b[2] * av - b[4] * yv; av = yv;
@@ -373,6 +386,7 @@ struct Dac {
         st.ui = (uw + 1) & (kRingUp - 1);
         st.li = (lw + 1) & (kRingUp - 1);
         st.di = (st.di + osr) & (kRingDn - 1);
+        st.jPh = std::fmod(st.jPh + c.jitW * osr, 2 * M_PI);
     }
 };
 

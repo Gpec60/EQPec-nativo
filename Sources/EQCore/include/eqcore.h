@@ -241,6 +241,29 @@ int eqc_color_response(eqc_engine *e, const double *freqs, double *out_db, int n
 /* come eqc_distortion_map, ma il riferimento e' solo il DAC ideale (stesso filtro): misura cio' che aggiunge il DAC. -2 se spento */
 double eqc_dac_map(eqc_engine *scratch, eqc_engine *src, const float *in, const float *out, int n,
                    float *sig_db, float *res_db, int nbins, double fmin, double fmax);
+/* 0.18.0 Analizzatore del DAC: segnali di prova nel solo DAC virtuale (con le impostazioni di e), come un banco di misura.
+   Lento (qualche secondo con i filtri lunghi): chiamarlo fuori dal thread audio e dal thread interfaccia. Ritorna 0 se il DAC e' spento.
+   Spettri in dB rispetto alla fondamentale (o al fondo scala), su EQC_AN_BINS bande logaritmiche 20 Hz - 20 kHz. */
+#define EQC_AN_BINS 240
+#define EQC_AN_IMP 256
+#define EQC_AN_JT 240
+typedef struct {
+    double fs;
+    double thd_pct, thdn_pct, thdn_db;      // tono 1 kHz a -1 dBFS
+    double harm_db[8];                      // armoniche 2..9, dB sotto la fondamentale
+    double even_odd_db;                     // (2a+4a+6a+8a) meno (3a+5a+7a+9a), dB: > 0 prevalgono le pari
+    double imd_ccif_db, imd_smpte_db;       // intermodulazione: 19+20 kHz (CCIF), 60 Hz + 7 kHz 4:1 (SMPTE), dB sotto il segnale
+    double noise_dbfs, dyn_range_db;        // rumore col silenzio (20 Hz - 20 kHz) e gamma dinamica (tono a -60 dBFS, AES17)
+    double lin_err_db[3];                   // linearita': errore di livello a -60, -80, -100 dBFS
+    double resp_20k_db, resp_10k_db, resp_ripple_db;   // risposta: a 20 e 10 kHz (rispetto a 1 kHz), ondulazione 20 Hz - 15 kHz
+    double pre_ms, post_ms, pre_db;         // impulso: durata del pre-eco e del post-eco (sopra -60 dB), energia del pre-eco rispetto al totale
+    double jt_spur_db, jt_ps, jt_floor_db;  // J-test (fs/4 + bit meno significativo a fs/192): riga laterale piu' alta, jitter stimato (ps rms), fondo vicino
+    float spec1k[EQC_AN_BINS];              // spettro del tono 1 kHz (dB rispetto alla fondamentale)
+    float specImd[EQC_AN_BINS];             // spettro della prova 19+20 kHz (dB rispetto a un tono)
+    float imp[EQC_AN_IMP];                  // risposta all'impulso, picco al centro (ampiezza, picco = 1)
+    float jt[EQC_AN_JT];                    // J-test: da fs/4 - 2 kHz a fs/4 + 2 kHz, dB rispetto alla portante
+} eqc_dac_report;
+int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r);
 /* mappa della distorsione: come eqc_distortion, piu' spettro dell'uscita e del residuo (cio' che EQPec aggiunge), in dBFS */
 /* 0.16.6 come eqc_distortion e eqc_distortion_map, ma con i due canali: Scena, ampiezza e crossfeed non contano come suono aggiunto */
 double eqc_distortion_stereo(eqc_engine *scratch, eqc_engine *src, const float *inL, const float *inR, const float *outL, const float *outR, int n, int *lag_out);

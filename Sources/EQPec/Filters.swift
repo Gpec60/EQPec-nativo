@@ -573,7 +573,7 @@ final class FiltersPanel: FlippedView {
         dspCheck.font = Theme.font(11, .regular)
         let dcb = box { [weak self] s in self?.onDSP?((s as? NSButton)?.state == .on) }
         dspCheck.target = dcb; dspCheck.action = #selector(ActionBox.fire(_:))
-        dspCheck.toolTip = "Il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole (quelle spuntate qui sotto). Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu."
+        dspCheck.toolTip = "Il Consigliere può accendere e regolare poche funzioni DSP sicure, a dosi piccole (quelle spuntate qui sotto). Non tocca mai il volume del Mac né il limitatore, e non tocca le funzioni che hai acceso tu. Dalla 0.18.0 non accende mai da solo De-esser, EQ dinamico, Loudness, Compressore, Punch, Livello intelligente e Anti-distorsione: comprimono o cambiano il volume, li accendi tu se li vuoi."
         put(dspCheck, 8, 118, 108, 18, in: advBox)
         put(dspLine, 230, 120, 364, 14, in: advBox)
         restoreButton.bezelStyle = .rounded; restoreButton.controlSize = .small
