@@ -14,6 +14,7 @@ struct SupPlan {
     var harmType = 0, harmAmount = 0.0, harmBand = 0
     var tapeOn = false, tapeDrive = 0.0, tapeSpeed = 1
     var timOn = true, colore = 0.3, aria = 0.5, scena = 1.0
+    var attacco = 0.0                          // 0.18.2 colpi e pizzicati piu' netti, solo dove serve (jazz, classica, acustica)
     // 0.18.0 tutto il DAC e l'Analogico
     var dacConv = 2, dacShape = 2              // convertitore: 0 binario, 1 segmentato, 2 + DWA, 3 + casuale · noise shaping: voce del menu 0..4
     var pulLowF = 2, pulLowBoost = 0.0, pulLowAtten = 0.0   // Pultec bassi: 0 20 Hz, 1 30, 2 60, 3 100
@@ -78,16 +79,19 @@ final class Supervisor: NSObject, NSWindowDelegate {
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
             p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
             p.dacShape = 3; p.pulLowF = 2; p.pulLowBoost = 1.0; p.pulLowAtten = 1.0; p.pulHighF = 4; p.pulHighBoost = 0.5
-            p.why = "jazz: calore (valvola, armoniche pari), contrabbasso pieno ma pulito (Pultec), nastro 15 ips leggero, scena un po' più ampia"
+            p.attacco = 0.4
+            p.why = "jazz: calore (valvola, armoniche pari), contrabbasso pieno ma pulito (Pultec), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, scena un po' più ampia"
         case 7:   // Classica
             p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 1.5
             p.dacShape = 4; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
-            p.why = "classica: filtro lungo, sala ampia, aria sopra 16 kHz, un velo di armoniche pari"
+            p.attacco = 0.3
+            p.why = "classica: filtro lungo, sala ampia, aria sopra 16 kHz, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
         case 8:   // Acustica / Folk
             p.dacFilter = 6; p.dacStage = 2; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 1.2
             p.dacShape = 3; p.pulHighF = 4; p.pulHighBoost = 1.0
-            p.why = "acustica: legno e corde (NOS, classe A), armoniche pari sui medi, un po' di aria, nastro 30 ips"
+            p.attacco = 0.5
+            p.why = "acustica: legno contro legno (NOS, classe A, Attacco), armoniche pari sui medi, un po' di aria, nastro 30 ips"
         case 9:   // Voce / Podcast
             p.dacOn = false; p.dacFilter = 0; p.dacAfilter = 0; p.timOn = false; p.colore = 0; p.aria = 0; p.scena = 0.3
             p.why = "parlato: niente colore, voce chiara"
@@ -436,7 +440,7 @@ extension AppController {
             ramp("pulHighBoost", p2.pulHighBoost * f, 0.25); ramp("pulHighBw", p2.pulHighBw, 0.5)
             ramp("baxBass", p2.baxBass * f, 0.25); ramp("baxTreble", p2.baxTreble * f, 0.25)
         }
-        // Timbro (l'Attacco resta a zero: rendeva duri i colpi)
+        // Timbro (0.18.2: l'Attacco solo a piccole dosi e dove serve, sotto controllo)
         let mTim = sup.mode("Timbro")
         if mTim == .auto || mTim == .dose {
             let dose = mTim == .dose && !plan.timOn
@@ -444,7 +448,9 @@ extension AppController {
             let f = supDose["Timbro"] ?? 1   // 0.18.0 il giudizio puo' chiedere meno
             ramp("timColore", (dose ? 0.2 : plan.colore) * f, 0.1); ramp("timAria", (dose ? 0.3 : plan.aria) * f, 0.1)
             let sc = dose ? 0.8 : plan.scena
-            ramp("timScena", sc > 1 ? 1 + (sc - 1) * f : sc, 0.1); ramp("timAttacco", 0, 0.1)
+            // 0.18.2 Attacco solo dove il piano lo vuole; il giudizio puo' abbassarlo (e sotto la meta' lo spegne)
+            let fa = supDose["Attacco"] ?? 1
+            ramp("timScena", sc > 1 ? 1 + (sc - 1) * f : sc, 0.1); ramp("timAttacco", fa < 0.5 ? 0 : plan.attacco * fa, 0.05)
         }
         // Armoniche: per cambiare tipo prima scendono a zero
         let mHarm = sup.mode("Armoniche")
@@ -551,7 +557,7 @@ extension AppController {
     func supModuleOn(_ s: String) -> Bool {
         switch s {
         case "DAC": return d.bool(forKey: "dacOn")
-        case "Timbro": return d.bool(forKey: "timOn") && (d.double(forKey: "timColore") + d.double(forKey: "timAria") + abs(d.double(forKey: "timScena") - 1)) > 0.05
+        case "Timbro": return d.bool(forKey: "timOn") && (d.double(forKey: "timColore") + d.double(forKey: "timAria") + d.double(forKey: "timAttacco") + abs(d.double(forKey: "timScena") - 1)) > 0.05
         case "Armoniche": return d.integer(forKey: "harmType") > 0 && d.double(forKey: "harmAmount") > 0.05
         case "Nastro": return d.bool(forKey: "tapeOn")
         case "Palette": return (0..<6).contains { abs(d.double(forKey: "pal\($0)")) > 0.05 }
@@ -632,7 +638,15 @@ extension AppController {
         }
         // Timbro
         if supModuleOn("Timbro") {
-            let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena")
+            let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena"), at = d.double(forKey: "timAttacco")
+            if at > 0.05 && added > 0.3 && !supRamping.contains("Timbro") {   // 0.18.2 l'Attacco non deve sporcare i colpi
+                say("Timbro", 2, commaNum(String(format: "Attacco %.1f e suoni aggiunti al %.2f%%: i colpi si sporcano.", at, added)) + (sup.active("Timbro") ? " Lo abbasso." : ""))
+                if sup.active("Timbro"), Date().timeIntervalSince(supCorrAt["Attacco"] ?? .distantPast) > 30 {
+                    let nd = (supDose["Attacco"] ?? 1) * 0.7
+                    supDose["Attacco"] = nd; supCorrAt["Attacco"] = Date()
+                    sup.log(nd < 0.5 ? "Attacco: sporca ancora, lo spengo per questo genere" : "Attacco: sporca, lo abbasso (\(Int(nd * 100))% del piano)")
+                }
+            } else if at > 0.05 { say("Timbro", 0, commaNum(String(format: "Attacco %.1f: colpi e pizzicati più netti, puliti (suoni aggiunti %.2f%%).", at, max(0, added)))) }
             if c > 1.5 { say("Timbro", 2, String(format: "Colore %.1f: troppa seconda armonica, i medi si impastano.", c)) }
             else if sc > 1.6 { say("Timbro", 2, String(format: "Scena %.1f: troppo larga, la voce si allontana e il centro si svuota.", sc)) }
             else if a > 1.5 { say("Timbro", 1, String(format: "Aria %.1f: rischio fruscio sulle sibilanti.", a)) }
