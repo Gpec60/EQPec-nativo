@@ -13,6 +13,16 @@ jobs:
         run: |
           chmod +x build.sh scripts/*.sh
           ./build.sh
+      - name: Foto delle novita' e controllo delle sovrapposizioni
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          dist/EQPec.app/Contents/MacOS/EQPec --snapshot018 "$PWD/dist/foto" || true
+          cat dist/foto/controllo.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foto
+          path: dist/foto
       - uses: actions/upload-artifact@v4
         with:
           name: EQPec-dmg

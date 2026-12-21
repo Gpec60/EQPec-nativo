@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.17.1"
+let appVersion = "0.18.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -264,6 +264,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let dir = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : "/tmp/eqpec-shots"
             snapshot(dir); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot018") {   // 0.18.0 foto delle novita' e controllo delle sovrapposizioni
+            snapshot018(i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : "/tmp/eqpec-018"); return
+        }
         loadState()
         buildMenu()
         buildWindow()
@@ -307,6 +310,89 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var signalSource: DispatchSourceSignal?
 
     /// Foto di ogni scheda (PNG) e elenco dei testi tagliati: usata dalla prova automatica.
+    /// 0.18.0 prova automatica delle novita': foto e controlli che si coprono (scritte su scritte)
+    func snapshot018(_ dir: String) {
+        loadState(); powered = false
+        buildMenu(); buildWindow(); applySetup()
+        DACPanel.shared.attach(audio.dsp)
+        DACPanel.shared.rateProvider = { 44100 }
+        supSetup()
+        window.center(); window.orderFrontRegardless()
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+            var report: [String] = []
+            func shot(_ v: NSView, _ name: String) {
+                v.layoutSubtreeIfNeeded(); v.display()
+                guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { report.append("\(name): niente foto"); return }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+            }
+            /// controlli visibili che si sovrappongono (fra fratelli)
+            func overlaps(_ v: NSView, _ where_: String) {
+                let kids = v.subviews.filter { !$0.isHidden && $0.alphaValue > 0.01 && ($0 is NSControl) && !($0 is NSScrollView) && $0.frame.width > 2 && $0.frame.height > 2 }
+                for i in 0..<kids.count { for j in (i + 1)..<max(i + 1, kids.count) {
+                    let a = kids[i].frame.insetBy(dx: 1, dy: 1), b = kids[j].frame.insetBy(dx: 1, dy: 1)
+                    let x = a.intersection(b)
+                    if !x.isNull && x.width > 2 && x.height > 2 {
+                        func nm(_ c: NSView) -> String { (c as? NSButton)?.title ?? (c as? NSTextField)?.stringValue ?? String(describing: type(of: c)) }
+                        report.append("\(where_): «\(nm(kids[i]))» copre «\(nm(kids[j]))» \(Int(x.width))x\(Int(x.height))")
+                    }
+                } }
+                for c in v.subviews where !c.isHidden { overlaps(c, where_) }
+            }
+            let fake = (0..<160).map { i -> Double in let f = Axis.f((Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
+            graph.spectrum = fake
+            // bande con un gruppo scelto, DAC e Palette accesi (linea grigia e arancione)
+            cur.gains = (0..<31).map { i in i < 3 ? -6 + Double(i) * 2 : 3 - Double(i) * 0.1 }
+            sliders.gains = cur.gains
+            d.set(true, forKey: "dacOn"); d.set(4.0, forKey: "pal1"); d.set(3.0, forKey: "pal5"); DACPanel.shared.supRefresh()
+            applySetup(); refreshCurve()
+            showTab(0); setBandSelection(Set(0...11))
+            dial.turned(1)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            overlaps(window.contentView!, "finestra")
+            var cut: [String] = []; cutTexts(in: window.contentView!, &cut); report += cut.map { "bande: \($0)" }
+            shot(window.contentView!, "bande")
+            dial.turned(-1); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); shot(dial, "manopola-abbassa")
+            // finestra DAC e Timbro, tutte le schede, con i segni S
+            DACPanel.shared.show(beside: window)
+            DACPanel.shared.setMarks(Set(["dacFilter", "dacStage", "dacConv", "dacShape", "timColore", "harmAmount", "pal1", "pulLowBoost", "tapeDrive"]))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let w = NSApp.windows.first(where: { $0.title == "DAC e Timbro" }), let tv = w.contentView?.subviews.first(where: { $0 is NSTabView }) as? NSTabView {
+                for k in 0..<tv.numberOfTabViewItems {
+                    tv.selectTabViewItem(at: k)
+                    let name = ((tv.tabViewItem(at: k).identifier as? String) ?? "scheda\(k)").lowercased()
+                    if name == "misura" {
+                        var s = DACPanel.shared.dacSetting(); s.on = 1; s.stage = 3; var r = eqc_dac_report()
+                        if eqc_dac_analyze(44100, &s, &r) != 0 { DACPanel.shared.meter?.show(r, filter: Int(s.filter), stage: 3, char: Int(s.character)) }
+                    }
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+                    overlaps(w.contentView!, "dac-" + name)
+                    var c2: [String] = []; cutTexts(in: w.contentView!, &c2); report += c2.map { "dac-\(name): \($0)" }
+                    shot(w.contentView!, "dac-" + name)
+                }
+            } else { report.append("finestra DAC non trovata") }
+            // Supervisore con un rapporto finto
+            sup.show(beside: window)
+            sup.status(hears: "Sento: Jazz / Blues (dal genere del brano (Jazz)) · dinamica: intatta", doing: "DAC WTA 8192, valvola, caldo · Timbro colore 0,8 aria 0,5 scena 1,2 · Armoniche pari 0,8 · Nastro 15 ips 0,6")
+            sup.showReport([(0, "DAC", "DAC caldo e rotondo: ottimo per jazz, voci e acustica. THD 0,31%, jitter 11 ps. [Supervisore (da 3 minuti)]"),
+                            (2, "Armoniche", "pari al 0,8%: si sentono come effetto, il suono si ispessisce. [Supervisore (da 3 minuti)]"),
+                            (-1, "Analogico", "tocchi troppo piccoli per sentirli. [Supervisore (da meno di un minuto)]"),
+                            (1, "Timbro", "Aria 1,6: rischio fruscio sulle sibilanti. [tuo]")],
+                           overall: "colore leggero (suoni aggiunti 0,42%, non si sentono come sporco), bassi più pieni (+1,4 dB), dinamica intatta: c'è qualcosa che esagera, vedi sotto.")
+            sup.log("sento Jazz / Blues → jazz: calore (valvola, armoniche pari), nastro 15 ips leggero")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let w = NSApp.windows.first(where: { $0.title == "Supervisore" }) {
+                overlaps(w.contentView!, "supervisore")
+                var c3: [String] = []; cutTexts(in: w.contentView!, &c3); report += c3.map { "supervisore: \($0)" }
+                shot(w.contentView!, "supervisore")
+            } else { report.append("finestra Supervisore non trovata") }
+            try? (report.isEmpty ? "nessun problema\n" : report.joined(separator: "\n") + "\n").write(toFile: dir + "/controllo.txt", atomically: true, encoding: .utf8)
+            print(report.isEmpty ? "snapshot018: nessun problema" : "snapshot018:\n" + report.joined(separator: "\n"))
+            exit(0)
+        }
+    }
+
     func snapshot(_ dir: String) {
         loadState(); powered = false
         buildMenu(); buildWindow(); applySetup()
@@ -3517,7 +3603,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 600, 376, 58, 20)
         let redoB = textButton("Ripeti", Theme.accent, self, #selector(redoEQ)); put(redoB, 660, 376, 50, 20)
         let help = label("", 10); help.isHidden = true
-        sliders.toolTip = "Clic sul numero di una banda: il suo Q · ⌥ trascina: un cursore solo"
+        sliders.toolTip = "Clic sul numero di una banda: il suo Q · ⌥ trascina: il contrario di Singolo/Morbido, a passi fini · ⌘-clic: aggiungi o togli dal gruppo"
         let reset = textButton("Reset", Theme.accent, self, #selector(resetBands))
         put(reset, 740, 376, 60, 20)
         // modo Punti: Rimetti piatto + Altro
