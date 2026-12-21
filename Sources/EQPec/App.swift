@@ -187,6 +187,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let pointsMore = NSPopUpButton(frame: .zero, pullsDown: true)
     var sliderOnly: [NSView] = [], pointsOnly: [NSView] = []
     let bandsNote = label("", 10, Theme.dim)
+    // 0.18.0 cursori: Singolo o Morbido, gruppi, ritocco sul grafico
+    let smoothSeg = NSSegmentedControl(labels: ["Singolo", "Morbido"], trackingMode: .selectOne, target: nil, action: nil)
+    var groupButtons: [NSButton] = []
+    var graphDragBase: [Double] = []
     var bandMode: Int { get { d.integer(forKey: "bandMode") } set { d.set(newValue, forKey: "bandMode") } }
     /// curva da seguire (dalla misura della cuffia importata), mostrata nel modo Punti se scelto
     var measureRef: [Double]? {
@@ -822,6 +826,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if eqc_color_response(audio.dsp, graph.freqs, &dr, Int32(dr.count)) != 0 { for i in out.indices { out[i] += dr[i] }; graph.colorResp = dr }
         else { graph.colorResp = [] }
         graph.cutBy = cutSource(out, graph.freqs)
+        var eqo = [Double](repeating: 0, count: graph.freqs.count)   // 0.18.0 Bande + cuffia da sole
+        eqc_group_response(audio.dsp, Int32(EQC_GROUP_EQ), graph.freqs, &eqo, Int32(eqo.count))
+        graph.eqResp = graph.colorResp.isEmpty ? [] : eqo
         graph.response = out
         // miniature: la forma di ogni gruppo
         let mf: [Double] = Axis.points(48)
@@ -1630,7 +1637,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
         if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < 0 {
             cur.level = min(0, cur.level + 0.25)
-            eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; saveState()
+            eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); saveState()
             if Int(cur.level * 4) % 4 == 0 { Log.write(String(format: "livello rialzato: %.1f dB (stesso volume dell'originale)", cur.level)) }
             return
         }
@@ -1638,7 +1645,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         anaNoRaiseUntil = Date().addingTimeInterval(30)   // dopo un passo in giu', per un po' non risale
         cur.level = max(-12, cur.level - 0.5)
         eqc_set_level(audio.dsp, cur.level)
-        dial.value = cur.level
+        dial.value = cur.level; dial.turned(-1)
         saveState()
         anaLimSec = 0
         Log.write(String(format: "livello adattato: %.1f dB (%@)", cur.level, newHard > 0 ? "picchi tagliati" : "limitatore"))
@@ -2072,6 +2079,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
+        graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
+        graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
         filtersPanel.isHidden = k != 2
         spkPanel.isHidden = k != 3
@@ -2276,6 +2285,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Q per tutte le bande insieme (e quanto un cursore trascina i vicini).
     @objc func qPicked(_ s: NSPopUpButton) {
         pushUndo()
+        if !sliders.selected.isEmpty {   // 0.18.0 con un gruppo scelto il menu vale solo per il gruppo
+            let q = Self.qChoices[s.indexOfSelectedItem].1
+            for i in sliders.selected { cur.bandQ[i] = q }
+            eqc_set_graphic_q(audio.dsp, cur.bandQ); sliders.bandQ = cur.bandQ
+            refreshCurve(); saveState()
+            flash("Q \(q) solo sul gruppo scelto (\(sliders.selected.count) bande)")
+            s.selectItem(at: cur.qIndex); return
+        }
         cur.qIndex = s.indexOfSelectedItem
         sliders.q = Self.qChoices[cur.qIndex].1
         cur.bandQ = [Double](repeating: Self.qChoices[cur.qIndex].1, count: 31)
@@ -2322,13 +2339,77 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
     func shiftBands(_ d: Double) {
-        if d > 0 && cur.gains.contains(where: { $0 >= 12 }) || d < 0 && cur.gains.contains(where: { $0 <= -12 }) {
+        let which = sliders.selected.isEmpty ? Set(0..<31) : sliders.selected   // 0.18.0 con un gruppo scelto: solo il gruppo
+        if d > 0 && which.contains(where: { cur.gains[$0] >= 12 }) || d < 0 && which.contains(where: { cur.gains[$0] <= -12 }) {
             flash("Una banda è già al limite (±12 dB): spostare tutto cambierebbe la forma"); return
         }
         pushUndo()
-        cur.gains = cur.gains.map { (($0 + d) * 10).rounded() / 10 }
+        for i in which { cur.gains[i] = ((cur.gains[i] + d) * 10).rounded() / 10 }
         applySetup(); saveState()
+        if which.count < 31 { flash(String(format: "Gruppo scelto (%d bande) %+.0f dB", which.count, d)); return }
         flash(d < 0 ? "Tutte le bande −1 dB: stessa forma. Per lo stesso volume alza LIVELLO di 1 dB" : "Tutte le bande +1 dB: stessa forma")
+    }
+    // ---------- 0.18.0 gruppi e ritocco sul grafico ----------
+    static let bandGroups: [(String, ClosedRange<Int>)] = [("Bassi", 0...11), ("Medi", 11...20), ("Presenza", 20...24), ("Alti", 24...30)]
+    @objc func smoothPicked(_ s: NSSegmentedControl) {
+        sliders.smooth = s.selectedSegment == 1
+        d.set(sliders.smooth, forKey: "bandsSmooth")
+        flash(sliders.smooth ? "Morbido: i cursori vicini seguono un po' quello che muovi (⌥ = uno solo)" : "Singolo: si muove solo il cursore che prendi (⌥ = morbido)")
+    }
+    @objc func groupPicked(_ b: NSButton) {
+        let k = b.tag
+        if k < 0 { setBandSelection([]); flash("Nessun gruppo: −1 / +1 dB e il Q valgono per tutte le bande"); return }
+        let g = Set(Self.bandGroups[k].1)
+        setBandSelection(sliders.selected == g ? [] : g)
+        if !sliders.selected.isEmpty { flash("Gruppo \(Self.bandGroups[k].0): trascina uno dei cursori ambra, o usa −1 / +1 dB e il Q") }
+    }
+    func setBandSelection(_ s: Set<Int>) {
+        sliders.selected = s
+        if let lo = s.min(), let hi = s.max() {
+            let f = Presets.bandFreqs
+            graph.selection = (f[lo] / pow(2, 1.0 / 6), f[hi] * pow(2, 1.0 / 6))
+        } else { graph.selection = nil }
+        for b in groupButtons where b.tag >= 0 {
+            let on = !s.isEmpty && s == Set(Self.bandGroups[b.tag].1)
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [.foregroundColor: on ? Theme.amber : Theme.accent, .font: Theme.font(11, on ? .semibold : .regular)])
+        }
+    }
+    func graphRangePicked(_ lo: Double, _ hi: Double) {
+        guard hi > lo else { setBandSelection([]); return }
+        let f = Presets.bandFreqs
+        var s = Set(f.indices.filter { f[$0] >= lo && f[$0] <= hi })
+        if s.isEmpty, let i = f.indices.min(by: { abs(log(f[$0] / sqrt(lo * hi))) < abs(log(f[$1] / sqrt(lo * hi))) }) { s = [i] }
+        setBandSelection(s)
+        flash("Gruppo scelto: \(SlidersView.freqLabel(s.min() ?? 0)) – \(SlidersView.freqLabel(s.max() ?? 0)) Hz (\(s.count) bande). Clic fuori dalla curva per toglierlo")
+    }
+    func graphBandDrag(_ i: Int, _ delta: Double, _ phase: Int) {
+        if phase == 0 { pushUndo(); graphDragBase = cur.gains; return }
+        if phase == 2 { graphDragBase = []; saveState(); return }
+        guard graphDragBase.count == 31 else { return }
+        var w = [Double](repeating: 0, count: 31)
+        if sliders.selected.contains(i) && sliders.selected.count > 1 { for j in sliders.selected { w[j] = 1 } }
+        else {
+            w[i] = 1
+            if sliders.smooth { for (dd, ww) in [(1, 0.5), (2, 0.15)] { if i - dd >= 0 { w[i - dd] = ww }; if i + dd < 31 { w[i + dd] = ww } } }
+        }
+        for j in 0..<31 where w[j] > 0 { cur.gains[j] = max(-12, min(12, ((graphDragBase[j] + delta * w[j]) * 10).rounded() / 10)) }
+        sliders.gains = cur.gains
+        eqc_set_graphic(audio.dsp, cur.gains)
+        refreshCurve()
+    }
+    func graphBandQ(_ i: Int, _ dir: Int) {
+        if cur.dsp.barkOn { flash("Con le Bande Bark il Q lo decide la scala: per cambiarlo spegni Bark (scheda DSP)"); return }
+        let which = sliders.selected.contains(i) && sliders.selected.count > 1 ? sliders.selected : [i]
+        let qs = Self.bandQChoices.map { $0.1 }
+        pushUndo()
+        for j in which {
+            let k = qs.indices.min(by: { abs(qs[$0] - cur.bandQ[j]) < abs(qs[$1] - cur.bandQ[j]) }) ?? 4
+            cur.bandQ[j] = qs[max(0, min(qs.count - 1, k + dir))]
+        }
+        eqc_set_graphic_q(audio.dsp, cur.bandQ); sliders.bandQ = cur.bandQ
+        refreshCurve(); saveState()
+        let q = cur.bandQ[i], name = Self.bandQChoices.first(where: { abs($0.1 - q) < 0.01 })?.0 ?? String(q)
+        flash((which.count > 1 ? "Gruppo (\(which.count) bande)" : "Banda \(SlidersView.freqLabel(i)) Hz") + ": Q " + name + " (rotella su = più stretta)")
     }
     @objc func drawToggled() {
         sliders.drawMode = drawCheck.state == .on
@@ -3421,7 +3502,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         smooth.toolTip = "Ammorbidisce picchi e valli della curva"
         // 0.16.12 sposta tutta la curva delle bande in un colpo
         let downB = textButton("−1 dB", Theme.accent, self, #selector(bandsDown)); put(downB, 526, 376, 36, 20)
-        downB.toolTip = "Abbassa tutte le bande di 1 dB (la forma resta uguale). Per sentire lo stesso volume, alza LIVELLO di 1 dB."
+        downB.toolTip = "Abbassa tutte le bande di 1 dB (la forma resta uguale), o solo il gruppo scelto. Per sentire lo stesso volume, alza LIVELLO di 1 dB."
         let upB = textButton("+1 dB", Theme.accent, self, #selector(bandsUp)); put(upB, 562, 376, 36, 20)
         upB.toolTip = "Alza tutte le bande di 1 dB (la forma resta uguale)."
         let undoB = textButton("Annulla", Theme.accent, self, #selector(undoEQ)); put(undoB, 600, 376, 58, 20)
@@ -3452,7 +3533,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if end { self.saveState() }
         }
         put(pointsView, 32, 404, 768, 214)
-        sliderOnly = [bandsPopup, qPopup, drawCheck, smooth, downB, upB, sliders]
+        // 0.18.0 riga sopra i cursori: Singolo/Morbido e i gruppi
+        smoothSeg.controlSize = .small; smoothSeg.font = Theme.font(11, .regular)
+        smoothSeg.target = self; smoothSeg.action = #selector(smoothPicked(_:))
+        sliders.smooth = d.bool(forKey: "bandsSmooth"); smoothSeg.selectedSegment = sliders.smooth ? 1 : 0
+        smoothSeg.toolTip = "Singolo: si muove solo il cursore che prendi. Morbido: i vicini lo seguono un po'. Con ⌥ fai il contrario."
+        put(smoothSeg, 32, 402, 128, 20)
+        let gl = label("Gruppo:", 11, Theme.dim); put(gl, 172, 404, 56, 16)
+        for (k, g) in Self.bandGroups.enumerated() {
+            let b = textButton(g.0, Theme.accent, self, #selector(groupPicked(_:))); b.tag = k
+            b.toolTip = "Sceglie le bande \(SlidersView.freqLabel(g.1.lowerBound))–\(SlidersView.freqLabel(g.1.upperBound)) Hz: poi trascinane una, o usa −1 / +1 dB e il Q. Puoi anche trascinare sul grafico per scegliere, o ⌘-clic sui cursori."
+            put(b, 226 + CGFloat(k) * 70, 404, 66, 16); groupButtons.append(b)
+        }
+        let noneB = textButton("Nessuno", Theme.accent, self, #selector(groupPicked(_:))); noneB.tag = -1
+        put(noneB, 226 + 4 * 70, 404, 66, 16); groupButtons.append(noneB)
+        let gh = label("sul grafico: trascina la curva · rotella = Q", 10, Theme.dim); put(gh, 580, 405, 220, 14)
+        sliders.onSelect = { [weak self] s in self?.setBandSelection(s) }
+        graph.onSelectRange = { [weak self] lo, hi in self?.graphRangePicked(lo, hi) }
+        graph.onBandDrag = { [weak self] i, dlt, ph in self?.graphBandDrag(i, dlt, ph) }
+        graph.onBandQ = { [weak self] i, dir in self?.graphBandQ(i, dir) }
+        sliderOnly = [bandsPopup, qPopup, drawCheck, smooth, downB, upB, sliders, smoothSeg, gl, gh] + groupButtons
         pointsOnly = [pointsView, flatB, pointsMore]
         sliders.onChange = { [weak self] i, g in
             guard let self = self else { return }
@@ -3461,9 +3561,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.refreshCurve()
         }
         sliders.onEnd = { [weak self] in self?.saveState() }
-        put(sliders, 32, 404, 768, 214)
+        put(sliders, 32, 426, 768, 192)
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
-        bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, undoB, redoB, modeSeg, bandsNote] + pointsOnly
+        bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, undoB, redoB, modeSeg, bandsNote, smoothSeg, gl, gh] + groupButtons + pointsOnly
         sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }

@@ -125,6 +125,16 @@ final class GraphView: FlippedView {
     var caption = "somma di tutto"
     /// 0.16.11 la parte di DAC, Palette e Analogico (gia' compresa nella curva): tratteggio ambra
     var colorResp: [Double] = [] { didSet { needsDisplay = true } }
+    /// 0.18.0 Bande + profilo cuffia da soli: tratteggio grigio (blu = grigio + arancione + DSP, Filtri, Impianto)
+    var eqResp: [Double] = [] { didSet { needsDisplay = true } }
+    /// 0.18.0 ritocco sul grafico (solo la curva principale, modo Cursori): trascina la curva, rotella = Q, trascina altrove = scegli un gruppo
+    var interactive = false
+    var bandFreqs: [Double] = []
+    var onBandDrag: ((Int, Double, Int) -> Void)?   // banda, dB rispetto all'inizio, fase: 0 inizio, 1 movimento, 2 fine
+    var onBandQ: ((Int, Int) -> Void)?              // banda, +1 piu' stretta / -1 piu' larga
+    var onSelectRange: ((Double, Double) -> Void)?  // da Hz a Hz (0, 0 = togli la scelta)
+    var selection: (Double, Double)? { didSet { needsDisplay = true } }
+    private var dragBand = -1, dragStartY: CGFloat = 0, selStart: Double = 0, selNow: Double = 0, selecting = false
     var dimmed = false { didSet { needsDisplay = true } }
     var softSpectrum = false
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
@@ -134,6 +144,53 @@ final class GraphView: FlippedView {
     static let orange = Theme.c(232, 132, 42)
 
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
+    private func fAt(_ px: CGFloat) -> Double { Axis.f(Double(max(0, min(1, (px - 20) / max(1, bounds.width - 40))))) }
+    private func nearestBand(_ f: Double) -> Int {
+        guard !bandFreqs.isEmpty else { return -1 }
+        var best = 0
+        for (i, b) in bandFreqs.enumerated() where abs(log(b / f)) < abs(log(bandFreqs[best] / f)) { best = i }
+        return best
+    }
+    private func respAt(_ px: CGFloat) -> Double? {
+        guard response.count == freqs.count, response.count > 1 else { return nil }
+        let t = Double(max(0, min(1, (px - 20) / max(1, bounds.width - 40))))
+        return response[max(0, min(response.count - 1, Int((t * Double(response.count - 1)).rounded())))]
+    }
+    override func mouseDown(with e: NSEvent) {
+        guard interactive else { super.mouseDown(with: e); return }
+        let p = convert(e.locationInWindow, from: nil)
+        if let r = respAt(p.x), abs(y(max(-low - 1, min(range + 1, r))) - p.y) < 14 {
+            dragBand = nearestBand(fAt(p.x)); dragStartY = p.y
+            if dragBand >= 0 { onBandDrag?(dragBand, 0, 0) }
+        } else {
+            dragBand = -1; selecting = true; selStart = fAt(p.x); selNow = selStart
+        }
+    }
+    override func mouseDragged(with e: NSEvent) {
+        guard interactive else { return }
+        let p = convert(e.locationInWindow, from: nil)
+        if dragBand >= 0 {
+            let dbPerPx = (range + low) / Double(max(1, bounds.height - 30))
+            let d = (Double(dragStartY - p.y) * dbPerPx * 2).rounded() / 2
+            onBandDrag?(dragBand, d, 1)
+        } else if selecting {
+            selNow = fAt(p.x); selection = (min(selStart, selNow), max(selStart, selNow))
+        }
+    }
+    override func mouseUp(with e: NSEvent) {
+        guard interactive else { return }
+        if dragBand >= 0 { onBandDrag?(dragBand, 0, 2); dragBand = -1; return }
+        if selecting {
+            selecting = false
+            if abs(x(selNow) - x(selStart)) > 6 { onSelectRange?(min(selStart, selNow), max(selStart, selNow)) }
+            else { selection = nil; onSelectRange?(0, 0) }
+        }
+    }
+    override func scrollWheel(with e: NSEvent) {
+        guard interactive, abs(e.scrollingDeltaY) > 0.5 else { super.scrollWheel(with: e); return }
+        let i = nearestBand(fAt(convert(e.locationInWindow, from: nil).x))
+        if i >= 0 { onBandQ?(i, e.scrollingDeltaY > 0 ? 1 : -1) }
+    }
     private func y(_ g: Double) -> CGFloat {
         let h = bounds.height - 30, top = 15.0
         return CGFloat(top) + CGFloat(range - g) * h / CGFloat(range + low)
@@ -189,6 +246,21 @@ final class GraphView: FlippedView {
             Theme.draw("spettro in tempo reale · \(specLabel)", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
         }
         guard response.count == freqs.count else { return }
+        if let s = selection, s.1 > s.0 {   // 0.18.0 gruppo scelto: fascia ambra
+            Theme.amber.withAlphaComponent(0.12).setFill()
+            NSRect(x: x(s.0), y: 10, width: max(2, x(s.1) - x(s.0)), height: bounds.height - 30).fill()
+        }
+        var legend: [String] = []
+        if eqResp.count == freqs.count && eqResp.contains(where: { abs($0) >= 0.1 }) {   // 0.18.0 Bande + cuffia
+            let gp = NSBezierPath()
+            for (i, f) in freqs.enumerated() {
+                let pt = NSPoint(x: x(f), y: y(max(-low - 1, min(range + 1, eqResp[i]))))
+                i == 0 ? gp.move(to: pt) : gp.line(to: pt)
+            }
+            gp.lineWidth = 1.2; gp.setLineDash([2, 3], count: 2, phase: 0)
+            (Theme.dark ? Theme.c(170, 174, 182) : Theme.c(110, 106, 98)).setStroke(); gp.stroke()
+            legend.append("grigio: Bande + cuffia")
+        }
         if colorResp.count == freqs.count && colorResp.contains(where: { abs($0) >= 0.1 }) {
             let cp = NSBezierPath()
             for (i, f) in freqs.enumerated() {
@@ -197,7 +269,10 @@ final class GraphView: FlippedView {
             }
             cp.lineWidth = 1.2; cp.setLineDash([5, 3], count: 2, phase: 0)
             (dimmed ? Theme.dim : Theme.amber).setStroke(); cp.stroke()
-            Theme.draw("tratteggio arancione: la parte di DAC, Palette e Analogico (già dentro la curva blu)", at: NSPoint(x: 24, y: 30), size: 9, align: .left)
+            legend.append("arancione: DAC, Palette, Analogico")
+        }
+        if !legend.isEmpty {
+            Theme.draw("blu: tutto insieme · " + legend.joined(separator: " · ") + (legend.count == 2 ? " (blu = grigio + arancione + DSP e Filtri)" : ""), at: NSPoint(x: 24, y: 30), size: 9, align: .left)
         }
         let path = NSBezierPath()
         for (i, f) in freqs.enumerated() {
@@ -239,6 +314,11 @@ final class SlidersView: FlippedView {
     var onLabelClick: ((Int, NSPoint) -> Void)?
     var onBegin: (() -> Void)?
     var drawMode = false
+    /// 0.18.0 Singolo (predefinito): si muove solo il cursore che prendi. Morbido: i vicini lo seguono un po'. ⌥ fa il contrario
+    var smooth = false
+    /// 0.18.0 gruppo scelto (indici 0..30): ⌘-clic su un cursore lo aggiunge o lo toglie; trascinarne uno muove tutto il gruppo
+    var selected: Set<Int> = [] { didSet { needsDisplay = true } }
+    var onSelect: ((Set<Int>) -> Void)?
     private var lastDraw: (Int, Double)?
     var bandQ = [Double](repeating: 2.0, count: 31) { didSet { needsDisplay = true } }
     static let isoLabels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
@@ -275,9 +355,10 @@ final class SlidersView: FlippedView {
             Theme.line.setFill()
             NSRect(x: x - 1, y: top, width: 2, height: bottom - top).fill()
             let yy = y(gains[i])
-            Theme.accent.setFill()
+            let sel = selected.contains(i)
+            (sel ? Theme.amber : Theme.accent).setFill()
             NSRect(x: x - 1, y: min(mid, yy), width: 2, height: abs(yy - mid)).fill()
-            (k == active ? Theme.text : Theme.alu).setFill()
+            (k == active ? Theme.text : sel ? Theme.amber : Theme.alu).setFill()
             let r: CGFloat = n < 31 ? 6 : 5
             NSBezierPath(ovalIn: NSRect(x: x - r, y: yy - r, width: 2 * r, height: 2 * r)).fill()
             let qDiff = abs(bandQ[i] - 2.0) > 0.01 && bandQ.contains { abs($0 - bandQ[i]) > 0.01 }
@@ -324,8 +405,10 @@ final class SlidersView: FlippedView {
     }
     private func set(_ k: Int, _ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        let single = e.modifierFlags.contains(.option)
-        let step = single ? 0.1 : 0.5
+        let opt = e.modifierFlags.contains(.option)
+        let single = smooth ? opt : !opt
+        let step = opt ? 0.1 : 0.5
+        let group = selected.contains(visible[k]) && selected.count > 1
         var g = Double(((bottom + top) / 2 - p.y) / (bottom - top) * 24)
         g = max(-12, min(12, (g / step).rounded() * step))
         if base.count != n { base = visible.map { gains[$0] } }
@@ -333,7 +416,7 @@ final class SlidersView: FlippedView {
         var vals = visible.map { gains[$0] }
         for j in 0..<n {
             let d = abs(j - k)
-            let w = single ? (d == 0 ? 1 : 0) : (d < spread.count ? spread[d] : 0)
+            let w = group ? (selected.contains(visible[j]) ? 1 : 0) : single ? (d == 0 ? 1 : 0) : (d < spread.count ? spread[d] : 0)
             guard w > 0 else { continue }
             vals[j] = max(-12, min(12, ((base[j] + delta * w) * 10).rounded() / 10))
         }
@@ -343,6 +426,11 @@ final class SlidersView: FlippedView {
         let pt = convert(e.locationInWindow, from: nil)
         let k = slot(at: pt)
         if pt.y > bottom + 6 { onLabelClick?(visible[k], NSPoint(x: cx(k), y: bounds.height)); return }
+        if e.modifierFlags.contains(.command) {   // 0.18.0 scegli il gruppo
+            let i = visible[k]
+            if selected.contains(i) { selected.remove(i) } else { selected.insert(i) }
+            onSelect?(selected); return
+        }
         onBegin?()
         if drawMode { active = k; lastDraw = nil; paint(pt); return }
         active = k
@@ -375,7 +463,10 @@ final class SlidersView: FlippedView {
         guard abs(e.scrollingDeltaY) > 0.5 else { return }
         if e.phase == .began || e.phase == [] { onBegin?() }
         var v = visible.map { gains[$0] }
-        v[k] = max(-12, min(12, v[k] + (e.scrollingDeltaY > 0 ? 0.5 : -0.5)))
+        let st = e.scrollingDeltaY > 0 ? 0.5 : -0.5
+        if selected.contains(visible[k]) && selected.count > 1 {   // 0.18.0 tutto il gruppo
+            for j in 0..<n where selected.contains(visible[j]) { v[j] = max(-12, min(12, v[j] + st)) }
+        } else { v[k] = max(-12, min(12, v[k] + st)) }
         publish(v); onEnd?()
     }
 }
@@ -387,6 +478,24 @@ final class DialView: FlippedView {
     var live: Double? = nil { didSet { if let a = live, let b = oldValue, abs(a - b) < 0.05 { return }; needsDisplay = true } }
     let minV = -24.0, maxV = 12.0
     var onChange: ((Double) -> Void)?
+    /// 0.18.0 frecce curve a LED blu: -1 il volume automatico sta abbassando, +1 sta alzando. Restano accese un attimo e si spengono piano
+    func turned(_ dir: Int) {
+        guard dir != 0 else { return }
+        turnDir = dir; turnAt = Date()
+        if turnTimer == nil {
+            turnTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] t in
+                guard let self = self else { t.invalidate(); return }
+                self.needsDisplay = true
+                if Date().timeIntervalSince(self.turnAt) > 2.2 { t.invalidate(); self.turnTimer = nil; self.turnDir = 0 }
+            }
+        }
+        needsDisplay = true
+    }
+    private var turnDir = 0, turnAt = Date.distantPast, turnTimer: Timer?
+    private var turnGlow: Double {
+        let s = Date().timeIntervalSince(turnAt)
+        return s < 1.4 ? 1 : max(0, 1 - (s - 1.4) / 0.8)
+    }
     private var startY: CGFloat = 0, startV = 0.0
 
     /// Manopola da impianto hi-fi: alluminio spazzolato, tacche ogni dB con i numeri ogni 6, indice luminoso.
@@ -450,6 +559,25 @@ final class DialView: FlippedView {
             let dp = pt(la, r + 3)
             Theme.amber.setFill(); NSBezierPath(ovalIn: NSRect(x: dp.x - 4, y: dp.y - 4, width: 8, height: 8)).fill()
             NSGraphicsContext.restoreGraphicsState()
+        }
+        // 0.18.0 frecce curve sul bordo della manopola: sinistra = abbassa, destra = alza (LED blu quando lavora)
+        do {
+            let R = r - 9, g = turnGlow
+            func arrow(_ a0: Double, _ a1: Double, _ headAt: Double, _ dirSign: Double, _ lit: Double) {
+                let col = lit > 0.01 ? Theme.accent.withAlphaComponent(CGFloat(0.25 + 0.75 * lit)) : (Theme.dark ? Theme.c(70, 74, 82) : Theme.c(170, 166, 158)).withAlphaComponent(0.45)
+                NSGraphicsContext.saveGraphicsState()
+                if lit > 0.01 { let sh = NSShadow(); sh.shadowColor = Theme.accent.withAlphaComponent(CGFloat(lit)); sh.shadowBlurRadius = 6; sh.shadowOffset = .zero; sh.set() }
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: c, radius: R, startAngle: CGFloat(a0), endAngle: CGFloat(a1))
+                arc.lineWidth = 2.5; arc.lineCapStyle = .round
+                col.setStroke(); arc.stroke()
+                let ha = headAt * .pi / 180, tip = pt(ha + dirSign * 9 * .pi / 180, R)
+                let head = NSBezierPath(); head.move(to: tip); head.line(to: pt(ha, R - 4.5)); head.line(to: pt(ha, R + 4.5)); head.close()
+                col.setFill(); head.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            arrow(168, 212, 168, -1, turnDir < 0 ? g : 0)   // sinistra: gira all'indietro
+            arrow(328, 372, 372, 1, turnDir > 0 ? g : 0)    // destra: gira in avanti
         }
         // valore al centro
         let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
