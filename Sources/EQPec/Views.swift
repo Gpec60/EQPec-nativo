@@ -588,10 +588,20 @@ final class DialView: FlippedView {
             arrow(328, 372, 372, 1, turnDir > 0 ? g : 0)    // destra: gira in avanti
         }
         // valore al centro
-        let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
+        // 0.18.1 al centro il livello che esce davvero (si muove con la musica); sotto, piccolo, quello scelto con la manopola
+        func txt(_ v: Double) -> String {
+            let s = abs(v) < 0.05 ? "0.0" : String(format: "%.1f", v).replacingOccurrences(of: "-", with: "−")
+            return (v > 0.05 ? "+" + s : s).replacingOccurrences(of: ".", with: ",")
+        }
         let ink = Theme.dark ? Theme.c(235, 237, 240) : Theme.c(40, 38, 34)
-        Theme.draw(value > 0.05 ? "+" + s : s, at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)
-        Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 15), size: 9, color: Theme.dark ? Theme.c(170, 174, 182) : Theme.c(110, 106, 98))
+        let sub2 = Theme.dark ? Theme.c(170, 174, 182) : Theme.c(110, 106, 98)
+        if let lv = live, abs(lv - value) >= 0.05 {
+            Theme.draw(txt(lv), at: NSPoint(x: c.x, y: c.y - 5), size: 20, color: ink, weight: .light)
+            Theme.draw("dB · scelto " + txt(value), at: NSPoint(x: c.x, y: c.y + 14), size: 8.5, color: sub2)
+        } else {
+            Theme.draw(txt(value), at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)
+            Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 15), size: 9, color: sub2)
+        }
     }
     private func set(_ v: Double) {
         let nv = max(minV, min(maxV, (v * 10).rounded() / 10))

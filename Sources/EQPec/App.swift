@@ -404,7 +404,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             d.set(true, forKey: "dacOn"); d.set(4.0, forKey: "pal1"); d.set(3.0, forKey: "pal5"); DACPanel.shared.supRefresh()
             applySetup(); refreshCurve()
             showTab(0); setBandSelection(Set(0...11))
-            dial.turned(1)
+            dial.turned(1); dial.value = -2; dial.live = -5.3
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             overlaps(window.contentView!, "finestra")
             var cut: [String] = []; cutTexts(in: window.contentView!, &cut); report += cut.map { "bande: \($0)" }
