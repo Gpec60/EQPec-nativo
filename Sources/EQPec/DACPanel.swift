@@ -276,6 +276,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             b.state = d.bool(forKey: key) ? .on : .off
             b.identifier = NSUserInterfaceItemIdentifier(key)
             place(b, into, x, top, W - x - 12, 22)
+            b.sizeToFit(); b.frame.origin.y = H - top - b.frame.height - (22 - b.frame.height) / 2   // 0.18.0 larga quanto la scritta: non copre i controlli accanto
             checks[key] = b
             mark(key, into, max(0, x - 12), top + 1)
         }
@@ -306,7 +307,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         slider("Scena", "timScena", 0, 4, 0.1, "%.1f", tTim, 154)
         button("Legno su legno", #selector(legno), tTim, 134, 186, 150)
         note("Colore = seconda armonica (timbro). Attacco = colpi più netti. Aria = brillantezza sopra 7 kHz. Scena = stereo più largo e profondo.", tTim, 222, 44)
-        check("Lascia decidere il Consigliere (Palette e Scena, solo regolazioni pulite)", "aiTimbre", tTim, 12, 270)
+        check("Lascia decidere il Consigliere (Palette e Scena)", "aiTimbre", tTim, 12, 270)
         aiLabel.font = NSFont.systemFont(ofSize: 11); aiLabel.textColor = .systemBlue
         aiLabel.stringValue = aiOn ? "Il Consigliere sta ascoltando…" : ""
         place(aiLabel, tTim, 30, 294, W - 42, 30)

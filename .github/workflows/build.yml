@@ -1,6 +1,7 @@
 name: build
 on:
   push:
+    branches-ignore: [foto-ci]
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,6 +20,12 @@ jobs:
         run: |
           dist/EQPec.app/Contents/MacOS/EQPec --snapshot018 "$PWD/dist/foto" || true
           cat dist/foto/controllo.txt || true
+      - name: Foto sul ramo foto-ci (per controllarle)
+        continue-on-error: true
+        run: |
+          cd dist/foto
+          git init -q && git checkout -q -b foto-ci && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "foto $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" foto-ci
       - uses: actions/upload-artifact@v4
         with:
           name: foto

@@ -34,6 +34,9 @@ final class Supervisor: NSObject, NSWindowDelegate {
                                 "Palette": "i 6 controlli larghi, corregge il disco",
                                 "Nastro": "saturazione dolce del nastro",
                                 "Analogico": "Pultec e Baxandall, piccoli tocchi"]
+    static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "funzioni pulite, mai compressione", "DAC": "tutto il DAC",
+                                "Timbro": "colore, aria, scena", "Armoniche": "pari o dispari, quante", "Palette": "6 controlli larghi",
+                                "Nastro": "saturazione dolce", "Analogico": "Pultec e Baxandall"]
     private let d = UserDefaults.standard
 
     var on: Bool { d.bool(forKey: "supOn") }
@@ -162,7 +165,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
             b.target = self; b.action = #selector(modePicked(_:))
             b.toolTip = Self.scenarioNotes[s]
             place(b, 108, top, 160, 26)
-            let n = NSTextField(labelWithString: Self.scenarioNotes[s] ?? "")
+            let n = NSTextField(labelWithString: Self.scenarioShort[s] ?? "")
             n.font = NSFont.systemFont(ofSize: 10); n.textColor = .secondaryLabelColor; n.lineBreakMode = .byTruncatingTail
             n.toolTip = Self.scenarioNotes[s]
             place(n, 274, top + 6, w - 290, 16)
