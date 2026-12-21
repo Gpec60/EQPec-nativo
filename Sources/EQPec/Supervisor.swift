@@ -391,7 +391,10 @@ extension AppController {
         // dinamica: se EQPec schiaccia, il Supervisore si ritira un passo alla volta
         let lost = supRecentLoss()
         if lost >= 2.0 && supTicks - supBackoffAt >= 60 {
-            if supBackoff < 3 {
+            if limRed > 0.5 && supBoostScale > 0.35 {   // 0.18.1 comprime il limitatore: prima giu' i rialzi di filtri e Palette
+                supBoostScale = max(0.3, supBoostScale * 0.7); supBackoffAt = supTicks
+                sup.log(commaNum(String(format: "la dinamica scende di %.1f dB e il limitatore lavora: abbasso i rialzi di filtri e Palette (%d%%)", lost, Int(supBoostScale * 100))))
+            } else if supBackoff < 3 {
                 supBackoff += 1; supBackoffAt = supTicks
                 sup.log(String(format: "la dinamica scende di %.1f dB: ", lost) + ["", "tolgo il nastro", "tolgo armoniche e colore", "tolgo le funzioni DSP"][supBackoff])
             } else if limRed > 1 {
@@ -473,6 +476,7 @@ extension AppController {
                 if d.double(forKey: "tapeDrive") > 0.25 { ramp("tapeDrive", 0.2, 0.1) } else { set["tapeOn"] = false }
             }
         }
+        supRamping = Set(set.keys.compactMap { supScenario(ofKey: $0) })   // 0.18.1
         if !set.isEmpty { DACPanel.shared.supSet(set) }
 
         // cosa sta facendo, in parole
@@ -488,7 +492,7 @@ extension AppController {
         let ht = d.integer(forKey: "harmType")
         if ht > 0 { parts.append(String(format: "Armoniche %@ %.1f", ["", "pari", "dispari", "miste"][min(3, ht)], d.double(forKey: "harmAmount"))) }
         if d.bool(forKey: "tapeOn") { parts.append(String(format: "Nastro %@ %.1f", d.integer(forKey: "tapeSpeed") == 0 ? "15 ips" : "30 ips", d.double(forKey: "tapeDrive"))) }
-        if advAuto { parts.append("Filtri del Consigliere " + advTotal()) }
+        if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? "Filtri: nessuno serve" : "Filtri: " + l.joined(separator: "; ")) }
         if advDSP && !advOwned.isEmpty { parts.append("DSP: " + advOwned.sorted().joined(separator: ", ")) }
         let dyn = drIn > 0 ? String(format: " · dinamica: %@", lost >= 2.0 ? String(format: "scende %.1f dB", lost) : "intatta") : ""
         sup.status(hears: "Sento: \(Advisor.sceneNames[supScene]) (\(r.why.isEmpty ? "dal suono" : r.why))" + dyn,
@@ -509,6 +513,24 @@ extension AppController {
 
 // ---------- 0.18.0 rapporto, segni «S» e giudizio critico ----------
 extension AppController {
+    /// 0.18.1 un filtro del Consigliere a parole: zona, tipo, frequenza, dB e cosa fa
+    func advFilterLine(_ u: UserFilter) -> String {
+        let f = u.freq
+        let zone = f < 120 ? "Bassi profondi" : f < 300 ? "Bassi" : f < 800 ? "Calore" : f < 2500 ? "Medi" : f < 5000 ? "Voci" : f < 9000 ? "Sibilanti" : "Aria"
+        let t = ["campana", "scaffale bassi", "scaffale alti", "passa-alto", "passa-basso", "taglio stretto"][max(0, min(5, u.type))]   // 0.18.1 tutto in italiano
+        if !u.hasGain { return "\(zone) · \(t) \(DSPPanel.hz(f))" }
+        let up = u.gain > 0
+        let eff: String
+        switch zone {
+        case "Bassi profondi", "Bassi": eff = up ? "più corpo" : "più asciutti"
+        case "Calore": eff = up ? "più caldo" : "meno impastato"
+        case "Medi", "Voci": eff = up ? "più avanti" : "meno duro"
+        case "Sibilanti": eff = up ? "più dettaglio" : "meno taglienti"
+        default: eff = up ? "più aria" : "alti più morbidi"
+        }
+        return commaNum(String(format: "%@ · %@ %@ %+.1f dB (%@)", zone, t, DSPPanel.hz(f), u.gain, eff))
+    }
+    var advActive: [UserFilter] { cur.advisor.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) } }
     static let supScenarioKeys: [String: [String]] = [
         "DAC": ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacConv", "dacShape"],
         "Timbro": ["timOn", "timColore", "timAria", "timScena", "timAttacco"],
@@ -592,8 +614,10 @@ extension AppController {
 
         var items: [(Int, String, String)] = []
         var verdict: [String: Int] = [:]
-        func say(_ s: String, _ lv: Int, _ t: String) {
+        func say(_ s: String, _ lv0: Int, _ t0: String) {
             let who = sup.active(s) ? "Supervisore" : "tuo"
+            var lv = lv0, t = t0
+            if sup.active(s) && supRamping.contains(s) && (lv == 2 || lv == -1) { lv = 9; t = "sto ancora regolando, lo giudico quando arriva (" + t0 + ")" }
             items.append((lv, s, t + " [\(who)\(supAge(s))]")); verdict[s] = lv
         }
         let pc = { (v: Double) -> String in String(format: v < 0.1 ? "%.2f" : "%.1f", v).replacingOccurrences(of: ".", with: ",") + "%" }
@@ -650,11 +674,13 @@ extension AppController {
         }
         // Filtri del Consigliere
         if supModuleOn("Filtri") {
-            let g = cur.advisor.filter { $0.enabled && $0.hasGain }.map { $0.gain }
-            let mx = g.map { abs($0) }.max() ?? 0
-            if mx > 4 { say("Filtri", 2, String(format: "un filtro sposta %.1f dB: troppo, controlla che il disco non sia già così di suo.", mx)) }
-            else if mx < 0.5 { say("Filtri", -1, "correzioni minime: il disco è già equilibrato.") }
-            else { say("Filtri", 0, "correzioni " + advTotal() + ".") }
+            let act = advActive
+            let worst = act.filter { $0.hasGain }.max { abs($0.gain) < abs($1.gain) }
+            let mx = abs(worst?.gain ?? 0)
+            let list = act.map { advFilterLine($0) }.joined(separator: "; ")
+            if let w = worst, mx > supFilterCap + 0.05 { say("Filtri", 2, advFilterLine(w) + ": troppo, il disco forse è così di suo." + (sup.active("Filtri") ? " Lo riporto entro " + commaNum(String(format: "%.1f", supFilterCap)) + " dB." : "") + " Tutti: " + list + ".") }
+            else if mx < 0.5 { say("Filtri", -1, "correzioni minime: il disco è già equilibrato. " + list) }
+            else { say("Filtri", 0, list + ".") }
         }
         // DSP
         if supModuleOn("DSP") { say("DSP", 0, advOwned.sorted().joined(separator: ", ") + ": funzioni pulite, niente compressione.") }
@@ -668,13 +694,28 @@ extension AppController {
             else if added < 1 { parts.append("colore leggero (suoni aggiunti \(pc(added)), non si sentono come sporco)") }
             else { parts.append("troppe aggiunte (\(pc(added))): si sente sporco"); bad += 1 }
         }
+        // 0.18.1 bassi e alti giudicati insieme al disco: alzare i bassi di un disco che ne ha pochi e' giusto, gonfiarli a uno che ne ha gia' e' troppo
         let b = supBass ?? 0, t = supTreb ?? 0
-        if b > 3 { parts.append(String(format: "bassi gonfi (%+.1f dB rispetto al disco)", b)); bad += 1 }
-        else if b < -3 { parts.append(String(format: "bassi magri (%+.1f dB)", b)); bad += 1 }
-        else if abs(b) >= 1 { parts.append(String(format: b > 0 ? "bassi più pieni (%+.1f dB)" : "bassi più asciutti (%+.1f dB)", b)) }
-        if t > 3 { parts.append(String(format: "alti troppo avanti (%+.1f dB), rischio fatica", t)); bad += 1 }
-        else if t < -3 { parts.append(String(format: "alti spenti (%+.1f dB)", t)); bad += 1 }
-        else if abs(t) >= 1 { parts.append(String(format: t > 0 ? "più aria (%+.1f dB)" : "alti più dolci (%+.1f dB)", t)) }
+        let dB = r.dev["bass"] ?? 0, dA = r.dev["air"] ?? 0
+        func disc(_ d: Double, _ what: String) -> String { abs(d) < 1.5 ? "il disco ha \(what) nella norma" : String(format: d < 0 ? "il disco ha %@ sotto il tipico (%+.1f dB)" : "il disco ha già %@ sopra il tipico (%+.1f dB)", what, d) }
+        if b >= 1 {
+            let over = b > 3 && dB > -1.5, comp = dB <= -1.5 && b <= -dB + 1.5
+            parts.append(String(format: "bassi più pieni (%+.1f dB): ", b) + disc(dB, "bassi") + (comp ? ", quindi giusto" : over ? ", quindi troppo" : b > -dB + 1.5 && dB < 0 ? ", un po' più del necessario" : ""))
+            if over { bad += 1 }
+        } else if b <= -1 {
+            let over = b < -3 && dB < 1.5
+            parts.append(String(format: "bassi più asciutti (%+.1f dB): ", b) + disc(dB, "bassi") + (dB >= 1.5 ? ", quindi giusto" : over ? ", quindi troppo magri" : ""))
+            if over { bad += 1 }
+        }
+        if t >= 1 {
+            let over = t > 3 && dA > -1.5, comp = dA <= -1.5 && t <= -dA + 1.5
+            parts.append(String(format: "più aria (%+.1f dB): ", t) + disc(dA, "alti") + (comp ? ", quindi giusto" : over ? ", quindi troppo: rischio fatica" : ""))
+            if over { bad += 1 }
+        } else if t <= -1 {
+            let over = t < -3 && dA < 1.5
+            parts.append(String(format: "alti più dolci (%+.1f dB): ", t) + disc(dA, "alti") + (dA >= 1.5 ? ", quindi giusto" : over ? ", quindi spenti" : ""))
+            if over { bad += 1 }
+        }
         if lost >= 1.5 { parts.append(String(format: "dinamica giù di %.1f dB: comprime", lost)); bad += 1 } else { parts.append("dinamica intatta") }
         let exaggerated = verdict.filter { $0.value == 2 }.count
         let verdictAll = bad == 0 && exaggerated == 0 ? "va bene così." : exaggerated > 0 ? "c'è qualcosa che esagera, vedi sotto." : "da correggere."
@@ -685,7 +726,9 @@ extension AppController {
         for (s, lv) in verdict where lv == 2 && sup.active(s) && ["Timbro", "Armoniche", "Nastro", "Analogico"].contains(s) {
             let last = supCorrAt[s] ?? .distantPast
             guard Date().timeIntervalSince(last) > 30 else { continue }
-            let nd = max(0.4, (supDose[s] ?? 1) * 0.75)
+            var floor = 0.4
+            if s == "Armoniche", let pa = Optional(Supervisor.plan(max(0, supScene)).harmAmount), pa > 0 { floor = min(1, 0.35 / pa) }   // 0.18.1 mai sotto lo 0,17%: sotto non serve a niente
+            let nd = max(floor, (supDose[s] ?? 1) * 0.75)
             if nd < (supDose[s] ?? 1) - 0.01 { supDose[s] = nd; supCorrAt[s] = Date(); sup.log("\(s) esagera: lo riduco (\(Int(nd * 100))% del piano)") }
         }
     }

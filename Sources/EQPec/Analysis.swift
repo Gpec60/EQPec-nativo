@@ -66,7 +66,12 @@ final class AnalysisPanel: FlippedView {
     let spec = AnaGraph()
     let map = AnaGraph()
     let summary = label("Fai partire un brano.", 12, Theme.ink)
-    let dynText = label("", 11, Theme.accent)   // 0.16.3 dinamica del brano e dopo EQPec
+    // 0.16.3 dinamica del brano e dopo EQPec · 0.18.1 caratteri sempre della stessa grandezza (non si rimpicciolisce), su una riga sua
+    let dynText: NSTextField = {
+        let t = NSTextField(labelWithString: "")
+        t.font = Theme.font(11, .regular); t.textColor = Theme.accent; t.lineBreakMode = .byTruncatingTail
+        return t
+    }()
     let causes = NSTextField(wrappingLabelWithString: "")
     let slow = SlowText(frame: .zero)   // 0.16.10
     private var slowFeed: Timer?
@@ -120,7 +125,7 @@ final class AnalysisPanel: FlippedView {
         put(spec, 0, 28, 768, 162)
         dynText.alignment = .right
         dynText.toolTip = "Dinamica (DR): differenza fra i picchi e il volume medio dei passaggi forti, misurata a blocchi di 3 s dall'inizio del brano. 14 o più: molto aperto (es. The Nightfly). 10: compresso. 8 o meno: schiacciato. Se il numero dopo EQPec è più basso di quello del brano, EQPec sta comprimendo."
-        put(dynText, 400, 30, 360, 16)
+        put(dynText, 200, 46, 560, 16)   // 0.18.1 un po' piu' in basso, sotto la scritta del grafico, larga
         map.mode = 1; map.note = "Suoni nuovi creati da EQPec, frequenza per frequenza (barra più alta = più vicini al volume della musica) · verde: non si sentono · ambra: appena · rosso: si sentono"
         put(map, 0, 194, 768, 110)
         summary.lineBreakMode = .byTruncatingTail

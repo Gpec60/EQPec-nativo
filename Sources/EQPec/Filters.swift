@@ -11,7 +11,7 @@ struct UserFilter: Codable, Equatable {
     var order = 12           // passa-alto / passa-basso: 12, 24, 48 dB/ottava
     var enabled = true
 
-    static let typeNames = ["Peaking", "Low Shelf", "High Shelf", "Passa-alto", "Passa-basso", "Notch"]
+    static let typeNames = ["Campana", "Scaffale bassi", "Scaffale alti", "Passa-alto", "Passa-basso", "Taglio stretto"]   // 0.18.1 in italiano
     static let typeHelp = ["campana: alza o abbassa una zona", "scaffale: alza o abbassa tutti i bassi", "scaffale: alza o abbassa tutti gli alti",
                            "toglie sotto la frequenza", "toglie sopra la frequenza", "taglio stretto e profondo (risonanze, ronzii)"]
     static let orders = [12, 24, 48]

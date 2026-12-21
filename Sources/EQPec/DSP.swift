@@ -546,6 +546,8 @@ final class DSPPanel: FlippedView {
         "Bilanciamento": .space(0.8), "Allinea canali": .space(0.9), "Mid/Side": .space(0.6)]
     static let liveNames: Set<String> = ["EQ dinamico", "Tetto volume", "Livello intelligente", "Auto-tono", "Segui la musica", "De-esser", "Brillantezza", "Bassi+", "Calore"]
     var liveNote: [String: String] = [:]   // valori che cambiano da soli, davanti alla frase (es. EQ dinamico)
+    /// 0.18.1 chi ha acceso la funzione: "C" Consigliere, "S" Supervisore (titolo colorato e lettera accanto)
+    var owner: [String: String] = [:]
     private var notesV: [Int: NSTextField] = [:]
     private var graphsV: [Int: MiniGraph] = [:]
     private var countLabel: NSTextField?
@@ -644,6 +646,17 @@ final class DSPPanel: FlippedView {
         for (i, r) in rows.enumerated() {
             let (on, v) = r.get(setup)
             toggles[i]?.state = on ? .on : .off
+            if let b = toggles[i] {   // 0.18.1 accesa dal Consigliere o dal Supervisore: si vede subito
+                if let who = owner[r.title], on {
+                    let t = NSMutableAttributedString(string: r.title, attributes: [.font: Theme.font(12, .semibold), .foregroundColor: Theme.accent])
+                    t.append(NSAttributedString(string: "  " + who, attributes: [.font: Theme.font(10, .bold), .foregroundColor: Theme.accent]))
+                    b.attributedTitle = t
+                    b.toolTip = who == "S" ? "Accesa dal Supervisore" : "Accesa dal Consigliere"
+                } else if b.toolTip != nil || b.attributedTitle.string != r.title {
+                    b.attributedTitle = NSAttributedString(string: r.title, attributes: [.font: Theme.font(12, .regular), .foregroundColor: Theme.text])
+                    b.toolTip = nil
+                }
+            }
             sliders[i]?.doubleValue = v
             popups[i]?.selectItem(at: max(0, Int(v)))
             if case .slider(_, _, let fmt) = r.kind { values[i].stringValue = fmt(v) }

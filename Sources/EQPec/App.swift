@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.18.0"
+let appVersion = "0.18.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -87,6 +87,51 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func musicPrev() { musicCommand("previous track") }
     @objc func musicPlayPause() { musicCommand("playpause") }
     @objc func musicNext() { musicCommand("next track") }
+    /// 0.18.1 dal primo brano del disco scelto in Musica (o di quello che suona)
+    @objc func musicAlbumStart() {
+        let src = """
+        tell application "Music"
+            set t to missing value
+            try
+                set s to selection as list
+                if (count of s) > 0 then set t to item 1 of s
+            end try
+            if t is missing value then
+                try
+                    set t to current track
+                end try
+            end if
+            if t is missing value then return "NESSUNO"
+            set a to album of t
+            set aa to album artist of t
+            set best to missing value
+            set bd to 999
+            set bn to 9999
+            repeat with x in (every track of library playlist 1 whose album is a)
+                if aa is "" or album artist of x is aa then
+                    set dn to disc number of x
+                    if dn is 0 then set dn to 1
+                    set tn to track number of x
+                    if dn < bd or (dn = bd and tn < bn) then
+                        set best to contents of x
+                        set bd to dn
+                        set bn to tn
+                    end if
+                end if
+            end repeat
+            if best is missing value then return "FUORI:" & a
+            play best
+            return "OK:" & a
+        end tell
+        """
+        var err: NSDictionary?
+        let res = NSAppleScript(source: src)?.executeAndReturnError(&err).stringValue ?? ""
+        genreTicks = 0
+        if let e = err { Log.write("Musica: inizio disco non riuscito \(e)"); flash("Musica non risponde: serve il permesso Automazione (Preferenze di Sistema › Sicurezza e Privacy › Privacy › Automazione)"); return }
+        if res == "NESSUNO" { flash("In Musica non c'è un disco scelto né un brano che suona") }
+        else if res.hasPrefix("FUORI:") { flash("«\(res.dropFirst(6))» non è nella libreria di Musica: aggiungilo alla libreria (+) e riprova") }
+        else if res.hasPrefix("OK:") { flash("Dall'inizio del disco: «\(res.dropFirst(3))»") }
+    }
 
     @objc func ratePicked(_ s: NSPopUpButton) {
         d.set(s.indexOfSelectedItem, forKey: "rateMode")
@@ -184,6 +229,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supWhy: [String: String] = [:]           // perche'
     var supBass: Double? = nil, supTreb: Double? = nil   // equilibrio misurato (dB rispetto al disco), mediato
     var supCorrAt: [String: Date] = [:]
+    // 0.18.1 rialzi automatici: scala (1 = piena) che scende se la somma supera +6 dB o se il limitatore comprime
+    var supBoostScale = 1.0
+    var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
+    var autoTotalTicks = 0
+    /// rialzo massimo dei filtri del Consigliere: col Supervisore 4 dB, da solo 12 (come prima); tutti e due scalati
+    var supFilterCap: Double { (sup.active("Filtri") ? 4.0 : 12.0) * supBoostScale }
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
     lazy var supButton: NSButton = textButton("Supervisore: spento", Theme.dim, self, #selector(showSupervisor))
@@ -359,6 +410,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var cut: [String] = []; cutTexts(in: window.contentView!, &cut); report += cut.map { "bande: \($0)" }
             shot(window.contentView!, "bande")
             dial.turned(-1); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); shot(dial, "manopola-abbassa")
+            // 0.18.1 scheda DSP con funzioni accese dal Supervisore e dal Consigliere
+            cur.dsp.presOn = true; cur.dsp.presDb = 1; cur.dsp.excOn = true; cur.dsp.exc = 0.2
+            applyDSP(); dspPanel.owner = ["Presenza": "S", "Brillantezza": "C"]; dspPanel.refresh()
+            showTab(1); RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let doc = dspScroll.documentView { overlaps(doc, "dsp"); shot(doc, "dsp") }
+            // 0.18.1 Analisi con la scritta lunga della dinamica
+            showTab(6); analysisPanel.dynText.stringValue = "Dinamica: brano DR 15 → dopo EQPec DR 14 · quasi invariata (l'EQ sposta un po' i picchi)"
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            overlaps(window.contentView!, "analisi"); shot(window.contentView!, "analisi")
+            showTab(0)
             // finestra DAC e Timbro, tutte le schede, con i segni S
             DACPanel.shared.show(beside: window)
             DACPanel.shared.setMarks(Set(["dacFilter", "dacStage", "dacConv", "dacShape", "timColore", "harmAmount", "pal1", "pulLowBoost", "tapeDrive"]))
@@ -473,7 +534,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             applyFilters(); applySetup(); refreshCurve()
             do {   // Consigliere con tre righe di filtri + consiglio: nessuna riga tagliata
                 var r = Advisor.Result(); r.ready = true; r.scene = "Rock / Pop"; r.why = "bassi e alti nella norma"
-                r.lines = ["Low Shelf 150 Hz −2,0 dB: bassi più asciutti", "Peaking 3 kHz +2,5 dB: voci più chiare", "Peaking 7 kHz −1,5 dB: S meno taglienti"]
+                r.lines = ["Scaffale bassi 150 Hz −2,0 dB: bassi più asciutti", "Campana 3 kHz +2,5 dB: voci più chiare", "Campana 7 kHz −1,5 dB: S meno taglienti"]
                 r.hints = ["Consiglio: la catena dei bassi alza già di 3 dB sotto 100 Hz"]; r.measure = "Misura (media 15 s) rispetto al tipico: bassi +3 dB · alti −1 dB"
                 filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: true, scene: 0, from: "Consigliere", total: "da −2,0 dB a +2,5 dB", voice: false)
                 showTab(2); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); shot(window.contentView!, "filtri-righe")
@@ -1054,7 +1115,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         advResult = r
         aiTimbre(r)   // 0.16.0
         if advAuto && advMine && r.ready && r.confident && audio.running && !bypass {
-            let n = Advisor.step(cur.advisor, toward: r.targets, dt: 0.5)
+            var tg = r.targets   // 0.18.1 rialzi entro il tetto (±4 dB col Supervisore) e la somma entro +6 dB
+            let cap = supFilterCap
+            for i in tg.indices where tg[i].hasGain && tg[i].gain > cap { tg[i].gain = (cap * 2).rounded(.down) / 2 }
+            let n = Advisor.step(cur.advisor, toward: tg, dt: 0.5)
             if n != cur.advisor {
                 cur.advisor = n
                 applyFilters(); refreshCurve()
@@ -1069,6 +1133,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         if visible || advAuto { filtersPanel.showAdvisor(r, inUse: cur.advisor, auto: advAuto, scene: advScene, from: cur.advFrom, total: advTotal(), voice: advVoice); showAdvisorDSP() }
         supTick(r)   // 0.17.0
+        autoTotalCheck()   // 0.18.1
+    }
+
+    /// 0.18.1 la somma di tutto non supera +6 dB per colpa degli automatismi: se succede, i rialzi automatici scendono piano
+    func autoTotalCheck() {
+        autoTotalTicks += 1
+        guard autoTotalTicks % 10 == 0, advAuto || sup.on || DACPanel.shared.aiOn else { return }
+        let resp = graph.response, fr = graph.freqs
+        guard resp.count == fr.count, let mi = resp.indices.max(by: { resp[$0] < resp[$1] }) else { return }
+        let peak = resp[mi]
+        if peak > 6 {
+            var f = [fr[mi]], o = [0.0]
+            eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), &f, &o, 1)
+            let pal = graph.colorResp.count == fr.count && (supPaletteActive || DACPanel.shared.aiOn) ? graph.colorResp[mi] : 0
+            let autoPart = (advAuto ? o[0] : 0) + pal
+            if autoPart > 0.5 && supBoostScale > 0.31 {
+                supBoostScale = max(0.3, supBoostScale - 0.1)
+                let msg = String(format: "la somma arriva a %+.1f dB a %@: abbasso i rialzi automatici (%d%%)", peak, DSPPanel.hz(fr[mi]), Int(supBoostScale * 100))
+                Log.write(msg); if sup.on { sup.log(commaNum(msg)) }
+            }
+        } else if peak < 5 && supBoostScale < 1 && autoTotalTicks % 60 == 0 {
+            supBoostScale = min(1, supBoostScale + 0.05)
+        }
     }
 
     // ---- 0.13.0 il Consigliere usa anche il DSP (solo se permesso, solo con Automatico) ----
@@ -1397,7 +1484,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var aiGoal: [String: Double] = [:], aiCand: [String: Double] = [:], aiTrack = ""
     func aiTimbre(_ r: Advisor.Result) {
         let bySup = supPaletteActive   // 0.17.0 col Supervisore: solo la Palette (il Timbro lo guida lui)
-        guard DACPanel.shared.aiOn || bySup, r.ready, r.confident, audio.running, !bypass, powered else { return }
+        guard (DACPanel.shared.aiOn && !sup.on) || bySup, r.ready, r.confident, audio.running, !bypass, powered else { return }   // 0.18.1 un solo capo
         aiTicks += 1
         guard aiTicks % 10 == 0 else { return }   // ogni 5 secondi circa
         if nowPlaying != aiTrack { aiTrack = nowPlaying; aiCand = [:] }   // brano nuovo: si riascolta, ma senza azzerare (niente salti)
@@ -1422,6 +1509,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var want: [String: Double] = ["timColore": 0, "timAttacco": 0, "timAria": 0, "timScena": scena,
                                       "pal1": half(bass), "pal3": half(pres), "pal4": half(sib), "pal5": half(air)]
         if bySup { for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil } }
+        for k in ["pal1", "pal3", "pal4", "pal5"] { if let v = want[k], v > 0 { want[k] = (v * supBoostScale * 2).rounded() / 2 } }   // 0.18.1 somma entro +6 dB
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
@@ -1575,7 +1663,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         else {
             let lost = drIn - drOut
             // 0.16.7 sotto 1 punto: invariata; 1-2,5: l'equalizzazione sposta un po' i picchi (non e' compressione); oltre: comprime
-            let note = bypass ? "" : lost >= 2.5 ? " · EQPec comprime" : lost >= 1 ? " · quasi invariata (l'equalizzazione sposta un po' i picchi)" : lost <= -1 ? " · EQPec apre" : " · invariata"
+            let note = bypass ? "" : lost >= 2.5 ? " · EQPec comprime" : lost >= 1 ? " · quasi invariata (l'EQ sposta un po' i picchi)" : lost <= -1 ? " · EQPec apre" : " · invariata"
             t = String(format: "Dinamica: brano DR %.0f → dopo EQPec DR %.0f", drIn, drOut) + note
         }
         if analysisPanel.dynText.stringValue != t { analysisPanel.dynText.stringValue = t }
@@ -2063,7 +2151,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if levelTotal.stringValue != t { levelTotal.stringValue = t }
         }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
-        for n in advOwned { ln[n] = (supDSPActive ? "S · Supervisore" : "Consigliere") + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere (o dal Supervisore): si vede
+        for n in advOwned { ln[n] = (supDSPActive ? "S · Supervisore" : "C · Consigliere") + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere (o dal Supervisore): si vede
+        var own: [String: String] = [:]; for n in advOwned { own[n] = supDSPActive ? "S" : "C" }   // 0.18.1
+        if own != dspPanel.owner { dspPanel.owner = own; dspPanel.refresh() }
         let protNow = eqc_protect_db(audio.dsp)
         ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto"
             : cur.dsp.ceilingAuto ? (protNow < -0.1 ? "automatico: adesso abbassa " + f(protNow) + " dB" : "automatico: adesso non serve abbassare")
@@ -3572,7 +3662,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 392 + CGFloat(i) * 80, 102, 76, 22)
         }
-        put(trackLabel, 634, 105, 112, 18)
+        put(trackLabel, 634, 105, 94, 18)   // 0.18.1 piu' stretta: c'e' il pulsante dall'inizio del disco
         for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
                                    ("⏭", #selector(musicNext), "Brano successivo (app Musica)")].enumerated() {
             let b = NSButton(title: "", target: self, action: sel)
@@ -3583,6 +3673,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else { b.title = t }
             b.toolTip = tip
             put(b, 748 + CGFloat(i) * 18, 104, 18, 20)
+        }
+        do {   // 0.18.1 dall'inizio del disco
+            let b = NSButton(title: "", target: self, action: #selector(musicAlbumStart))
+            b.isBordered = false
+            if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "backward.end.fill", accessibilityDescription: "Dall'inizio del disco") {
+                b.image = img; b.imagePosition = .imageOnly; b.contentTintColor = Theme.accent
+            } else { b.title = "⏮" }
+            b.toolTip = "Dall'inizio del disco: fa partire il primo brano del disco scelto in Musica (o di quello che suona). Il disco deve essere nella libreria."
+            put(b, 730, 104, 18, 20)
         }
         modeSeg.controlSize = .small; modeSeg.font = Theme.font(11, .regular)
         modeSeg.target = self; modeSeg.action = #selector(bandModePicked(_:))

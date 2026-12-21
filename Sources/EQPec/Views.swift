@@ -490,7 +490,7 @@ final class DialView: FlippedView {
             turnTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] t in
                 guard let self = self else { t.invalidate(); return }
                 self.needsDisplay = true
-                if Date().timeIntervalSince(self.turnAt) > 2.2 { t.invalidate(); self.turnTimer = nil; self.turnDir = 0 }
+                if Date().timeIntervalSince(self.turnAt) > 13.5 { t.invalidate(); self.turnTimer = nil; self.turnDir = 0 }
             }
         }
         needsDisplay = true
@@ -498,7 +498,8 @@ final class DialView: FlippedView {
     private var turnDir = 0, turnAt = Date.distantPast, turnTimer: Timer?
     private var turnGlow: Double {
         let s = Date().timeIntervalSince(turnAt)
-        return s < 1.4 ? 1 : max(0, 1 - (s - 1.4) / 0.8)
+        // 0.18.1 accesa per tutto il tempo in cui il volume automatico lavora (un passo ogni 2-10 s), poi si spegne piano
+        return s < 12 ? 1 : max(0, 1 - (s - 12) / 1.2)
     }
     private var startY: CGFloat = 0, startV = 0.0
 
@@ -568,15 +569,18 @@ final class DialView: FlippedView {
         do {
             let R = r - 9, g = turnGlow
             func arrow(_ a0: Double, _ a1: Double, _ headAt: Double, _ dirSign: Double, _ lit: Double) {
-                let col = lit > 0.01 ? Theme.accent.withAlphaComponent(CGFloat(0.25 + 0.75 * lit)) : (Theme.dark ? Theme.c(70, 74, 82) : Theme.c(170, 166, 158)).withAlphaComponent(0.45)
+                // 0.18.1 LED blu vero: piu' spessa, colore pieno, alone forte (anche sul metallo chiaro)
+                let led = NSColor(calibratedRed: 0.18, green: 0.55, blue: 1.0, alpha: 1)
+                let col = lit > 0.01 ? led.withAlphaComponent(CGFloat(0.35 + 0.65 * lit)) : (Theme.dark ? Theme.c(70, 74, 82) : Theme.c(170, 166, 158)).withAlphaComponent(0.4)
                 NSGraphicsContext.saveGraphicsState()
-                if lit > 0.01 { let sh = NSShadow(); sh.shadowColor = Theme.accent.withAlphaComponent(CGFloat(lit)); sh.shadowBlurRadius = 6; sh.shadowOffset = .zero; sh.set() }
+                if lit > 0.01 { let sh = NSShadow(); sh.shadowColor = led.withAlphaComponent(CGFloat(lit)); sh.shadowBlurRadius = 10; sh.shadowOffset = .zero; sh.set() }
                 let arc = NSBezierPath()
                 arc.appendArc(withCenter: c, radius: R, startAngle: CGFloat(a0), endAngle: CGFloat(a1))
-                arc.lineWidth = 2.5; arc.lineCapStyle = .round
+                arc.lineWidth = 4; arc.lineCapStyle = .round
+                if lit > 0.01 { Theme.c(10, 20, 40).withAlphaComponent(0.5).setStroke(); let under = arc.copy() as! NSBezierPath; under.lineWidth = 6; under.stroke() }   // bordo scuro: stacca dal metallo
                 col.setStroke(); arc.stroke()
-                let ha = headAt * .pi / 180, tip = pt(ha + dirSign * 9 * .pi / 180, R)
-                let head = NSBezierPath(); head.move(to: tip); head.line(to: pt(ha, R - 4.5)); head.line(to: pt(ha, R + 4.5)); head.close()
+                let ha = headAt * .pi / 180, tip = pt(ha + dirSign * 13 * .pi / 180, R)
+                let head = NSBezierPath(); head.move(to: tip); head.line(to: pt(ha, R - 6.5)); head.line(to: pt(ha, R + 6.5)); head.close()
                 col.setFill(); head.fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
