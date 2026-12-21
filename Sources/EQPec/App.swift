@@ -319,7 +319,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         supSetup()
         window.center(); window.orderFrontRegardless()
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.snap018Run(dir) }
+    }
+    private func snap018Run(_ dir: String) {
             var report: [String] = []
             func shot(_ v: NSView, _ name: String) {
                 v.layoutSubtreeIfNeeded(); v.display()
@@ -340,10 +342,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 } }
                 for c in v.subviews where !c.isHidden { overlaps(c, where_) }
             }
-            let fake = (0..<160).map { i -> Double in let f = Axis.f((Double(i) + 0.5) / 160); return -20 - 9 * log2(max(1, f / 150)) + 6 * sin(Double(i) * 0.9) - (f < 40 ? 10 : 0) }
+            var fake = [Double](repeating: -60, count: 160)
+            for i in 0..<160 { let f: Double = Axis.f((Double(i) + 0.5) / 160); let a: Double = -20.0 - 9.0 * log2(max(1.0, f / 150.0)); fake[i] = a + 6.0 * sin(Double(i) * 0.9) - (f < 40 ? 10.0 : 0.0) }
             graph.spectrum = fake
             // bande con un gruppo scelto, DAC e Palette accesi (linea grigia e arancione)
-            cur.gains = (0..<31).map { i in i < 3 ? -6 + Double(i) * 2 : 3 - Double(i) * 0.1 }
+            var gs = [Double](repeating: 0, count: 31)
+            for i in 0..<31 { let x = Double(i); gs[i] = i < 3 ? -6.0 + x * 2.0 : 3.0 - x * 0.1 }
+            cur.gains = gs
             sliders.gains = cur.gains
             d.set(true, forKey: "dacOn"); d.set(4.0, forKey: "pal1"); d.set(3.0, forKey: "pal5"); DACPanel.shared.supRefresh()
             applySetup(); refreshCurve()
@@ -375,11 +380,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             // Supervisore con un rapporto finto
             sup.show(beside: window)
             sup.status(hears: "Sento: Jazz / Blues (dal genere del brano (Jazz)) · dinamica: intatta", doing: "DAC WTA 8192, valvola, caldo · Timbro colore 0,8 aria 0,5 scena 1,2 · Armoniche pari 0,8 · Nastro 15 ips 0,6")
-            sup.showReport([(0, "DAC", "DAC caldo e rotondo: ottimo per jazz, voci e acustica. THD 0,31%, jitter 11 ps. [Supervisore (da 3 minuti)]"),
+            let items: [(Int, String, String)] = [(0, "DAC", "DAC caldo e rotondo: ottimo per jazz, voci e acustica. THD 0,31%, jitter 11 ps. [Supervisore (da 3 minuti)]"),
                             (2, "Armoniche", "pari al 0,8%: si sentono come effetto, il suono si ispessisce. [Supervisore (da 3 minuti)]"),
                             (-1, "Analogico", "tocchi troppo piccoli per sentirli. [Supervisore (da meno di un minuto)]"),
-                            (1, "Timbro", "Aria 1,6: rischio fruscio sulle sibilanti. [tuo]")],
-                           overall: "colore leggero (suoni aggiunti 0,42%, non si sentono come sporco), bassi più pieni (+1,4 dB), dinamica intatta: c'è qualcosa che esagera, vedi sotto.")
+                            (1, "Timbro", "Aria 1,6: rischio fruscio sulle sibilanti. [tuo]")]
+            sup.showReport(items, overall: "colore leggero (suoni aggiunti 0,42%, non si sentono come sporco), bassi più pieni (+1,4 dB), dinamica intatta: c'è qualcosa che esagera, vedi sotto.")
             sup.log("sento Jazz / Blues → jazz: calore (valvola, armoniche pari), nastro 15 ips leggero")
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let w = NSApp.windows.first(where: { $0.title == "Supervisore" }) {
@@ -390,7 +395,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             try? (report.isEmpty ? "nessun problema\n" : report.joined(separator: "\n") + "\n").write(toFile: dir + "/controllo.txt", atomically: true, encoding: .utf8)
             print(report.isEmpty ? "snapshot018: nessun problema" : "snapshot018:\n" + report.joined(separator: "\n"))
             exit(0)
-        }
     }
 
     func snapshot(_ dir: String) {
