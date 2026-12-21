@@ -126,7 +126,7 @@ final class AnalysisPanel: FlippedView {
         dynText.alignment = .right
         dynText.toolTip = "Dinamica (DR): differenza fra i picchi e il volume medio dei passaggi forti, misurata a blocchi di 3 s dall'inizio del brano. 14 o più: molto aperto (es. The Nightfly). 10: compresso. 8 o meno: schiacciato. Se il numero dopo EQPec è più basso di quello del brano, EQPec sta comprimendo."
         put(dynText, 200, 46, 560, 16)   // 0.18.1 un po' piu' in basso, sotto la scritta del grafico, larga
-        map.mode = 1; map.note = "Suoni nuovi creati da EQPec, frequenza per frequenza (barra più alta = più vicini al volume della musica) · verde: non si sentono · ambra: appena · rosso: si sentono"
+        map.mode = 1; map.note = "Suoni nuovi creati da EQPec (barra più alta = più vicini alla musica) · verde: non si sentono · ambra: appena · rosso: si sentono"
         put(map, 0, 194, 768, 110)
         summary.lineBreakMode = .byTruncatingTail
         put(summary, 4, 308, 760, 18)

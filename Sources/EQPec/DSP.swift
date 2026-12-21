@@ -653,7 +653,7 @@ final class DSPPanel: FlippedView {
                     b.attributedTitle = t
                     b.toolTip = who == "S" ? "Accesa dal Supervisore" : "Accesa dal Consigliere"
                 } else if b.toolTip != nil || b.attributedTitle.string != r.title {
-                    b.attributedTitle = NSAttributedString(string: r.title, attributes: [.font: Theme.font(12, .regular), .foregroundColor: Theme.text])
+                    b.title = r.title; b.font = Theme.font(12, .regular)   // colore normale del sistema, come prima
                     b.toolTip = nil
                 }
             }
