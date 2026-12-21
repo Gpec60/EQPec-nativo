@@ -560,7 +560,7 @@ final class DSPPanel: FlippedView {
     var live: [String: String] = [:]    // valori che i moduli automatici cambiano da soli
     func build() {
         subviews.forEach { $0.removeFromSuperview() }
-        rows = []; toggles = []; sliders = []; popups = []; values = []; notesV = [:]; graphsV = [:]; graphSetup = nil
+        rows = []; toggles = []; sliders = []; popups = []; values = []; notesV = [:]; graphsV = [:]; graphSetup = nil; styled = []
         let colW = (bounds.width - 24) / 2
         var col = 0
         var y: [CGFloat] = [22, 22]
