@@ -44,6 +44,41 @@ class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// Piccolo grafico sotto un controllo DSP: curva in frequenza (20 Hz-20 kHz), curva di dinamica o immagine stereo.
+final class MiniGraph: FlippedView {
+    enum Kind { case none, freq([Double]), dyn(Double), space(Double, Double = 0) }
+    var kind: Kind = .none { didSet { needsDisplay = true } }
+    var dimmed = false { didSet { if dimmed != oldValue { needsDisplay = true } } }   // 0.16.3 Bypass o spento: curva grigia
+    override func draw(_ dirtyRect: NSRect) {
+        let b = bounds, mid = b.midY
+        let p = NSBezierPath(); p.lineWidth = 1.2
+        switch kind {
+        case .none: return
+        case .freq(let v):
+            guard v.count > 1 else { return }
+            Theme.line.setFill(); NSRect(x: 0, y: mid, width: b.width, height: 0.5).fill()
+            let top = max(6, v.map { abs($0) }.max() ?? 6)
+            for (i, d) in v.enumerated() {
+                let pt = NSPoint(x: b.width * CGFloat(i) / CGFloat(v.count - 1), y: mid - CGFloat(d / top) * (b.height / 2 - 1))
+                if i == 0 { p.move(to: pt) } else { p.line(to: pt) }
+            }
+        case .dyn(let k):   // uscita rispetto all'ingresso: diagonale, sopra la soglia piega (k>0) o sale (k<0)
+            Theme.line.setFill(); NSRect(x: 0, y: b.height - 0.5, width: b.width, height: 0.5).fill()
+            let knee = b.width * 0.55
+            p.move(to: NSPoint(x: 0, y: b.height))
+            p.line(to: NSPoint(x: knee, y: b.height - knee * b.height / b.width))
+            let endY = b.height - (knee + (b.width - knee) * CGFloat(1 - k)) * b.height / b.width
+            p.line(to: NSPoint(x: b.width, y: max(0, endY)))
+        case .space(let w, let bal):   // due punti: sinistra e destra, distanza = ampiezza
+            let c = b.midX + CGFloat(bal) * b.width * 0.25, half = min(b.width / 2 - 3, CGFloat(w) * b.width * 0.22 + 2)
+            for x in [c - half, c + half] { p.appendOval(in: NSRect(x: x - 2.5, y: mid - 2.5, width: 5, height: 5)) }
+            Theme.accent.withAlphaComponent(0.25).setFill(); NSBezierPath(rect: NSRect(x: c - half, y: mid - 0.5, width: 2 * half, height: 1)).fill()
+            Theme.accent.setFill(); p.fill(); return
+        }
+        (dimmed ? Theme.dim : Theme.accent).setStroke(); p.stroke()
+    }
+}
+
 /// Sfondo arrotondato (la "pillola" del collegamento, i pannelli).
 class PanelView: FlippedView {
     var radius: CGFloat = 12
@@ -70,43 +105,76 @@ final class GainReductionView: PanelView {
 
 /// Grafico della curva di EQ (20 Hz - 20 kHz, +-12 dB).
 final class GraphView: FlippedView {
-    var freqs: [Double] = (0..<220).map { 20 * pow(1000, Double($0) / 219) }
+    var freqs: [Double] { Axis.points(220) }
     var response: [Double] = [] {
         didSet {
-            let m = response.map { abs($0) }.max() ?? 0   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
+            let m = max(0, response.max() ?? 0)   // la scala si allarga da sola (±12 -> ±24) se la curva e' piu' alta
             if m > 11 && range < 24 { range = 24 } else if m < 9 && range > 12 { range = 12 }
+            // 0.13.3 sotto: fino a -48 dB, cosi' un taglio forte (passa-alto) si vede tutto invece di fermarsi sul bordo
+            let lo = max(0, -(response.min() ?? 0))
+            let want = lo > 23 ? 48.0 : lo > 11 ? 24.0 : 12.0
+            low = max(range, want)
             needsDisplay = true
         }
     }
     var range = 12.0 { didSet { needsDisplay = true } }
+    /// parte sotto lo zero (puo' essere piu' profonda della parte sopra)
+    var low = 12.0 { didSet { needsDisplay = true } }
+    /// chi taglia di piu' nel punto piu' basso (es. "Filtri: Passa-alto 80 Hz, dal preset «AirPods»")
+    var cutBy = "" { didSet { needsDisplay = true } }
+    var caption = "somma di tutto"
+    /// 0.16.11 la parte di DAC, Palette e Analogico (gia' compresa nella curva): tratteggio ambra
+    var colorResp: [Double] = [] { didSet { needsDisplay = true } }
     var dimmed = false { didSet { needsDisplay = true } }
+    var softSpectrum = false
     /// spettro: livelli in dB (circa -90..0) su 64 bande logaritmiche 20 Hz - 20 kHz
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
+    var specLabel = (UserDefaults.standard.object(forKey: "specFraction") as? Int ?? 12) == 3 ? "1/3 ott" : "1/12 ott"
     static let peakDb = -18.0
     static let orange = Theme.c(232, 132, 42)
 
-    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(log10(f / 20) / 3) * (bounds.width - 40) }
-    private func y(_ g: Double) -> CGFloat { bounds.height / 2 - CGFloat(g) * (bounds.height - 30) / CGFloat(2 * range) }
+    private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
+    private func y(_ g: Double) -> CGFloat {
+        let h = bounds.height - 30, top = 15.0
+        return CGFloat(top) + CGFloat(range - g) * h / CGFloat(range + low)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         Theme.panel.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        for g in [-range, -range / 2, 0, range / 2, range] {
+        for g in [-low, -low / 2, 0, range / 2, range] {
             (g == 0 ? Theme.c(70, 72, 78) : Theme.line).setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: 14, y: y(g))); p.line(to: NSPoint(x: bounds.width - 14, y: y(g))); p.lineWidth = 1; p.stroke()
             Theme.draw(g == 0 ? "0" : String(format: "%+.0f", g), at: NSPoint(x: 8, y: y(g) - 7), size: 9, align: .left)
         }
-        for (f, l) in [(100.0, "100"), (1000, "1k"), (10000, "10k")] {
+        for (f, l) in Axis.labels {
             Theme.line.setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: 10)); p.line(to: NSPoint(x: x(f), y: bounds.height - 10)); p.stroke()
             Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 16), size: 9)
         }
-        if spectrum.count > 1 {
+        if spectrum.count > 1 && softSpectrum {   // scheda Filtri: area morbida bassa e trasparente, la curva dei filtri resta in primo piano
+            let n = spectrum.count, base = bounds.height - 22, maxH = (bounds.height - 40) * 0.5
+            let pts = (0..<n).map { i -> NSPoint in
+                let f = Axis.f((Double(i) + 0.5) / Double(n))
+                return NSPoint(x: x(f), y: base - CGFloat(max(0, min(1, (spectrum[i] + 84) / 78))) * maxH)
+            }
+            let p = NSBezierPath(); p.move(to: NSPoint(x: pts[0].x, y: base)); p.line(to: pts[0])
+            for i in 0..<(n - 1) {
+                let p0 = pts[max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(n - 1, i + 2)]
+                let lo = min(p1.y, p2.y), hi = max(p1.y, p2.y)
+                let c1 = NSPoint(x: p1.x + (p2.x - p0.x) / 6, y: max(lo, min(hi, p1.y + (p2.y - p0.y) / 6)))
+                let c2 = NSPoint(x: p2.x - (p3.x - p1.x) / 6, y: max(lo, min(hi, p2.y - (p3.y - p1.y) / 6)))
+                p.curve(to: p2, controlPoint1: c1, controlPoint2: c2)
+            }
+            p.line(to: NSPoint(x: pts[n - 1].x, y: base)); p.close()
+            (Theme.dark ? Theme.c(120, 128, 140) : Theme.c(120, 115, 105)).withAlphaComponent(0.18).setFill(); p.fill()
+            Theme.draw("spettro in tempo reale · \(specLabel)", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
+        } else if spectrum.count > 1 {
             let n = spectrum.count
-            let bw = (bounds.width - 40) / CGFloat(n) - 2
+            let bw = max(1.5, (bounds.width - 40) / CGFloat(n) - (n > 60 ? 1 : 2))
             (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
             for (i, db) in spectrum.enumerated() {
-                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n))
+                let f = Axis.f((Double(i) + 0.5) / Double(n))
                 let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
                 if h < 1 { continue }
                 NSBezierPath(roundedRect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h), xRadius: 1.5, yRadius: 1.5).fill()
@@ -114,16 +182,26 @@ final class GraphView: FlippedView {
             func hgt(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40) }
             let hp = hgt(Self.peakDb)
             for (i, db) in spectrum.enumerated() where db > Self.peakDb {   // picchi: la parte alta diventa arancione
-                let f = 20 * pow(1000, (Double(i) + 0.5) / Double(n)), h = hgt(db)
+                let f = Axis.f((Double(i) + 0.5) / Double(n)), h = hgt(db)
                 Self.orange.setFill()
                 NSBezierPath(rect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h - hp)).fill()
             }
-            Theme.draw("spettro in tempo reale", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
+            Theme.draw("spettro in tempo reale · \(specLabel)", at: NSPoint(x: bounds.width - 16, y: 16), size: 9, align: .right)
         }
         guard response.count == freqs.count else { return }
+        if colorResp.count == freqs.count && colorResp.contains(where: { abs($0) >= 0.1 }) {
+            let cp = NSBezierPath()
+            for (i, f) in freqs.enumerated() {
+                let pt = NSPoint(x: x(f), y: y(max(-low - 1, min(range + 1, colorResp[i]))))
+                i == 0 ? cp.move(to: pt) : cp.line(to: pt)
+            }
+            cp.lineWidth = 1.2; cp.setLineDash([5, 3], count: 2, phase: 0)
+            (dimmed ? Theme.dim : Theme.amber).setStroke(); cp.stroke()
+            Theme.draw("tratteggio arancione: la parte di DAC, Palette e Analogico (già dentro la curva blu)", at: NSPoint(x: 24, y: 30), size: 9, align: .left)
+        }
         let path = NSBezierPath()
         for (i, f) in freqs.enumerated() {
-            let pt = NSPoint(x: x(f), y: y(max(-range - 1, min(range + 1, response[i]))))
+            let pt = NSPoint(x: x(f), y: y(max(-low - 1, min(range + 1, response[i]))))
             i == 0 ? path.move(to: pt) : path.line(to: pt)
         }
         path.lineWidth = 2
@@ -140,9 +218,11 @@ final class GraphView: FlippedView {
             func fq(_ f: Double) -> String { f >= 1000 ? String(format: "%.1f kHz", f / 1000) : String(format: "%.0f Hz", f) }
             let top = String(format: "%+.1f", hi.element)
             let bottom = String(format: "%+.1f", lo.element)
-            var t = "somma di tutto: picco " + top + " dB a " + fq(freqs[hi.offset])
-            t += " · minimo " + bottom + " dB"
-            if range > 12 { t += " · scala ±" + String(Int(range)) + " dB" }
+            var t = caption + ":"
+            if abs(hi.element) >= 0.1 || lo.element > -3 { t += " picco " + top + " dB a " + fq(freqs[hi.offset]) + " ·" }
+            t += " minimo " + bottom + " dB"
+            if lo.element < -3 { t += " a " + fq(freqs[lo.offset]) + (cutBy.isEmpty ? "" : " (" + cutBy + ")") }
+            if (range > 12 || low > 12) && cutBy.isEmpty { t += " · scala " + (range == low ? "±" + String(Int(range)) : "+" + String(Int(range)) + "/−" + String(Int(low))) + " dB" }
             t = t.replacingOccurrences(of: "-", with: "−")
             Theme.draw(t, at: NSPoint(x: 24, y: 16), size: 9, align: .left)
         }
@@ -161,10 +241,11 @@ final class SlidersView: FlippedView {
     var drawMode = false
     private var lastDraw: (Int, Double)?
     var bandQ = [Double](repeating: 2.0, count: 31) { didSet { needsDisplay = true } }
-    static func freqLabel(_ i: Int) -> String {
-        ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
-         "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"][max(0, min(30, i))]
-    }
+    static let isoLabels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
+         "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
+    /// etichette attuali (ISO o Bark)
+    static var bandLabels = isoLabels
+    static func freqLabel(_ i: Int) -> String { bandLabels[max(0, min(30, i))] }
     /// indici (0..30) delle bande mostrate
     var visible: [Int] = Array(0..<31) { didSet { needsDisplay = true } }
     static let layouts: [(String, [Int])] = [("31 bande", Array(0..<31)),
@@ -172,8 +253,7 @@ final class SlidersView: FlippedView {
                                             ("10 bande", Array(stride(from: 2, through: 29, by: 3)))]
     private var active: Int?
     private var hover: Int?
-    private let labels = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500",
-                          "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k", "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
+    private var labels: [String] { Self.bandLabels }
     private var n: Int { visible.count }
     private var top: CGFloat { 22 }
     private var bottom: CGFloat { bounds.height - 26 }
@@ -303,6 +383,8 @@ final class SlidersView: FlippedView {
 /// Manopola Livello (dB). Trascina su/giu', rotella, doppio clic = 0.
 final class DialView: FlippedView {
     var value: Double = 0 { didSet { needsDisplay = true } }
+    /// 0.16.0 livello vero in uscita (si muove con tetto, anti-distorsione e limitatore): pallino ambra sull'anello
+    var live: Double? = nil { didSet { if let a = live, let b = oldValue, abs(a - b) < 0.05 { return }; needsDisplay = true } }
     let minV = -24.0, maxV = 12.0
     var onChange: ((Double) -> Void)?
     private var startY: CGFloat = 0, startV = 0.0
@@ -356,6 +438,19 @@ final class DialView: FlippedView {
         let idx = NSBezierPath(); idx.move(to: pt(a, r * 0.62)); idx.line(to: pt(a, r - 5)); idx.lineWidth = 3; idx.lineCapStyle = .round
         Theme.accent.setStroke(); idx.stroke()
         NSGraphicsContext.restoreGraphicsState()
+        // 0.16.0 livello vero: arco e pallino ambra dal valore scelto al livello che esce davvero
+        if let lv = live {
+            let lf = (max(minV, min(maxV, lv)) - minV) / (maxV - minV)
+            let la = (135 + lf * 270) * .pi / 180
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: c, radius: r + 3, startAngle: CGFloat(135 + min(lf, frac) * 270), endAngle: CGFloat(135 + max(lf, frac) * 270))
+            arc.lineWidth = 3; Theme.amber.withAlphaComponent(0.55).setStroke(); arc.stroke()
+            NSGraphicsContext.saveGraphicsState()
+            let g2 = NSShadow(); g2.shadowColor = Theme.amber; g2.shadowBlurRadius = 6; g2.shadowOffset = .zero; g2.set()
+            let dp = pt(la, r + 3)
+            Theme.amber.setFill(); NSBezierPath(ovalIn: NSRect(x: dp.x - 4, y: dp.y - 4, width: 8, height: 8)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
         // valore al centro
         let s = abs(value) < 0.05 ? "0.0" : String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
         let ink = Theme.dark ? Theme.c(235, 237, 240) : Theme.c(40, 38, 34)
@@ -409,6 +504,7 @@ final class PillButton: FlippedView {
 final class MeterView: FlippedView {
     var levels: [Float] = [0, 0, 0, 0] { didSet { for i in 0..<4 { hold[i] = max(levels[i], hold[i] * 0.85) }; needsDisplay = true } }
     private var hold: [Float] = [0, 0, 0, 0]
+    var outClip = false   // OUT rosso solo con clip veri (campioni tagliati adesso), se no ambra a 0 dB
     private func frac(_ v: Float) -> CGFloat {
         guard v > 0.00001 else { return 0 }
         return CGFloat(max(0, min(1, (20 * log10(Double(v)) + 60) / 60)))
@@ -420,7 +516,9 @@ final class MeterView: FlippedView {
             Theme.c(50, 48, 45).setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: 8, height: h), xRadius: 3, yRadius: 3).fill()
             let f = frac(hold[i])
-            (hold[i] >= 0.99 ? Theme.red : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
+            // IN e' il brano com'e' (prima di EQPec, il volume del Mac non lo cambia): pieno = ambra, non e' un errore.
+            // OUT rosso solo quando l'uscita tocca davvero 0 dB.
+            (hold[i] >= 0.99 ? (i < 2 || !outClip ? Theme.amber : Theme.red) : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: h * (1 - f), width: 8, height: h * f), xRadius: 3, yRadius: 3).fill()
         }
         Theme.draw("IN", at: NSPoint(x: 10, y: bounds.height - 6), size: 9)
@@ -429,8 +527,102 @@ final class MeterView: FlippedView {
 }
 
 /// Etichetta semplice.
+/// 0.13.1 asse delle frequenze di tutti i grafici: da 20 Hz a meta' della frequenza in uso (22,05 kHz a 44,1; 48 kHz a 96)
+enum Axis {
+    static var fMax = 22050.0 { didSet { NotificationCenter.default.post(name: .init("EQPecAxis"), object: nil) } }
+    static var span: Double { log10(fMax / 20) }
+    static func t(_ f: Double) -> Double { log10(max(1, f) / 20) / span }          // 0..1
+    static func f(_ t: Double) -> Double { 20 * pow(fMax / 20, t) }
+    private static var cache: [String: [Double]] = [:]
+    static func points(_ n: Int, mid: Bool = false) -> [Double] {
+        let k = "\(n)\(mid)\(fMax)"
+        if let c = cache[k] { return c }
+        let v = (0..<n).map { f(mid ? (Double($0) + 0.5) / Double(n) : Double($0) / Double(n - 1)) }
+        if cache.count > 40 { cache = [:] }
+        cache[k] = v; return v
+    }
+    /// etichette in basso: 100, 1k, 10k, e 20k / 40k quando c'e' posto
+    static var labels: [(Double, String)] { [(100.0, "100"), (1000, "1k"), (10000, "10k")] + (fMax >= 40000 ? [(20000, "20k")] : []) + (fMax >= 80000 ? [(40000, "40k")] : []) }
+}
+
+/// Etichetta che non taglia il testo: se non entra va a capo (se c'e' altezza per piu' righe),
+/// poi rimpicciolisce il carattere fino al 78%; se ancora non basta, il testo intero e' nel suggerimento (tooltip).
+final class FitTextField: NSTextField {
+    private var baseFont: NSFont?
+    private var fitting = false
+    private var autoTip: String?
+    override var font: NSFont? { didSet { if !fitting { baseFont = font; refit() } } }
+    override var stringValue: String { didSet { refit() } }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); refit() }
+
+    static func lineHeight(_ f: NSFont) -> CGFloat { ceil(f.ascender - f.descender + f.leading) }
+
+    func refit() {
+        guard !fitting, let base = baseFont, bounds.width > 8, bounds.height > 4 else { return }
+        fitting = true; defer { fitting = false }
+        let text = stringValue
+        let avail = bounds.width - 5
+        let lines = max(1, Int(floor(bounds.height / Self.lineHeight(base))))
+        func fits(_ f: NSFont) -> Bool {
+            let parts = text.components(separatedBy: "\n")
+            if lines == 1 || parts.count >= lines && parts.count > 1 {
+                if parts.count > lines { return false }
+                return parts.allSatisfy { ($0 as NSString).size(withAttributes: [.font: f]).width <= avail }
+            }
+            let r = (text as NSString).boundingRect(with: NSSize(width: avail, height: 1e5), options: [.usesLineFragmentOrigin], attributes: [.font: f])
+            return ceil(r.height) <= bounds.height + 1
+        }
+        if lines > 1 {   // c'e' posto per piu' righe: si va a capo
+            cell?.wraps = true; cell?.truncatesLastVisibleLine = true
+            lineBreakMode = .byWordWrapping
+            if maximumNumberOfLines == 1 { maximumNumberOfLines = 0 }
+        }
+        var f = base
+        if !fits(base) {
+            for k in [0.94, 0.88, 0.83, 0.78] {
+                f = NSFont(descriptor: base.fontDescriptor, size: (base.pointSize * CGFloat(k) * 2).rounded() / 2) ?? base
+                if fits(f) { break }
+            }
+        }
+        if font != f { font = f }
+        let cut = !fits(f)
+        if cut, toolTip == nil || toolTip == autoTip { autoTip = text; toolTip = text }
+        else if !cut, toolTip != nil, toolTip == autoTip { toolTip = nil; autoTip = nil }
+    }
+    /// testo che resta tagliato anche col carattere piu' piccolo (per la prova automatica)
+    var isCut: Bool { guard let f = font else { return false }
+        let w = stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? 0
+        let lines = max(1, Int(floor(bounds.height / Self.lineHeight(f))))
+        if lines == 1 { return w > bounds.width - 5 }
+        let r = (stringValue as NSString).boundingRect(with: NSSize(width: bounds.width - 5, height: 1e5), options: [.usesLineFragmentOrigin], attributes: [.font: f])
+        return ceil(r.height) > bounds.height + 1 }
+}
+
+/// Testi tagliati nella finestra (etichette, menu a tendina, pulsanti): per la prova automatica e i suggerimenti.
+func cutTexts(in v: NSView, _ out: inout [String]) {
+    if v.isHidden { return }
+    if let t = v as? FitTextField { if t.isCut && !t.stringValue.isEmpty { out.append("etichetta «\(t.stringValue)» \(Int(t.frame.width))x\(Int(t.frame.height))") } }
+    else if let t = v as? NSTextField, !t.isEditable, !(t.superview is NSPopUpButton), let f = t.font, !t.stringValue.isEmpty {
+        let w = t.stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? 0
+        if w > t.frame.width - 4 && t.frame.height < FitTextField.lineHeight(f) * 1.8 {
+            out.append("testo «\(t.stringValue)» \(Int(t.frame.width))")
+            if t.toolTip == nil { t.toolTip = t.stringValue }
+        }
+    } else if let b = v as? NSPopUpButton, let c = b.cell {
+        let need = ((b.titleOfSelectedItem ?? "") as NSString).size(withAttributes: [.font: b.font ?? NSFont.systemFont(ofSize: 11)]).width + (c.controlSize == .small ? 30 : 36)
+        if need > b.frame.width + 1 { out.append("menu «\(b.titleOfSelectedItem ?? "")» \(Int(b.frame.width)) < \(Int(need))") }
+        b.toolTip = b.titleOfSelectedItem
+    } else if let b = v as? NSButton, let c = b.cell, !b.title.isEmpty {
+        if c.cellSize.width > b.frame.width + 1 {
+            out.append("pulsante «\(b.title)» \(Int(b.frame.width)) < \(Int(c.cellSize.width))")
+            if b.toolTip == nil { b.toolTip = b.title }
+        }
+    }
+    for s in v.subviews { cutTexts(in: s, &out) }
+}
+
 func label(_ s: String, _ size: CGFloat, _ color: NSColor = Theme.dim, weight: NSFont.Weight = .regular, align: NSTextAlignment = .left) -> NSTextField {
-    let t = NSTextField(labelWithString: s)
+    let t = FitTextField(labelWithString: s)
     t.font = Theme.font(size, weight)
     t.textColor = color
     t.alignment = align
@@ -444,4 +636,57 @@ func textButton(_ s: String, _ color: NSColor, _ target: AnyObject, _ action: Se
     b.isBordered = false
     b.attributedTitle = NSAttributedString(string: s, attributes: [.foregroundColor: color, .font: Theme.font(11, .regular)])
     return b
+}
+
+/// Titolo del brano: se non entra scorre piano (pausa all'inizio e alla fine), al passaggio del mouse si vede tutto.
+final class MarqueeLabel: FlippedView {
+    var stringValue = "" { didSet { if stringValue != oldValue { offset = 0; pause = 2.5; toolTip = stringValue.isEmpty ? nil : stringValue; restart() } } }
+    private var offset: CGFloat = 0, pause = 2.5, atEnd = false
+    private var timer: Timer?
+    private var attrs: [NSAttributedString.Key: Any] { [.font: Theme.font(12, .regular), .foregroundColor: Theme.text] }
+    private var textWidth: CGFloat { (stringValue as NSString).size(withAttributes: attrs).width }
+    private func restart() {
+        timer?.invalidate(); timer = nil
+        needsDisplay = true
+        guard textWidth > bounds.width else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.step() }
+    }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); restart() }
+    private func step() {
+        guard window?.isVisible == true else { return }
+        if pause > 0 { pause -= 1.0 / 30; return }
+        let over = textWidth - bounds.width + 8
+        if atEnd { offset = 0; atEnd = false; pause = 2.5 }
+        else { offset += 1; if offset >= over { offset = over; atEnd = true; pause = 2.0 } }   // 30 px al secondo
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: bounds).addClip()
+        let sz = (stringValue as NSString).size(withAttributes: attrs)
+        (stringValue as NSString).draw(at: NSPoint(x: -offset, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+/// 0.13.9 pallino verde: la finestra si ingrandisce (zoom e schermo intero) e tutto il contenuto
+/// si scala in proporzione, centrato; ai lati resta lo sfondo.
+final class ScaleHost: NSView {
+    let design: NSView
+    let size: NSSize
+    init(_ design: NSView, size: NSSize) {
+        self.design = design; self.size = size
+        super.init(frame: NSRect(origin: .zero, size: size))
+        wantsLayer = true; layer?.backgroundColor = Theme.bg.cgColor
+        addSubview(design)
+        fit()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func resizeSubviews(withOldSize oldSize: NSSize) { fit() }
+    private func fit() {
+        let s = max(0.3, min(bounds.width / size.width, bounds.height / size.height))
+        let w = size.width * s, h = size.height * s
+        design.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - h) / 2).rounded(), width: w, height: h)
+        design.bounds = NSRect(origin: .zero, size: size)
+    }
 }

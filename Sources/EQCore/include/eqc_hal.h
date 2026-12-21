@@ -28,6 +28,12 @@ void eqc_hal_take_peaks(eqc_hal *h, float in_lr[2], float out_lr[2]);
 void eqc_hal_copy_recent(eqc_hal *h, float *dst, int n);
 // ultimi n campioni d'ingresso (mono, prima dell'EQ)
 void eqc_hal_copy_recent_in(eqc_hal *h, float *dst, int n);
+/* 0.16.3 blocchi di 3 s per il misuratore di dinamica, 8 valori ciascuno: rms*sqrt2 ingresso L, R, uscita L, R, poi i picchi nello stesso ordine */
+int eqc_hal_take_dr(eqc_hal *h, float *dst, int max_blocks);
+/* 0.16.6 gli ultimi n campioni dei due canali, ingresso e uscita dello stesso tratto (per la misura in stereo) */
+void eqc_hal_copy_recent_stereo(eqc_hal *h, float *inL, float *inR, float *outL, float *outR, int n);
+/* 0.16.7 prova bit perfect: l'ingresso grezzo dal ponte (prima del volume) e l'uscita verso le cuffie, stesso tratto */
+void eqc_hal_copy_bitcheck(eqc_hal *h, float *inL, float *inR, float *outL, float *outR, int n);
 // salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita, 2 = buchi (tratti di zeri esatti dentro la musica in ingresso)
 // 3 = blocchi d'ingresso rovinati (3+ salti) ammutoliti dalla guardia
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
@@ -37,6 +43,21 @@ int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n);
 float eqc_hal_take_max_ms(eqc_hal *h);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato
 int eqc_hal_has_output(eqc_hal *h);
+/* 0.13.7 modo separato (uscita Bluetooth): niente dispositivo aggregato. Un IOProc sul ponte mette l'ingresso in una
+   coda, un IOProc sull'uscita la legge con un ricampionatore fine (sinc 32 punti) che tiene la coda a un livello fisso
+   (corregge la differenza fra i due orologi, pochi ppm). Creare con eqc_hal_create(engine, 0, 0) e chiamare
+   eqc_hal_split_setup prima di partire. */
+void eqc_hal_split_setup(eqc_hal *h, int in_buffer_frames, int out_buffer_frames);
+// livello della coda: medio (campioni), obiettivo (campioni), correzione (ppm), vuoti (coda finita), troppo piena
+void eqc_hal_split_info(eqc_hal *h, double *fill, double *target, double *ppm, unsigned long *under, unsigned long *over);
+OSStatus eqc_hal_ioproc_in(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,
+                        const AudioBufferList *_Nonnull inInputData, const AudioTimeStamp *_Nonnull inInputTime,
+                        AudioBufferList *_Nonnull outOutputData, const AudioTimeStamp *_Nonnull inOutputTime,
+                        void *_Nullable inClientData);
+OSStatus eqc_hal_ioproc_out(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,
+                        const AudioBufferList *_Nonnull inInputData, const AudioTimeStamp *_Nonnull inInputTime,
+                        AudioBufferList *_Nonnull outOutputData, const AudioTimeStamp *_Nonnull inOutputTime,
+                        void *_Nullable inClientData);
 OSStatus eqc_hal_ioproc(AudioObjectID inDevice, const AudioTimeStamp *_Nonnull inNow,
                         const AudioBufferList *_Nonnull inInputData, const AudioTimeStamp *_Nonnull inInputTime,
                         AudioBufferList *_Nonnull outOutputData, const AudioTimeStamp *_Nonnull inOutputTime,

@@ -1,0 +1,482 @@
+// 0.15.0 Finestra "DAC e Timbro" a schede: Timbro, Armoniche, Analogico, DAC. Le scelte restano salvate.
+import AppKit
+import EQCore
+
+final class DACPanel: NSObject, NSWindowDelegate {
+    static let shared = DACPanel()
+    private var engine: OpaquePointer?
+    private var window: NSPanel?
+    private let d = UserDefaults.standard
+
+    // controlli salvati: chiave -> controllo
+    private var pops: [String: NSPopUpButton] = [:]
+    private var checks: [String: NSButton] = [:]
+    private var sliders: [String: (NSSlider, NSTextField, Double, String)] = [:]   // passo, formato
+
+    private let listenSeg = NSSegmentedControl(labels: ["DAC", "Diretto", "Differenza"], trackingMode: .selectOne, target: nil, action: nil)
+    private let speedSeg = NSSegmentedControl(labels: ["15 ips", "30 ips"], trackingMode: .selectOne, target: nil, action: nil)
+    private let worldLabel = NSTextField(labelWithString: "")
+    private let srcLabel = NSTextField(labelWithString: "Brano: in attesa…")
+    private let toneLabel = NSTextField(labelWithString: "")
+    private let amounts: [Double] = [0, 1, 10, 100, 300]
+    private var autoBits = 24
+
+    private let dacKeys: Set<String> = ["dacFilter", "dacConv", "dacAmount", "dacShape", "dacStage", "dacAfilter", "dacDither", "dacChar"]
+    private let aiLabel = NSTextField(wrappingLabelWithString: "")
+    let lights = LiveLights(frame: .zero)   // 0.16.3
+    /// la finestra e' aperta sulla scheda DAC? (le luci si aggiornano solo allora)
+    var lightsVisible: Bool { (window?.isVisible ?? false) && d.integer(forKey: "dacTab") == 4 }
+    var dacOn: Bool { d.bool(forKey: "dacOn") }
+    /// 0.16.0 il Consigliere decide anche il Timbro
+    var aiOn: Bool { d.bool(forKey: "aiTimbre") }
+    /// per il tasto della scheda Analisi: lo stesso volume nel Bypass vale anche per il pulsante principale?
+    var bypassMatchedSetting: Bool { d.bool(forKey: "bypassMatched2") }
+
+    func aiSet(_ v: [String: Double], force: Bool = false, why: String) {
+        guard aiOn || force else { return }
+        var changed = false
+        for (k, x) in v where abs(num(k) - x) >= 0.25 { setSlider(k, x); changed = true }
+        if v.keys.contains(where: { $0.hasPrefix("tim") }), !d.bool(forKey: "timOn") { d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on; changed = true }
+        let t = (force ? "Il Supervisore ha scelto la Palette — " : "Il Consigliere ha scelto — ") + why
+        if aiLabel.stringValue != t { aiLabel.stringValue = t }
+        if changed { apply(); Log.write("consigliere timbro: " + v.sorted { $0.key < $1.key }.map { String(format: "%@ %.1f", $0.key, $0.value) }.joined(separator: ", ") + " · " + why) }
+    }
+    private let timKeys = ["timColore", "timAttacco", "timAria", "timScena"]
+    // Tipo di DAC: filtro, convertitore, difetti, noise shaping, dither, stadio d'uscita, filtro analogico | Timbro: colore, attacco, aria, scena
+    private let types: [(String, [Int], [Double])] = [
+        ("Personalizzato", [], []),
+        ("R2R (multibit a scala, NOS)", [6, 0, 1, 0, 0, 3, 1], [0.5, 0.5, 0.0, 1.0]),
+        ("Delta-sigma moderno", [0, 2, 1, 2, 0, 1, 2], [0.0, 1.0, 1.0, 0.5]),
+        ("1 bit (DSD)", [5, 2, 0, 2, 1, 4, 1], [0.5, 0.0, 1.5, 1.5]),
+        ("FPGA, filtro corto (tipo Mojo)", [1, 2, 0, 2, 0, 2, 2], [0.5, 1.5, 1.0, 2.0]),
+        ("FPGA, filtro lungo (tipo Hugo)", [2, 2, 0, 2, 0, 1, 2], [0.3, 1.5, 1.0, 2.5])]
+
+    var onApply: (() -> Void)?
+    /// 0.17.0 hai mosso tu un controllo (chiave): il Supervisore lascia a te quello scenario
+    var onUserTouch: ((String) -> Void)?
+    /// 0.17.0 il Supervisore cambia dei valori: Bool = casella, Int = menu, Double = cursore
+    func supSet(_ v: [String: Any]) {
+        for (k, x) in v {
+            if let b = x as? Bool { d.set(b, forKey: k); checks[k]?.state = b ? .on : .off }
+            else if let i = x as? Int { d.set(i, forKey: k); pops[k]?.selectItem(at: i) }
+            else if let f = x as? Double { setSlider(k, f) }
+        }
+        if v.keys.contains(where: { dacKeys.contains($0) }) { resetType() }
+        apply()
+    }
+    /// 0.17.0 rimette i controlli come dicono le impostazioni salvate (dopo il ritorno a come prima)
+    func supRefresh() {
+        for (k, b) in pops { b.selectItem(at: max(0, min(b.numberOfItems - 1, d.integer(forKey: k)))) }
+        for (k, b) in checks { b.state = d.bool(forKey: k) ? .on : .off }
+        for (k, s) in sliders { s.0.doubleValue = d.double(forKey: k); s.1.stringValue = String(format: s.3, d.double(forKey: k)) }
+        apply()
+    }
+    func attach(_ e: OpaquePointer) {
+        engine = e
+        d.register(defaults: ["dacFilter": 1, "dacConv": 2, "dacAmount": 1, "dacShape": 2, "dacWorld": 1, "dacBits": 0,
+                              "timColore": 1.0, "timAttacco": 0.0, "timAria": 1.0, "timScena": 1.0, "bypassMatched2": false, "dacType": 0, "dacStage": 0, "dacChar": 0,
+                              "harmOrder": 3, "harmAmount": 2.0, "harmDecay": 6.0, "pulLowF": 2, "pulHighF": 4, "pulHighBw": 5.0, "pulAttenF": 1,
+                              "tapeDrive": 1.5])
+        if !d.bool(forKey: "pulito161") {   // 0.16.1 una volta sola: Timbro piu' pulito, niente Attacco
+            d.set(true, forKey: "pulito161")
+            if d.double(forKey: "timColore") > 1 { d.set(1.0, forKey: "timColore") }
+            if d.double(forKey: "timAria") > 1 { d.set(1.0, forKey: "timAria") }
+            d.set(0.0, forKey: "timAttacco")
+        }
+        apply()
+    }
+
+    private func num(_ k: String) -> Double { d.double(forKey: k) }
+    private func int(_ k: String) -> Int32 { Int32(d.integer(forKey: k)) }
+
+    private func apply() {
+        guard let e = engine else { return }
+        var s = eqc_dac()
+        s.on = d.bool(forKey: "dacOn") ? 1 : 0
+        s.listen = Int32(listenSeg.selectedSegment < 0 ? 0 : listenSeg.selectedSegment)
+        s.filter = int("dacFilter"); s.converter = int("dacConv")
+        s.amount = amounts[max(0, min(amounts.count - 1, d.integer(forKey: "dacAmount")))]
+        s.world = int("dacWorld")
+        s.dither = d.bool(forKey: "dacDither") ? 1 : 0
+        let b = d.integer(forKey: "dacBits")
+        s.bits = Int32(b == 1 ? 16 : b == 2 ? 20 : b == 3 ? 24 : autoBits)
+        s.stage = int("dacStage"); s.afilter = int("dacAfilter"); s.character = int("dacChar")
+        let sh = d.integer(forKey: "dacShape"); s.shape = Int32(sh == 4 ? 5 : sh)   // la voce 4 del menu e' l'ordine 5
+        eqc_set_dac(e, &s)
+        var t = eqc_timbre()
+        t.on = d.bool(forKey: "timOn") ? 1 : 0
+        t.colore = num("timColore"); t.attacco = num("timAttacco"); t.aria = num("timAria"); t.scena = num("timScena")
+        eqc_set_timbre(e, &t)
+        var a = eqc_analog()
+        a.on = 1
+        a.harm_type = int("harmType"); a.harm_order = int("harmOrder") + 2; a.harm_amount = num("harmAmount")
+        a.harm_decay = num("harmDecay"); a.harm_band = int("harmBand")
+        a.bax_bass = num("baxBass"); a.bax_treble = num("baxTreble")
+        a.pul_low_f = int("pulLowF"); a.pul_low_boost = num("pulLowBoost"); a.pul_low_atten = num("pulLowAtten")
+        a.pul_high_f = int("pulHighF"); a.pul_high_boost = num("pulHighBoost"); a.pul_high_bw = num("pulHighBw")
+        a.pul_atten_f = int("pulAttenF"); a.pul_high_atten = num("pulHighAtten")
+        a.tape_on = d.bool(forKey: "tapeOn") ? 1 : 0; a.tape_drive = num("tapeDrive"); a.tape_speed = int("tapeSpeed")
+        a.palette = (num("pal0"), num("pal1"), num("pal2"), num("pal3"), num("pal4"), num("pal5"))
+        eqc_set_analog(e, &a)
+        eqc_set_bypass_matched(e, d.bool(forKey: "bypassMatched2") ? 1 : 0)
+        onApply?()   // 0.16.3 la curva principale mostra anche la forma del DAC
+        worldLabel.stringValue = "Mondo n. \(d.integer(forKey: "dacWorld"))"
+    }
+
+    /// per la scheda Analisi: le cose accese che aggiungono armoniche apposta
+    func activeNames() -> [String] {
+        var r: [String] = []
+        if d.bool(forKey: "timOn") {
+            let n = ["Colore", "Attacco", "Aria", "Scena"].enumerated().filter { num(timKeys[$0.offset]) > 0 }.map { $0.element }
+            if !n.isEmpty { r.append("Timbro (" + n.joined(separator: ", ") + ")") }
+        }
+        let ht = d.integer(forKey: "harmType")
+        if ht > 0 && num("harmAmount") > 0 { r.append("Armoniche " + ["", "pari", "dispari", "miste"][min(3, ht)]) }
+        if d.bool(forKey: "tapeOn") { r.append("Nastro") }
+        if d.bool(forKey: "dacOn") {
+            let st = d.integer(forKey: "dacStage")
+            if st > 0 { r.append("stadio d'uscita " + ["", "op-amp", "transistor", "valvola", "trasformatore"][min(4, st)]) }
+            if d.integer(forKey: "dacAmount") >= 2 { r.append("difetti del DAC") }
+        }
+        return r
+    }
+
+    /// dal timer di EQPec: bit del brano (registro di Musica, o stima dal segnale) e frequenza a cui lavora
+    func source(trackBits: Int, inBits: Int, rate: Double) {
+        let known = trackBits >= 16 ? trackBits : (inBits == 16 || inBits == 24 ? inBits : 0)
+        let bb = known >= 24 ? 24 : known >= 20 ? 20 : known >= 16 ? 16 : 24
+        let from = trackBits >= 16 ? "dal brano" : (known > 0 ? "stimati dal segnale" : "non noti")
+        let txt = String(format: "Brano: %d bit (%@) · %.1f kHz", bb, from, rate / 1000)
+        if srcLabel.stringValue != txt { srcLabel.stringValue = txt }
+        if bb != autoBits { autoBits = bb; if d.integer(forKey: "dacBits") == 0 { apply() } }
+    }
+
+    /// ⌘D: se la finestra e' davanti la chiude, altrimenti la porta davanti (anche se era finita dietro a EQPec)
+    func show(beside main: NSWindow) {
+        if let w = window, w.isVisible, w.isKeyWindow { w.orderOut(nil); listenBack(); return }
+        if window == nil { build(beside: main) }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Diretto e Differenza sono strumenti di confronto: a finestra chiusa si torna sempre ad ascoltare il DAC
+    private func listenBack() {
+        if listenSeg.selectedSegment != 0 { listenSeg.selectedSegment = 0; apply() }
+    }
+
+    func windowWillClose(_ notification: Notification) { listenBack() }
+
+    private func toneText(_ v: Double) -> String {
+        v == 0 ? "Neutro (equilibrio tipico del genere)" : String(format: "%@ %+.1f: alti %+.1f dB, bassi %+.1f dB rispetto al tipico", v > 0 ? "Chiaro" : "Caldo", v, 2 * v, -v)
+    }
+
+    // ---------- costruzione ----------
+    private func build(beside main: NSWindow) {
+        let w: CGFloat = 430, h: CGFloat = 620
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        p.title = "DAC e Timbro"
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.isFloatingPanel = false
+        p.level = .normal
+        p.delegate = self
+        guard let content = p.contentView else { return }
+        let tv = NSTabView(frame: NSRect(x: 8, y: 8, width: w - 16, height: h - 16))
+        content.addSubview(tv)
+        func tab(_ name: String) -> NSView {
+            let it = NSTabViewItem(identifier: name)
+            it.label = name
+            tv.addTabViewItem(it)
+            return it.view ?? NSView()
+        }
+        let tTim = tab("Timbro"), tHarm = tab("Armoniche"), tAna = tab("Analogico"), tPal = tab("Palette"), tDac = tab("DAC")
+        let H = tv.contentRect.height
+        let W = tv.contentRect.width
+
+        // posizione dall'alto (le viste di AppKit contano dal basso)
+        func place(_ v: NSView, _ into: NSView, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat = 24) {
+            v.frame = NSRect(x: x, y: H - top - height, width: width, height: height)
+            into.addSubview(v)
+        }
+        func title(_ t: String, _ into: NSView, _ top: CGFloat) {
+            let l = NSTextField(labelWithString: t)
+            l.font = NSFont.boldSystemFont(ofSize: 12)
+            place(l, into, 12, top, W - 24, 18)
+        }
+        func note(_ t: String, _ into: NSView, _ top: CGFloat, _ height: CGFloat) {
+            let l = NSTextField(wrappingLabelWithString: t)
+            l.font = NSFont.systemFont(ofSize: 11)
+            l.textColor = .secondaryLabelColor
+            place(l, into, 12, top, W - 24, height)
+        }
+        func pop(_ t: String, _ key: String, _ items: [String], _ into: NSView, _ top: CGFloat) {
+            place(NSTextField(labelWithString: t), into, 12, top + 3, 120, 18)
+            let b = NSPopUpButton(frame: .zero, pullsDown: false)
+            b.addItems(withTitles: items)
+            b.selectItem(at: max(0, min(items.count - 1, d.integer(forKey: key))))
+            b.identifier = NSUserInterfaceItemIdentifier(key)
+            b.target = self; b.action = #selector(popped(_:))
+            place(b, into, 134, top, W - 146, 26)
+            pops[key] = b
+        }
+        func check(_ t: String, _ key: String, _ into: NSView, _ x: CGFloat, _ top: CGFloat) {
+            let b = NSButton(checkboxWithTitle: t, target: self, action: #selector(checked(_:)))
+            b.state = d.bool(forKey: key) ? .on : .off
+            b.identifier = NSUserInterfaceItemIdentifier(key)
+            place(b, into, x, top, W - x - 12, 22)
+            checks[key] = b
+        }
+        func slider(_ t: String, _ key: String, _ lo: Double, _ hi: Double, _ step: Double, _ fmt: String, _ into: NSView, _ top: CGFloat) {
+            place(NSTextField(labelWithString: t), into, 12, top + 3, 120, 18)
+            let s = NSSlider(value: d.double(forKey: key), minValue: lo, maxValue: hi, target: self, action: #selector(slid(_:)))
+            s.isContinuous = true
+            s.identifier = NSUserInterfaceItemIdentifier(key)
+            place(s, into, 134, top, W - 200, 24)
+            let v = NSTextField(labelWithString: String(format: fmt, s.doubleValue))
+            v.alignment = .right
+            place(v, into, W - 62, top + 3, 50, 18)
+            sliders[key] = (s, v, step, fmt)
+        }
+        func button(_ t: String, _ sel: Selector, _ into: NSView, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat) {
+            let b = NSButton(title: t, target: self, action: sel)
+            b.bezelStyle = .rounded
+            place(b, into, x, top, width, 28)
+        }
+
+        // --- Timbro ---
+        title("Timbro (dal Miglioratore)", tTim, 10)
+        check("Timbro acceso", "timOn", tTim, 12, 34)
+        slider("Colore", "timColore", 0, 4, 0.1, "%.1f", tTim, 64)
+        slider("Attacco", "timAttacco", 0, 4, 0.1, "%.1f", tTim, 94)
+        slider("Aria", "timAria", 0, 4, 0.1, "%.1f", tTim, 124)
+        slider("Scena", "timScena", 0, 4, 0.1, "%.1f", tTim, 154)
+        button("Legno su legno", #selector(legno), tTim, 134, 186, 150)
+        note("Colore = seconda armonica (timbro). Attacco = colpi più netti. Aria = brillantezza sopra 7 kHz. Scena = stereo più largo e profondo.", tTim, 222, 44)
+        check("Lascia decidere il Consigliere (Palette e Scena, solo regolazioni pulite)", "aiTimbre", tTim, 12, 270)
+        aiLabel.font = NSFont.systemFont(ofSize: 11); aiLabel.textColor = .systemBlue
+        aiLabel.stringValue = aiOn ? "Il Consigliere sta ascoltando…" : ""
+        place(aiLabel, tTim, 30, 294, W - 42, 30)
+        check("Bypass allo stesso volume (anche il pulsante principale)", "bypassMatched2", tTim, 12, 330)
+        title("Tono del Consigliere", tTim, 366)
+        place(NSTextField(labelWithString: "Caldo"), tTim, 12, 393, 44, 18)
+        let ts = NSSlider(value: d.double(forKey: "advTone"), minValue: -2, maxValue: 2, target: self, action: #selector(toned(_:)))
+        ts.numberOfTickMarks = 9
+        ts.allowsTickMarkValuesOnly = true
+        place(ts, tTim, 60, 388, W - 130, 28)
+        place(NSTextField(labelWithString: "Chiaro"), tTim, W - 64, 393, 52, 18)
+        toneLabel.stringValue = toneText(d.double(forKey: "advTone"))
+        place(toneLabel, tTim, 12, 422, W - 24, 18)
+        note("Dove punta il Consigliere: verso destra più aria e brillantezza, verso sinistra più calore.", tTim, 444, 32)
+
+        // --- Armoniche ---
+        title("Generatore di armoniche", tHarm, 10)
+        pop("Tipo", "harmType", ["Spente", "Pari (calde, come la valvola)", "Dispari (decise, come il transistor)", "Miste"], tHarm, 36)
+        pop("Fino alla", "harmOrder", ["2ª", "3ª", "4ª", "5ª", "6ª", "7ª", "8ª", "9ª"], tHarm, 68)
+        slider("Quantità", "harmAmount", 0, 4, 0.1, "%.1f", tHarm, 102)
+        slider("Calo (dB/arm.)", "harmDecay", 0, 12, 0.5, "%.1f", tHarm, 132)
+        pop("Dove", "harmBand", ["Tutto", "Bassi (sotto 250 Hz)", "Medi (250 Hz - 2,5 kHz)", "Alti (sopra 2,5 kHz)"], tHarm, 162)
+        note("Pari = calore e corpo (ottave). Dispari = grinta e mordente. Quantità 2 = 1% sulla prima armonica, come un buon apparecchio a valvole; 4 = 4%. Calo = quanto scendono le armoniche più alte: più calo, suono più morbido. Ogni banda segue il volume della musica e non supera mai la metà della frequenza di campionamento, così non gracchia.", tHarm, 200, 110)
+
+        // --- Analogico ---
+        title("Equalizzatore stile Pultec", tAna, 6)
+        pop("Bassi a", "pulLowF", ["20 Hz", "30 Hz", "60 Hz", "100 Hz"], tAna, 28)
+        slider("Bassi più", "pulLowBoost", 0, 10, 0.5, "%.1f", tAna, 58)
+        slider("Bassi meno", "pulLowAtten", 0, 10, 0.5, "%.1f", tAna, 84)
+        pop("Alti a", "pulHighF", ["3 kHz", "4 kHz", "5 kHz", "8 kHz", "10 kHz", "12 kHz", "16 kHz"], tAna, 112)
+        slider("Alti più", "pulHighBoost", 0, 10, 0.5, "%.1f", tAna, 142)
+        slider("Larghezza", "pulHighBw", 0, 10, 0.5, "%.1f", tAna, 168)
+        pop("Alti meno a", "pulAttenF", ["5 kHz", "10 kHz", "20 kHz"], tAna, 196)
+        slider("Alti meno", "pulHighAtten", 0, 10, 0.5, "%.1f", tAna, 226)
+        title("Toni Baxandall", tAna, 258)
+        slider("Bassi (dB)", "baxBass", -12, 12, 0.5, "%+.1f", tAna, 280)
+        slider("Alti (dB)", "baxTreble", -12, 12, 0.5, "%+.1f", tAna, 306)
+        title("Nastro magnetico", tAna, 338)
+        check("Nastro acceso", "tapeOn", tAna, 12, 360)
+        speedSeg.selectedSegment = max(0, min(1, d.integer(forKey: "tapeSpeed")))
+        speedSeg.target = self; speedSeg.action = #selector(speedPicked(_:))
+        place(speedSeg, tAna, 210, 358, W - 222, 24)
+        slider("Saturazione", "tapeDrive", 0, 4, 0.1, "%.1f", tAna, 388)
+        note("Pultec: alza e abbassa i bassi insieme per la sua «gobba» (pieni ma puliti). Nastro: compressione morbida, bassi più rotondi, alti dolci; 15 ips più caldo, 30 ips più fedele.", tAna, 418, 46)
+
+        // --- Palette ---
+        title("Palette (nello stile del Cello Audio Palette)", tPal, 10)
+        slider("22 Hz · profondità", "pal0", -12, 12, 0.5, "%+.1f", tPal, 40)
+        slider("120 Hz · corpo", "pal1", -9, 9, 0.5, "%+.1f", tPal, 74)
+        slider("500 Hz · calore", "pal2", -6, 6, 0.5, "%+.1f", tPal, 108)
+        slider("2,5 kHz · presenza", "pal3", -6, 6, 0.5, "%+.1f", tPal, 142)
+        slider("6 kHz · definizione", "pal4", -9, 9, 0.5, "%+.1f", tPal, 176)
+        slider("18 kHz · aria", "pal5", -12, 12, 0.5, "%+.1f", tPal, 210)
+        button("Tutto a zero", #selector(paletteFlat), tPal, 134, 246, 150)
+        note("Sei controlli larghissimi e dolci, pensati per correggere il disco più che per equalizzare: tanta escursione agli estremi (profondità e aria), poca nei medi, dove l'orecchio è sensibilissimo. Un disco velato: un po' di aria (+2/+4). Un disco magro: un po' di corpo (+2). Un disco duro: definizione giù (−2). Le curve sono nello stile del Palette, non una copia: quelle originali non sono pubbliche nei dettagli.", tPal, 286, 120)
+
+        // --- DAC ---
+        title("DAC virtuale", tDac, 6)
+        check("DAC acceso", "dacOn", tDac, 12, 28)
+        pop("Tipo di DAC", "dacType", types.map { $0.0 }, tDac, 54)
+        place(NSTextField(labelWithString: "Ascolto"), tDac, 12, 89, 120, 18)
+        listenSeg.selectedSegment = 0
+        listenSeg.target = self; listenSeg.action = #selector(listenPicked)
+        place(listenSeg, tDac, 134, 86, W - 146, 24)
+        pop("Filtro digitale", "dacFilter", ["Breve", "WTA 2048", "WTA 8192 (lungo)", "Sinc 8192", "Fase minima (niente pre-eco)",
+                                             "Lento (alti morbidi)", "NOS (senza sovracampionamento)"], tDac, 116)
+        pop("Filtro analogico", "dacAfilter", ["Nessuno", "Bessel (dolce, attacchi intatti)", "Butterworth (piatto)", "Čebyšëv (ripido)"], tDac, 146)
+        pop("Stadio d'uscita", "dacStage", ["Nessuno (ideale)", "Op-amp", "Transistor classe A", "Valvola", "Trasformatore"], tDac, 176)
+        pop("Carattere", "dacChar", ["Neutro", "Caldo (alti appena giù)", "Incisivo (presenza appena su)", "Morbido (alti più giù)"], tDac, 206)
+        pop("Convertitore", "dacConv", ["Binario", "Segmentato", "Segmentato + DWA", "Segmentato + casuale"], tDac, 236)
+        pop("Difetti", "dacAmount", ["Ideale", "Tipico", "x10", "x100 (scadente)", "x300 (rotto)"], tDac, 266)
+        pop("Noise shaping", "dacShape", ["Spento", "Ordine 1", "Ordine 2", "Ordine 3", "Ordine 5 (stile pulse array)"], tDac, 296)
+        pop("Bit", "dacBits", ["Automatico (dal brano)", "16 bit", "20 bit", "24 bit"], tDac, 326)
+        srcLabel.font = NSFont.systemFont(ofSize: 11)
+        srcLabel.textColor = .secondaryLabelColor
+        place(srcLabel, tDac, 134, 354, W - 146, 16)
+        check("Dither", "dacDither", tDac, 134, 372)
+        place(worldLabel, tDac, 12, 405, 110, 18)
+        button("◀", #selector(prevWorld), tDac, 128, 400, 50)
+        button("▶", #selector(nextWorld), tDac, 180, 400, 50)
+        note("Mondo = un altro esemplare dello stesso DAC (conta con Difetti x10 o più). Filtro digitale, carattere e stadio d'uscita sono quello che distingue davvero i DAC. Il Bypass salta tutto.", tDac, 436, 46)
+        // 0.16.3 luci vive: livello (colori come il Mojo), bassi che pulsano, alti che brillano
+        lights.toolTip = "Livello: il colore segue il volume della musica (rosso piano → arancio → giallo → verde → azzurro → blu → viola → bianco forte). Bassi: pulsa con grancassa e basso. Alti: brilla con piatti, voci e attacchi. Spente: DAC spento o musica ferma."
+        place(lights, tDac, 12, 488, W - 24, 70)
+
+        worldLabel.stringValue = "Mondo n. \(d.integer(forKey: "dacWorld"))"
+        tv.selectTabViewItem(at: max(0, min(4, d.integer(forKey: "dacTab"))))
+        tv.delegate = self
+        let f = main.frame
+        var x = f.maxX + 8
+        if let s = main.screen?.visibleFrame, x + w > s.maxX { x = s.maxX - w - 8 }
+        p.setFrameTopLeftPoint(NSPoint(x: x, y: f.maxY))
+        window = p
+    }
+
+    // ---------- azioni ----------
+    private func key(_ v: NSView) -> String { v.identifier?.rawValue ?? "" }
+
+    @objc private func popped(_ b: NSPopUpButton) {
+        let k = key(b)
+        onUserTouch?(k)
+        if k == "dacType" { pickType(b.indexOfSelectedItem); return }
+        d.set(b.indexOfSelectedItem, forKey: k)
+        if dacKeys.contains(k) { resetType() }
+        apply()
+    }
+
+    @objc private func checked(_ b: NSButton) {
+        let k = key(b)
+        onUserTouch?(k)
+        d.set(b.state == .on, forKey: k)
+        if k == "aiTimbre" { aiLabel.stringValue = b.state == .on ? "Il Consigliere sta ascoltando: sceglie fra qualche secondo." : "" }
+        if dacKeys.contains(k) { resetType() }
+        apply()
+    }
+
+    @objc private func slid(_ s: NSSlider) {
+        let k = key(s)
+        guard let (_, lab, step, fmt) = sliders[k] else { return }
+        onUserTouch?(k)
+        let v = (s.doubleValue / step).rounded() * step
+        d.set(v, forKey: k)
+        lab.stringValue = String(format: fmt, v)
+        if timKeys.contains(k), !d.bool(forKey: "timOn") { d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on }   // muovere un cursore accende il Timbro
+        if timKeys.contains(k) { resetType() }
+        if timKeys.contains(k) || k.hasPrefix("pal"), aiOn { d.set(false, forKey: "aiTimbre"); checks["aiTimbre"]?.state = .off; aiLabel.stringValue = "Hai preso tu il comando del Timbro: il Consigliere non lo tocca più." }
+        if k == "tapeDrive", !d.bool(forKey: "tapeOn") { d.set(true, forKey: "tapeOn"); checks["tapeOn"]?.state = .on }
+        if k == "harmAmount", d.integer(forKey: "harmType") == 0 { d.set(1, forKey: "harmType"); pops["harmType"]?.selectItem(at: 1) }
+        apply()
+    }
+
+    @objc private func toned(_ s: NSSlider) {
+        let v = (s.doubleValue * 2).rounded() / 2
+        d.set(v, forKey: "advTone")
+        toneLabel.stringValue = toneText(v)
+    }
+
+    @objc private func listenPicked() { apply() }
+    @objc private func speedPicked(_ s: NSSegmentedControl) { d.set(s.selectedSegment, forKey: "tapeSpeed"); apply() }
+
+    private func resetType() {
+        if d.integer(forKey: "dacType") != 0 { d.set(0, forKey: "dacType"); pops["dacType"]?.selectItem(at: 0) }
+    }
+
+    private func setSlider(_ k: String, _ v: Double) {
+        d.set(v, forKey: k)
+        if let (s, lab, _, fmt) = sliders[k] { s.doubleValue = v; lab.stringValue = String(format: fmt, v) }
+    }
+
+    private func pickType(_ i: Int) {
+        d.set(i, forKey: "dacType")
+        guard i > 0 && i < types.count else { return }
+        let (_, a, t) = types[i]
+        let keys = ["dacFilter", "dacConv", "dacAmount", "dacShape"]
+        for k in 0..<4 { d.set(a[k], forKey: keys[k]); pops[keys[k]]?.selectItem(at: a[k]) }
+        d.set(a[4] != 0, forKey: "dacDither"); checks["dacDither"]?.state = a[4] != 0 ? .on : .off
+        d.set(a[5], forKey: "dacStage"); pops["dacStage"]?.selectItem(at: a[5])
+        d.set(a[6], forKey: "dacAfilter"); pops["dacAfilter"]?.selectItem(at: a[6])
+        for k in 0..<4 { setSlider(timKeys[k], t[k]) }
+        d.set(true, forKey: "dacOn"); checks["dacOn"]?.state = .on
+        d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on
+        apply()
+    }
+
+    @objc private func legno() {
+        let preset: [Double] = [1.5, 1.5, 2.0]
+        resetType()
+        for i in 0..<3 { setSlider(timKeys[i], preset[i]) }
+        d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on
+        apply()
+    }
+
+    @objc private func paletteFlat() {
+        for k in 0..<6 { setSlider("pal\(k)", 0) }
+        apply()
+    }
+
+    @objc private func prevWorld() {
+        d.set((d.integer(forKey: "dacWorld") + 97) % 99 + 1, forKey: "dacWorld")
+        apply()
+    }
+
+    @objc private func nextWorld() {
+        d.set(d.integer(forKey: "dacWorld") % 99 + 1, forKey: "dacWorld")
+        apply()
+    }
+}
+
+extension DACPanel: NSTabViewDelegate {
+    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        if let it = tabViewItem { d.set(tabView.indexOfTabViewItem(it), forKey: "dacTab") }
+    }
+}
+
+
+
+/// 0.16.3 tre luci vive: livello (colore come le sfere del Mojo), bassi che pulsano, alti che brillano.
+final class LiveLights: NSView {
+    var level = 0.0, bass = 0.0, treble = 0.0, on = false   // 0..1
+    func set(level l: Double, bass b: Double, treble t: Double, on o: Bool) {
+        if abs(l - level) + abs(b - bass) + abs(t - treble) < 0.01 && o == on { return }
+        level = l; bass = b; treble = t; on = o; needsDisplay = true
+    }
+    static func levelColor(_ x: Double) -> NSColor {
+        let cols: [NSColor] = [.systemRed, .systemOrange, .systemYellow, .systemGreen, NSColor(calibratedRed: 0.35, green: 0.85, blue: 1, alpha: 1), .systemBlue, .systemPurple, .white]
+        let p = max(0, min(1, x)) * Double(cols.count - 1), i = Int(p), t = CGFloat(p - Double(i))
+        return i >= cols.count - 1 ? cols.last! : (cols[i].blended(withFraction: t, of: cols[i + 1]) ?? cols[i])
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let names = ["Livello", "Bassi", "Alti"]
+        let base: [NSColor] = [Self.levelColor(level), NSColor(calibratedRed: 1, green: 0.45, blue: 0.15, alpha: 1), NSColor(calibratedRed: 0.75, green: 0.9, blue: 1, alpha: 1)]
+        let glow = on ? [0.35 + 0.65 * level, 0.15 + 0.85 * bass, 0.15 + 0.85 * treble] : [0.0, 0.0, 0.0]
+        let d = min(bounds.height - 18, 46.0), gap = (bounds.width - 3 * d) / 3
+        for i in 0..<3 {
+            let x = gap / 2 + CGFloat(i) * (d + gap), r = NSRect(x: x, y: bounds.height - d - 2, width: d, height: d)
+            let g = CGFloat(glow[i]), c = on ? base[i] : NSColor.darkGray
+            NSGraphicsContext.saveGraphicsState()
+            if on && g > 0.05 { let sh = NSShadow(); sh.shadowColor = c.withAlphaComponent(min(1, g)); sh.shadowBlurRadius = 6 + 16 * g; sh.shadowOffset = .zero; sh.set() }
+            let lit = c.blended(withFraction: on ? 1 - g : 0, of: NSColor(calibratedWhite: 0.18, alpha: 1)) ?? c
+            NSGradient(starting: lit.blended(withFraction: 0.5 * g, of: .white) ?? lit, ending: lit.blended(withFraction: 0.45, of: .black) ?? lit)?
+                .draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: NSPoint(x: -0.3, y: 0.35))
+            NSGraphicsContext.restoreGraphicsState()
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
+            let s = NSAttributedString(string: names[i], attributes: a)
+            s.draw(at: NSPoint(x: x + d / 2 - s.size().width / 2, y: 0))
+        }
+    }
+}

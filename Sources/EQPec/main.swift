@@ -8,6 +8,12 @@ if let i = args.firstIndex(of: "--selftest-audio") {
 if let i = args.firstIndex(of: "--selftest-volume") {
     exit(runVolumeSelfTest(outputName: i + 1 < args.count ? args[i + 1] : "BlackHole 16ch"))
 }
+if let i = args.firstIndex(of: "--selftest-rate") {
+    exit(runRateSelfTest(outputName: i + 1 < args.count ? args[i + 1] : "BlackHole 16ch"))
+}
+if let i = args.firstIndex(of: "--selftest-split") {
+    exit(runSplitSelfTest(outputName: i + 1 < args.count ? args[i + 1] : "BlackHole 16ch"))
+}
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller

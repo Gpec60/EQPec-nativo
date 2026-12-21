@@ -1,5 +1,5 @@
 I profili in autoeq_builtin.json.gz e l'indice autoeq_index.json.gz provengono da
-AutoEQ - https://github.com/jaakkopasanen/AutoEq
+AutoEQ di Jaakko Pasanen
 
 MIT License
 

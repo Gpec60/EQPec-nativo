@@ -1,0 +1,35 @@
+EQPEC 0.13.12 - SORGENTI E COMPILAZIONE
+
+Cosa c'e' qui
+- Sources/EQPec   l'app (Swift)
+- Sources/EQCore  il motore audio (C++)
+- Driver          il driver audio EQPec (da BlackHole, licenza GPL-3)
+- Resources       icona, preset, profili cuffie (AutoEQ, licenza MIT)
+- Tests           prove del motore audio
+- build.sh        lo script che compila tutto e crea il dmg
+
+COME COMPILARE (Mac con macOS 11 Big Sur o successivo)
+
+1) Decomprimi lo zip (doppio clic). Sposta la cartella
+   "EQPec-0.13.12-sorgenti" nella tua cartella Inizio.
+
+2) Apri Terminale (Applicazioni > Utility > Terminale).
+
+3) Incolla questa riga e premi Invio:
+      cd ~/EQPec-0.13.12-sorgenti && chmod +x build.sh scripts/*.sh && ./build.sh
+
+4) La prima volta puo' comparire una finestra che chiede di installare gli
+   "Strumenti da riga di comando": premi Installa, aspetta la fine,
+   poi incolla di nuovo la riga del punto 3.
+
+5) Alla fine si apre la cartella "dist" con:
+   - EQPec.app
+   - EQPec-0.13.12.dmg   (lo stesso tipo di dmg che ricevi di solito)
+
+Note
+- Serve internet solo per scaricare gli Strumenti di Apple la prima volta.
+  Non serve Homebrew, non serve Xcode.
+- Senza Xcode lo script prova a creare l'app per Intel e Apple Silicon;
+  se Apple Silicon non riesce, crea l'app solo per Mac Intel e lo dice.
+- Per saltare le prove del motore audio:  ./build.sh --senza-prove
+- Se qualcosa va storto, i dettagli sono nel file /tmp/eqpec-build.log

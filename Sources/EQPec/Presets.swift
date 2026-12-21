@@ -33,7 +33,8 @@ private struct PresetFile: Codable {
     struct Native: Codable { var profile: [Filter]; var profile_preamp: Double; var graphic: [Double]
                              var level: Double?; var q_index: Int?; var layout: Int?
                              var presence: Double?; var lim_type: Int?; var lim_thr: Double?
-                             var band_q: [Double]?; var dsp: DSPSetup? }
+                             var band_q: [Double]?; var dsp: DSPSetup?
+                             var user_filters: [UserFilter]?; var advisor_filters: [UserFilter]?; var points: [EQPoint]? }
 }
 
 /// Un'impostazione completa di EQPec: e' quello che sta in A, in B e in un preset.
@@ -49,6 +50,10 @@ struct Setup: Codable, Equatable {
     var limThr = -0.5        // dBFS
     var bandQ = [Double](repeating: Presets.graphicQ, count: 31)   // Q di ogni banda
     var dsp = DSPSetup()
+    var filters: [UserFilter] = []       // 0.11.0 scheda Filtri: i miei filtri
+    var advisor: [UserFilter] = []       // 0.11.0 filtri del Consigliere (5 posti fissi, vuoto = nessuno)
+    var points = EQPoint.defaults        // 0.13.4 modo Punti della scheda Bande (tutti a 0 = suono identico)
+    var advFrom = ""                     // 0.13.3 da dove vengono: "" / "Consigliere" = lui, altrimenti "preset «nome»" ecc.
     static let flat = Setup()
     init() {}
     // le impostazioni salvate dalle versioni precedenti non hanno tutti i campi
@@ -64,6 +69,10 @@ struct Setup: Codable, Equatable {
         limType = try c.decodeIfPresent(Int.self, forKey: .limType) ?? 1
         limThr = try c.decodeIfPresent(Double.self, forKey: .limThr) ?? -0.5
         if let q = try c.decodeIfPresent([Double].self, forKey: .bandQ), q.count == 31 { bandQ = q }
+        filters = (try? c.decodeIfPresent([UserFilter].self, forKey: .filters)) ?? []
+        advisor = (try? c.decodeIfPresent([UserFilter].self, forKey: .advisor)) ?? []
+        advFrom = (try? c.decodeIfPresent(String.self, forKey: .advFrom)) ?? ""
+        if let pts = try? c.decodeIfPresent([EQPoint].self, forKey: .points), !pts.isEmpty { points = pts }
         if let d = try c.decodeIfPresent(DSPSetup.self, forKey: .dsp) { dsp = d }
         else if presence != 0 { dsp.presOn = true; dsp.presDb = presence }   // 0.3.0: Presenza era un cursore a parte
     }
@@ -71,6 +80,8 @@ struct Setup: Codable, Equatable {
 
 enum Presets {
     static let isoFreqs: [Double] = (0..<31).map { eqc_band_freq(Int32($0)) }
+    /// frequenze attuali delle bande (ISO o Bark), per esportare
+    static var bandFreqs: [Double] = isoFreqs
     static let graphicQ = 2.0
 
     static var supportDir: URL {
@@ -118,6 +129,9 @@ enum Presets {
                 if let d = n.dsp { st.dsp = d } else if st.presence != 0 { st.dsp.presOn = true; st.dsp.presDb = st.presence }
                 if let t = n.lim_type { st.limType = t }
                 if let t = n.lim_thr { st.limThr = t }
+                st.filters = n.user_filters ?? []
+                st.advisor = n.advisor_filters ?? []
+                if let pts = n.points, !pts.isEmpty { st.points = pts }
                 return st
             }
             let bands = p.bands ?? []
@@ -140,15 +154,18 @@ enum Presets {
     /// Salva un preset completo (bande, profilo, Livello, Q, numero di bande).
     /// Il campo "bands" resta leggibile anche da EQPec Python.
     static func save(_ url: URL, _ st: Setup, graphicFilters: [Double], qs: [Double]) throws {
-        var bands = st.profile.filters
-        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
+        var bands = st.profile.filters + st.points.filter { !$0.isFlat }.map { $0.filter }
+        for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 {
             bands.append(Filter(type: "peaking", freq: f, gain: (g * 100).rounded() / 100, q: qs[i]))
         }
         let p = PresetFile(name: st.name, preamp_db: st.profile.preamp + st.level, bypass: false, bands: bands,
                            eqpec_nativo: .init(profile: st.profile.filters, profile_preamp: st.profile.preamp, graphic: st.gains,
                                                level: st.level, q_index: st.qIndex, layout: st.layout,
                                                presence: st.presence, lim_type: st.limType, lim_thr: st.limThr,
-                                               band_q: st.bandQ, dsp: st.dsp))
+                                               band_q: st.bandQ, dsp: st.dsp,
+                                               user_filters: st.filters.isEmpty ? nil : st.filters,
+                                               advisor_filters: st.advisor.isEmpty ? nil : st.advisor,
+                                               points: st.points.allSatisfy({ $0.isFlat }) ? nil : st.points))
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(p).write(to: url)
@@ -165,8 +182,9 @@ enum Presets {
         for f in st.profile.filters where f.enabled {
             add(f.type == "lowshelf" ? "LSC" : f.type == "highshelf" ? "HSC" : "PK", f.freq, f.gain, f.q)
         }
-        for (i, (f, g)) in zip(isoFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
+        for (i, (f, g)) in zip(bandFreqs, graphicFilters).enumerated() where abs(g) > 0.01 { add("PK", f, g, qs[i]) }
         if abs(st.presence) > 0.01 { add("PK", 3000, st.presence, 0.7) }
+        for f in st.filters + st.advisor { for l in f.apo { lines.append("Filter \(n): \(l)"); n += 1 } }   // scheda Filtri e Consigliere
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
@@ -294,7 +312,36 @@ final class HeadphoneCatalog {
         return dir.appendingPathComponent(String(safe) + ".txt")
     }
 
-    /// Profilo della cuffia: incluso, gia' scaricato, oppure scaricato ora da GitHub.
+    /// 0.16.0 misura della cuffia (AutoEQ, file .csv): frequenze e scarto dal bersaglio Harman (lisciato), gia' corretto per il banco di misura.
+    func curve(_ e: Entry, done: @escaping (([Double], [Double])?) -> Void) {
+        let f = cacheFile(e).deletingPathExtension().appendingPathExtension("csv")
+        func parse(_ t: String) -> ([Double], [Double])? {
+            let lines = t.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            guard let head = lines.first?.split(separator: ",").map({ String($0).trimmingCharacters(in: .whitespaces) }),
+                  let fi = head.firstIndex(of: "frequency") else { return nil }
+            guard let ei = head.firstIndex(of: "error_smoothed") ?? head.firstIndex(of: "error") else { return nil }
+            var fr: [Double] = [], er: [Double] = []
+            for l in lines.dropFirst() {
+                let c = l.split(separator: ",", omittingEmptySubsequences: false)
+                guard c.count > max(fi, ei), let a = Double(c[fi]), let b = Double(c[ei]), a > 0 else { continue }
+                fr.append(a); er.append(b)
+            }
+            return fr.count > 20 ? (fr, er) : nil
+        }
+        if let t = try? String(contentsOf: f, encoding: .utf8), let r = parse(t) { done(r); return }
+        let model = (e.p.removingPercentEncoding ?? e.p).split(separator: "/").last.map(String.init) ?? e.n
+        let file = (model + ".csv").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        guard let url = URL(string: Self.raw + e.p + "/" + file) else { done(nil); return }
+        URLSession.shared.dataTask(with: url) { data, resp, _ in
+            var r: ([Double], [Double])?
+            if let data = data, (resp as? HTTPURLResponse)?.statusCode == 200, let t = String(data: data, encoding: .utf8), let p = parse(t) {
+                try? t.write(to: f, atomically: true, encoding: .utf8); r = p
+            }
+            DispatchQueue.main.async { done(r) }
+        }.resume()
+    }
+
+    /// Profilo della cuffia: incluso, gia' scaricato, oppure scaricato ora da internet (AutoEQ).
     func profile(_ e: Entry, done: @escaping (Profile?) -> Void) {
         if let t = builtin[e.p] { done(Presets.parseAutoEQ(t, name: e.n)); return }
         let f = cacheFile(e)

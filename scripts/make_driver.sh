@@ -7,7 +7,9 @@ DRV=$(cat Driver/VERSION)
 UUID=6b77af68-ab89-437a-8484-ee36a1177647
 D=dist/EQPec.driver
 rm -rf "$D" && mkdir -p "$D/Contents/MacOS" "$D/Contents/Resources"
-clang -bundle -O2 -arch x86_64 -arch arm64 -mmacosx-version-min=11.0 \
+CPU=$(uname -m); [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ] && CPU=arm64
+if [ "${EQPEC_UNIVERSALE:-0}" = "1" ]; then ARCHS="-arch x86_64 -arch arm64"; else ARCHS="-arch $CPU"; fi   # solo il processore di questo Mac
+clang -bundle -O2 $ARCHS -mmacosx-version-min=11.0 \
   -DkDriver_Name='"EQPec"' -DkPlugIn_BundleID='"it.eqpec.driver"' -DkPlugIn_Icon='"EQPec.icns"' \
   -DkManufacturer_Name='"EQPec"' \
   -framework CoreAudio -framework CoreFoundation -framework Accelerate \

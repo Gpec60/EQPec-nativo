@@ -1,0 +1,5 @@
+module EQCore {
+    header "eqcore.h"
+    header "eqc_hal.h"
+    export *
+}

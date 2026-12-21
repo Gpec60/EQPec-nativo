@@ -1,59 +1,27 @@
 name: build
 on:
   push:
-    branches: [main]
   workflow_dispatch:
-    inputs:
-      runner:
-        description: "Mac da usare (macos-15-intel o macos-15)"
-        default: "macos-15-intel"
-      prove:
-        description: "Fare le prove audio (true/false)"
-        default: "true"
 permissions:
   contents: write
 jobs:
   mac:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Prova del core DSP
+      - name: Prove del motore e compilazione (come sul Mac di Giuseppe)
         run: |
-          clang++ -std=c++17 -O2 -Wall -ISources/EQCore/include Sources/EQCore/eqcore.cpp Tests/core_test.cpp -o core_test
-          ./core_test
-      - name: App e dmg (universale, macOS 11+)
-        run: scripts/make_app.sh
-      - name: Prova audio con BlackHole
-        if: ${{ inputs.prove != 'false' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          brew install --cask blackhole-2ch blackhole-16ch
-          sudo killall coreaudiod || true
-          sleep 5
-          dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
-      - name: Prova del driver EQPec (installa, ascolta, disinstalla)
-        if: ${{ inputs.prove != 'false' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          sudo cp -R dist/EQPec.app/Contents/Resources/EQPec.driver /Library/Audio/Plug-Ins/HAL/
-          sudo xattr -cr /Library/Audio/Plug-Ins/HAL/EQPec.driver
-          sudo chown -R root:wheel /Library/Audio/Plug-Ins/HAL/EQPec.driver
-          sudo launchctl kickstart -kp system/com.apple.audio.coreaudiod || sudo killall coreaudiod
-          sleep 6
-          system_profiler SPAudioDataType | grep -iE "eqpec|blackhole" || true
-          dist/EQPec.app/Contents/MacOS/EQPec --selftest-audio "BlackHole 16ch"
-          dist/EQPec.app/Contents/MacOS/EQPec --selftest-volume "BlackHole 16ch"
-          sudo rm -rf /Library/Audio/Plug-Ins/HAL/EQPec.driver
+          chmod +x build.sh scripts/*.sh
+          ./build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: EQPec-dmg
           path: dist/EQPec-*.dmg
-      - name: Pubblica la versione (Release)
+      - name: Pubblica la versione (Release), solo dal ramo main
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
           gh release delete "v$VER" -y --cleanup-tag || true
-          gh release create "v$VER" dist/EQPec-$VER.dmg --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi (Intel e Apple Silicon)."
+          gh release create "v$VER" dist/EQPec-$VER.dmg --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi."

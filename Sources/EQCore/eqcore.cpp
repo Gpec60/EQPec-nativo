@@ -9,6 +9,10 @@
 #include <utility>
 #include <algorithm>
 #include "conv.h"
+#include "lin.h"
+#include "dac.h"
+#include "timbre.h"
+#include "analog.h"
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
 #include <pmmintrin.h>
@@ -22,15 +26,24 @@ const double kFreqs[EQC_BANDS] = {20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 2
 // Q delle bande: piu' larga del classico 1/3 d'ottava (4.3) per non avere ondulazioni fra le bande;
 // i guadagni dei filtri vengono poi corretti perche' la curva passi esattamente per i cursori.
 const double kGraphicQ = 2.0;
-const int kExtra = 23;   // Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
-const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + kExtra;
+const int kExtra = 27;   // + Respiro x3 (Aria, Corpo, passa-alto del Corpo); Presenza, Bassi, Loudness x2, Acuti, Anti-rombo, Alti morbidi, Anti-ronzio x3, Casse x6, Elettronica x5, Auto-tono x2
+const int kUserSt = 4;   // stadi per ogni filtro della scheda Filtri (48 dB/ott = 4 biquad)
+const int kMaxStages = EQC_BANDS + EQC_MAX_PARAM + EQC_MAX_USER * kUserSt + kExtra;
 const int kAmbN = 16384;
 const int kChN = 4096;    // ritardo per canale: fino a 20 ms a 192 kHz   // memoria dell'Ambiente (fino a 42 ms a 192 kHz)
-enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_N };
+enum { M_ELEC, M_VOICE, M_BMONO, M_BPLUS, M_AMB, M_DESS, M_WARM, M_EXC, M_PUNCH, M_SAT, M_AIR, M_REV, M_N };
+static const int kRevN = 32768, kRevPre = 8192;
 const int kLA = 192;                                     // anticipo del limitatore true-peak (campioni)
 const double kPresenceF = 3000, kPresenceQ = 0.7;
+const int kLinDly = 65536;   // ritardo del diretto quando Preciso e' acceso (potenza di 2)
+const int kAlN = 1024;       // allineamento canali: memoria (fino a 2 ms a 192 kHz + 32)
+const int kAlT = 32;         // coefficienti del ritardo frazionario
+const int kOsT = 24;         // true-peak: coefficienti per fase
+const int kOsF = 8;          // true-peak: sovracampionamento x8
 
 struct Coef { double b0, b1, b2, a1, a2; };
+struct RevP { int room; double mix, g[8], damp; int len[8], pre; Coef hp; };
+struct SatP { int type; double a, b; Coef lp1, lp2, dc, bump, hs; };
 
 struct Params {
     Coef c[kMaxStages];
@@ -54,13 +67,24 @@ struct Params {
     double ambA; int tapD[6]; Coef ambLP;           // ambiente
     double dThr, dEnv, dRel; Coef dHP;              // de-esser
     double warmD;                                   // calore
+    SatP sat;                                       // 0.13.9 saturazione
+    double airA; Coef airHP, airLP, airHP2, airHP3, airShelf; double airAtk, airRel; // 0.13.9 aria
+    RevP rev;                                       // 0.13.9 riverbero
     double excA; Coef exHP;                         // brillantezza
     double puAmt, puF, puS, puG; Coef puHP;         // punch
     int conv; double convMix;                       // convoluzione
     double balL, balR;                              // bilanciamento
     double fadeStep;
     int agc; double agcAmt, agcCeilDb;              // livello intelligente
+    int prot; double protTarget;                    // 0.13.6 protezione distorsione: picco massimo voluto prima del limitatore (dBFS)
     int dlyN[2]; int swap;                          // casse vere: ritardo (campioni) e scambio
+    // Studio
+    int lin, ms;                                    // Preciso, Mid/Side (0, 1 centro, 2 lati)
+    int dynN; struct { int on; double cw, al, thr, range; Coef bp; } dyn[4]; double dynAtk, dynRel;
+    int alOn; int alN0[2]; double alH[2][kAlT];     // allineamento: ritardo frazionario per canale
+    int limComp; Coef kwHP, kwHS;                   // compensazione del limitatore (misura tipo K)
+    int dBits, dShape;                              // dithering
+    double agcUpMax;                                // il Livello intelligente puo' alzare solo fino al tetto
 };
 
 Coef identity() { return {1, 0, 0, 0, 0}; }
@@ -113,6 +137,29 @@ Coef design(int type, double fs, double f0, double gdb, double q) {
     return {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
 }
 
+// un filtro della scheda Filtri: 1..4 biquad in serie
+int user_coefs(const eqc_ufilter &u, double fs, Coef *out) {
+    if (!u.enabled || fs <= 0) return 0;
+    double f0 = std::fmax(10, std::fmin(fs * 0.49, u.freq)), g = std::fmax(-18, std::fmin(18, u.gain));
+    double q = std::fmax(0.1, std::fmin(40, u.q > 0 ? u.q : 0.7071));
+    switch (u.type) {
+    case EQC_LOWSHELF: case EQC_HIGHSHELF:
+        if (u.slope > 0) {   // pendenza S (RBJ): 1 = la piu' ripida senza gobba
+            double S = std::fmax(0.1, std::fmin(1.0, u.slope)), A = std::pow(10.0, g / 40.0);
+            q = 1.0 / std::sqrt((A + 1 / A) * (1 / S - 1) + 2);
+        }
+        out[0] = design(u.type, fs, f0, g, q); return 1;
+    case EQC_HIGHPASS: case EQC_LOWPASS: {
+        static const double Q24[2] = {0.5412, 1.3066}, Q48[4] = {0.5098, 0.6013, 0.9000, 2.5629};
+        if (u.order >= 48) { for (int k = 0; k < 4; k++) out[k] = design_pass(u.type, fs, f0, Q48[k]); return 4; }
+        if (u.order >= 24) { for (int k = 0; k < 2; k++) out[k] = design_pass(u.type, fs, f0, Q24[k]); return 2; }
+        out[0] = design_pass(u.type, fs, f0, q); return 1;
+    }
+    case EQC_NOTCH: out[0] = design_pass(EQC_NOTCH, fs, f0, q); return 1;
+    default: out[0] = design(EQC_PEAK, fs, f0, g, q); return 1;
+    }
+}
+
 double mag_db(const Coef &c, double fs, double f) {
     double w = 2 * M_PI * f / fs;
     double c1 = std::cos(w), s1 = std::sin(w), c2 = std::cos(2 * w), s2 = std::sin(2 * w);
@@ -131,6 +178,8 @@ struct eqc_engine {
     double gq[EQC_BANDS];      // Q di ogni banda
     eqc_filter param[EQC_MAX_PARAM];
     int nparam;
+    eqc_ufilter user[EQC_MAX_USER];
+    int nuser;
     double profile_pre, level, presence, limThr;
     eqc_dsp dsp;
     int limType;
@@ -149,6 +198,7 @@ struct eqc_engine {
     double gainNow;
     double mix;                // 1 = EQ, 0 = bypass
     double limGain;            // guadagno del limitatore (1 = non interviene)
+    double nightEnv, nightGain, nightLv;  // 0.13.3 limitatore Notte: livello medio e guadagno lento
     // true-peak: ritardo di anticipo e minimi richiesti
     double dly[2][kLA], ddry[2][kLA], need[kLA];
     int lpos;
@@ -166,6 +216,10 @@ struct eqc_engine {
     double fx[M_N];                     // dissolvenza acceso/spento di ogni modulo
     double zE[2][3][2], zV[2][2], zBM[2], zBP[4][2], bpE, zA[2][2], zD[2][2], dE, dG, zX[2][2], zP[2], pF, pS, pG;
     double amb[kAmbN][2]; int ambPos;
+    double satZ[2][5][2], airZ[2][5][2], airE[2];                  // 0.13.9
+    RevP revK;
+    SatP satK; int satTypeCur;                                     // saturazione in uso (il tipo cambia solo da fermo)
+    double rv[8][kRevN], rvPre[kRevPre], rvD[8], rvHz[2]; int rvPos, rvPrePos, revRoomCur; bool revClean;
     // convoluzione
     eqconv::FFT fft;
     eqconv::IR *convCur;
@@ -173,11 +227,52 @@ struct eqc_engine {
     double convFade, cdly[eqconv::B][2]; int cpos;
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
+    double protG, protEnv, protHold, prPk; int prN; std::atomic<float> protDb, protPkDb, protTgDb;   // 0.13.6 protezione
+    // 0.13.8 Solo bande (valori scritti dall'interfaccia, letti a ogni blocco)
+    std::atomic<int> soloOn, soloListen, soloUse[EQC_SOLO_N]; std::atomic<float> soloLoT[EQC_SOLO_N], soloHiT[EQC_SOLO_N];
+    double soloMix, soloG[EQC_SOLO_N], soloLo[EQC_SOLO_N], soloHi[EQC_SOLO_N];
+    Coef soloC[EQC_SOLO_N][4]; double soloZ[EQC_SOLO_N][4][2][2]; int soloLive[EQC_SOLO_N];
     std::atomic<int> nanStage; std::atomic<unsigned long> nanCount;
     double chd[kChN][2]; int chPos, chCur[2], chOld[2], chXf[2];   // ritardo per canale (con dissolvenza al cambio)
     double swapMix;
     double widthNow, balNow[2], xfMix, compMix, limFade;   // lisciati: accendere/spegnere non fa click
+    // Studio
+    double bf[EQC_BANDS], qe[EQC_BANDS];   // frequenze e Q effettive delle bande grafiche (ISO o Bark)
+    eqlin::Engine lin; eqlin::Kernel *linCur; std::atomic<eqlin::Kernel *> linPending, linRetired;
+    int linNow, msNow, linLat; double sFade; int sHold;
+    double linDry[kLinDly][2]; int linDpos;
+    double dynSc[4][2][2], dynZ[4][2][2], dynEnv[4], dynGdb[4]; Coef dynC[4]; std::atomic<float> dynMin;
+    double alBuf[kAlN][2]; int alPos, alXf, alFromN0[2]; double alFrom[2][kAlT];
+    double osH[kOsF][kOsT], osHist[2][kOsT]; double boxR[kLA], boxSum; int boxPos;
+    double lcZ[2][2][2][2], lcPre, lcPost, lcG, lcDbNow, lcSsPre, lcSsPost; int lcN; std::atomic<float> lcDb;
+    unsigned rng; double dErr[2][3];
+    double headroom;   // dB, <= 0
+    eqc_dac dacSet; eqdac::Dac dac;   // 0.14.0
+    eqc_timbre timSet; eqtim::Timbre tim;
+    eqc_analog anaSet; eqana::Analog ana;   // 0.15.0
+    std::atomic<int> bypassMatched{0};
+    double advPre = 0, inTrim = 0;
+    // 0.16.3 analisi del solo DAC: cio' che entra nel DAC e cio' che ne esce (canale centrale), scritti dal thread audio
+    float dcapIn[32768], dcapOut[32768]; std::atomic<unsigned> dcapW{0};
+    eqc_dac respKey{}; std::vector<double> respF, respV;
+    eqc_dac colKeyD{}; eqc_analog colKeyA{}; std::vector<double> colF, colV;   // 0.16.11   // 0.16.3 forma del DAC gia' calcolata (si rifa' solo se cambia)   // 0.16.3 quanto si abbassa il volume per lasciare posto a cio' che alza il Consigliere (dB, <= 0)   // il Bypass con lo stesso guadagno di EQPec (confronto allo stesso volume)
 };
+
+// Frequenze delle bande: ISO 1/3 d'ottava oppure 31 bande uguali sulla scala di Bark (Traunmuller) da 20 Hz a 20 kHz.
+// Con Bark la Q si adatta alla larghezza della banda (in basso bande larghe, nei medi strette come l'orecchio).
+static double bark(double f) { return 26.81 * f / (1960 + f) - 0.53; }
+static double bark_inv(double z) { return 1960 * (z + 0.53) / (26.28 - z); }
+static void set_scale(eqc_engine *e) {
+    if (!e->dsp.bark_on) { for (int i = 0; i < EQC_BANDS; i++) { e->bf[i] = kFreqs[i]; e->qe[i] = e->gq[i]; } return; }
+    const double z0 = bark(20), z1 = bark(18000), st = (z1 - z0) / (EQC_BANDS - 1);   // fino a 18 kHz: sotto Nyquist anche a 44,1 kHz
+    for (int i = 0; i < EQC_BANDS; i++) {
+        double z = z0 + i * st, f = bark_inv(z);
+        double bw = bark_inv(z + st / 2) - bark_inv(z - st / 2);
+        e->bf[i] = std::round(f * 10) / 10;
+        // a parita' di cursore Q (2,0 = normale) la banda copre il suo tratto di Bark come 1/3 d'ottava copre il suo
+        e->qe[i] = std::fmax(0.3, std::fmin(12.0, e->gq[i] * (f / bw) / 4.32 * (f > 8000 ? 0.75 : 1.0)));
+    }
+}
 
 // Correzione dell'interazione fra bande vicine: la risposta alle 31 frequenze centrali
 // deve essere uguale ai cursori (curva liscia, niente "montagne russe").
@@ -190,16 +285,16 @@ static void compensate(eqc_engine *e) {
     // matrice di influenza: quanti dB da' ogni banda (per 1 dB) alle frequenze dei cursori
     static thread_local double Bm[EQC_BANDS][EQC_BANDS];
     for (int i = 0; i < K; i++)
-        for (int k = 0; k < K; k++) Bm[i][k] = mag_db(design(EQC_PEAK, fs, kFreqs[i], 6.0, e->gq[i]), fs, kFreqs[k]) / 6.0;
+        for (int k = 0; k < K; k++) Bm[i][k] = mag_db(design(EQC_PEAK, fs, e->bf[i], 6.0, e->qe[i]), fs, e->bf[k]) / 6.0;
     // minimi quadrati con un piccolo freno (niente guadagni enormi alternati): (B Bt + l I) d = B err
     double M[EQC_BANDS][EQC_BANDS + 1], best[EQC_BANDS], bestErr = 1e9;
     for (int it = 0; it < 40; it++) {
         double err[EQC_BANDS], worst = 0;
         for (int k = 0; k < K; k++) {
             double r = 0;
-            for (int i = 0; i < K; i++) if (e->gfilt[i] != 0) r += mag_db(design(EQC_PEAK, fs, kFreqs[i], e->gfilt[i], e->gq[i]), fs, kFreqs[k]);
+            for (int i = 0; i < K; i++) if (e->gfilt[i] != 0) r += mag_db(design(EQC_PEAK, fs, e->bf[i], e->gfilt[i], e->qe[i]), fs, e->bf[k]);
             err[k] = e->graphic[k] - r;
-            if (k < K - 1) worst = std::fmax(worst, std::fabs(err[k]));
+            if (k < K - 1 || e->dsp.bark_on) worst = std::fmax(worst, std::fabs(err[k]));
         }
         if (worst < bestErr) { bestErr = worst; for (int i = 0; i < K; i++) best[i] = e->gfilt[i]; }
         if (worst < 0.03) break;
@@ -233,12 +328,16 @@ static void loudness(eqc_engine *e, double &lb, double &lt) {
 static void publish(eqc_engine *e) {
     Params &p = e->slots[e->w];
     int n = 0;
-    for (int i = 0; i < EQC_BANDS; i++) p.c[n++] = design(EQC_PEAK, e->fs, kFreqs[i], e->gfilt[i], e->gq[i]);
+    for (int i = 0; i < EQC_BANDS; i++) p.c[n++] = design(EQC_PEAK, e->fs, e->bf[i], e->gfilt[i], e->qe[i]);
     for (int i = 0; i < e->nparam; i++) {
         const eqc_filter &f = e->param[i];
         p.c[n++] = f.enabled ? design(f.type, e->fs, f.freq, f.gain, f.q) : identity();
     }
-    for (; n < kMaxStages - kExtra; n++) p.c[n] = identity();
+    for (; n < EQC_BANDS + EQC_MAX_PARAM; n++) p.c[n] = identity();
+    for (int i = 0; i < EQC_MAX_USER; i++) {   // scheda Filtri: posti fissi, cosi' la rampa lega sempre lo stesso filtro
+        Coef uc[kUserSt]; int m = i < e->nuser ? user_coefs(e->user[i], e->fs, uc) : 0;
+        for (int k = 0; k < kUserSt; k++) p.c[n++] = k < m ? uc[k] : identity();
+    }
     p.c[n++] = design(EQC_PEAK, e->fs, kPresenceF, e->presence, kPresenceQ);
     double lb, lt; loudness(e, lb, lt);
     p.c[n++] = design(EQC_LOWSHELF, e->fs, 80, e->dsp.bass_on ? e->dsp.bass_db : 0, 0.7);
@@ -262,9 +361,26 @@ static void publish(eqc_engine *e) {
     p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7);
     p.c[n++] = design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7);
     p.c[n++] = design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7);
+    {   // Respiro: aria sopra 12 kHz, corpo sotto 90 Hz; col corpo un passa-alto a 22 Hz (niente rombo)
+        double ra = std::fmax(0, std::fmin(4, d.resp_air_db)), rb = std::fmax(0, std::fmin(4, d.resp_body_db));
+        p.c[n++] = design(EQC_HIGHSHELF, fs, 12000, ra, 0.7);
+        p.c[n++] = design(EQC_LOWSHELF, fs, 90, rb, 0.7);
+        p.c[n++] = rb > 0 ? design_pass(EQC_HIGHPASS, fs, 22, 0.7071) : identity();
+        // Brillantezza 0.13.2: scaffale pulito sopra 9 kHz, fino a +3 dB (lineare, nessuna armonica)
+        p.c[n++] = design(EQC_HIGHSHELF, fs, 9000, d.exc_on ? 3.0 * std::fmax(0, std::fmin(1, d.exc)) : 0, 0.7);
+    }
     for (int c = 0; c < 2; c++) p.dlyN[c] = std::max(0, std::min(kChN - 1, (int)std::lround(std::fmax(0, std::fmin(20, c ? d.delay_r_ms : d.delay_l_ms)) * fs / 1000)));
     p.swap = d.swap_lr ? 1 : 0;
     p.agc = d.agc_on; p.agcAmt = std::fmax(0, std::fmin(1, d.agc_amount)); p.agcCeilDb = e->limThr;
+    {   // protezione: quanto puo' lavorare il limitatore prima che la protezione abbassi l'ingresso
+        p.prot = d.prot_on ? 1 : 0;
+        const int lt = e->limType; const double th = e->limThr;
+        p.protTarget = lt == EQC_LIM_OFF ? -1.0                                  // senza limitatore: niente taglio (anche fra i campioni)
+                     : (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) ? th + 1.0      // saturazione: solo un filo
+                     : lt == EQC_LIM_DENSE ? th + 4.0 : lt == EQC_LIM_NIGHT ? th + 8.0
+                     : th + 2.0;                                                // true-peak/morbido/lento: fino a 2 dB, trasparente
+        if (d.prot_manual) p.protTarget = std::fmax(-12.0, std::fmin(0.0, d.prot_target));   // 0.13.10 manuale: il tuo limite
+    }
     // moduli dopo il Livello
     const double REF_A = std::pow(10.0, -12 / 20.0);
     p.on[M_ELEC] = d.elec_on && (d.elec_h2 > 0 || d.elec_h3 > 0) && ek > 0;
@@ -284,7 +400,41 @@ static void publish(eqc_engine *e) {
     p.on[M_DESS] = d.dess_on && d.dess > 0; p.dThr = -20 - 20 * std::fmax(0, std::fmin(1, d.dess));
     p.dHP = design_pass(EQC_HIGHPASS, fs, 5500, 0.7071); p.dEnv = onepole(fs, 0.005); p.dRel = onepole(fs, 0.08);
     p.on[M_WARM] = d.warm_on && d.warm_db > 0; p.warmD = std::pow(10, std::fmax(0, std::fmin(12, d.warm_db)) / 20);
-    p.on[M_EXC] = d.exc_on && d.exc > 0; p.excA = 3.0 * std::fmax(0, std::fmin(1, d.exc)); p.exHP = design_pass(EQC_HIGHPASS, fs, 3500, 0.7071);
+    {   // 0.13.9 Saturazione: armoniche solo dalla parte bassa (niente aliasing), poi via la continua
+        double k = std::fmax(0, std::fmin(1, d.sat)); int t = d.sat_type < 0 || d.sat_type > 2 ? 0 : d.sat_type;
+        p.on[M_SAT] = d.sat_on && k > 0; p.sat.type = t;
+        p.sat.a = t == 0 ? 0.08 * k : t == 1 ? 0.0 : 0.10 * k;      // 2a armonica
+        p.sat.b = t == 0 ? 0.02 * k : t == 1 ? 0.20 * k : 0.15 * k;  // 3a armonica
+        double fc = t == 2 ? 150 : 5000;
+        p.sat.lp1 = design_pass(EQC_LOWPASS, fs, fc, 0.7071); p.sat.lp2 = p.sat.lp1;
+        p.sat.dc = design_pass(EQC_HIGHPASS, fs, 12, 0.7071);
+        p.sat.bump = t == 1 ? design_any(EQC_PEAK, fs, 70, 1.0 * k, 1.0) : identity();
+        p.sat.hs = t == 1 ? design_any(EQC_HIGHSHELF, fs, 14000, -1.0 * k, 0.7071) : identity();
+    }
+    {   // 0.13.9 Aria: dalla banda 5-10 kHz nascono armoniche pari (10-20 kHz) a livello costante e basso
+        double k = std::fmax(0, std::fmin(1, d.air));
+        p.on[M_AIR] = d.air_on && k > 0; p.airA = 0.08 * k;
+        p.airHP = design_pass(EQC_HIGHPASS, fs, 5000, 0.7071); p.airLP = design_pass(EQC_LOWPASS, fs, std::fmin(10000, 0.22 * fs), 0.7071);
+        p.airHP2 = design_pass(EQC_HIGHPASS, fs, 9000, 0.7071); p.airHP3 = p.airHP2;
+        p.airShelf = design_any(EQC_HIGHSHELF, fs, 12000, 2.0 * k, 0.7071);
+        p.airAtk = onepole(fs, 0.005); p.airRel = onepole(fs, 0.05);
+    }
+    {   // 0.13.9 Riverbero: 8 linee di ritardo con matrice di Hadamard, coda smorzata negli alti, niente bassi (sotto 150 Hz)
+        static const double LEN[8] = {29.7, 37.1, 41.1, 43.7, 53.3, 59.9, 67.7, 73.1};
+        static const double SC[4] = {0.35, 0.8, 1.0, 1.5}, T60[4] = {0.5, 1.3, 1.9, 3.2}, PRE[4] = {4, 12, 20, 30}, DAMP[4] = {7000, 6000, 5000, 4000};
+        int r = d.rev_room < 0 || d.rev_room > 3 ? 0 : d.rev_room;
+        double k = std::fmax(0, std::fmin(1, d.rev));
+        p.on[M_REV] = d.rev_on && k > 0; p.rev.room = r; p.rev.mix = 0.32 * k;
+        for (int i = 0; i < 8; i++) {
+            p.rev.len[i] = std::max(1, std::min(kRevN - 1, (int)(LEN[i] * SC[r] * fs / 1000)));
+            p.rev.g[i] = std::pow(10.0, -3.0 * p.rev.len[i] / (T60[r] * fs));
+        }
+        p.rev.pre = std::max(1, std::min(kRevPre - 1, (int)(PRE[r] * fs / 1000)));
+        p.rev.damp = 1.0 - std::exp(-2 * M_PI * DAMP[r] / fs);
+        p.rev.hp = design_pass(EQC_HIGHPASS, fs, 150, 0.7071);
+    }
+    p.on[M_EXC] = false;   // 0.13.2: Brillantezza non genera piu' armoniche (dava distorsione): ora e' uno scaffale pulito
+    p.excA = 3.0 * std::fmax(0, std::fmin(1, d.exc)); p.exHP = design_pass(EQC_HIGHPASS, fs, 3500, 0.7071);
     p.on[M_PUNCH] = d.punch_on && d.punch > 0; p.puAmt = 0.6 * std::fmax(0, std::fmin(1, d.punch));
     p.puHP = design_pass(EQC_HIGHPASS, fs, 300, 0.7071); p.puF = onepole(fs, 0.005); p.puS = onepole(fs, 0.08); p.puG = onepole(fs, 0.003);
     p.conv = d.conv_on; p.convMix = std::fmax(0, std::fmin(1, d.conv_mix));
@@ -292,7 +442,8 @@ static void publish(eqc_engine *e) {
     p.balL = b > 0 ? std::pow(10, -12 * b / 20) : 1; p.balR = b < 0 ? std::pow(10, 12 * b / 20) : 1;
     p.fadeStep = 1.0 / (0.02 * fs);
     // compressore: Dolce, Serale, Forte
-    static const double CP[3][6] = {{-20, 2.0, 6, 0.015, 0.300, 3}, {-32, 3.0, 8, 0.010, 0.400, 8}, {-24, 4.0, 6, 0.005, 0.150, 6}};
+    // 0.10.1: niente guadagno di recupero (makeup): il compressore abbassa i forti, non alza mai fruscio e totale
+    static const double CP[3][6] = {{-20, 2.0, 6, 0.015, 0.300, 0}, {-32, 3.0, 8, 0.010, 0.400, 0}, {-24, 4.0, 6, 0.005, 0.150, 0}};
     int cp = e->dsp.comp_preset < 0 || e->dsp.comp_preset > 2 ? 0 : e->dsp.comp_preset;
     p.comp = e->dsp.comp_on; p.cThr = CP[cp][0]; p.cRatio = CP[cp][1]; p.cKnee = CP[cp][2];
     p.cAtk = 1 - std::exp(-1.0 / (CP[cp][3] * e->fs)); p.cRel = 1 - std::exp(-1.0 / (CP[cp][4] * e->fs)); p.cMakeup = CP[cp][5];
@@ -315,29 +466,104 @@ static void publish(eqc_engine *e) {
     p.n = kMaxStages;
     p.limType = e->limType;
     p.ceil = std::pow(10.0, e->limThr / 20.0);
-    p.gain = std::pow(10.0, (e->level + e->profile_pre) / 20.0);
+    {   // tetto: la curva piu' alta (tutti i filtri + Voce + preamp del profilo) piu' il Livello non supera mai il tetto
+        double P = eqc_peak_gain(e);
+        if (d.ceiling_db > 50) { e->headroom = 0; p.agcUpMax = 6; } else {
+        double ceilDb = std::fmax(-20, std::fmin(0, d.ceiling_db));
+        e->headroom = -std::fmax(0.0, P + e->level - ceilDb);
+        p.agcUpMax = std::fmax(0.0, std::fmin(6.0, ceilDb - (P + e->level + e->headroom)));
+    } }
+    p.gain = std::pow(10.0, (e->level + e->profile_pre + e->headroom + e->advPre + e->inTrim) / 20.0);
     p.bypass = e->bypass;
+    // ---- Studio ----
+    p.ms = (d.ms_mode == 1 || d.ms_mode == 2) ? d.ms_mode : 0;
+    p.lin = d.lin_on ? 1 : 0;
+    if (p.lin) {   // Preciso: la stessa curva dei filtri come FIR simmetrico (fase lineare)
+        int taps = eqlin::taps_for(fs);
+        static thread_local double cf[kMaxStages][5];
+        int m = 0;
+        for (int i = 0; i < p.n; i++) {
+            const Coef &c = p.c[i];
+            if (c.b0 == 1 && c.b1 == 0 && c.b2 == 0 && c.a1 == 0 && c.a2 == 0) continue;
+            cf[m][0] = c.b0; cf[m][1] = c.b1; cf[m][2] = c.b2; cf[m][3] = c.a1; cf[m][4] = c.a2; m++;
+        }
+        std::vector<double> mag;
+        eqlin::cascade_mag(cf, m, 2 * taps + 1, mag);
+        const std::vector<double> *m0 = &mag, *m1 = &mag;
+        if (p.ms == 1) m1 = nullptr; else if (p.ms == 2) m0 = nullptr;
+        eqlin::Kernel *k = eqlin::make(e->fft, taps, m0, m1);
+        delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel);
+        delete e->linPending.exchange(k, std::memory_order_acq_rel);
+        e->linLat = taps / 2 + eqconv::B;
+    }
+    p.dynN = 0;
+    {
+        int nd = std::max(0, std::min(4, d.dyn_n));
+        for (int b = 0; b < 4; b++) {
+            const eqc_dynband &db = d.dyn[b];
+            auto &o = p.dyn[b];
+            o.on = b < nd && db.on && db.range_db > 0.05;
+            double f = std::fmax(30, std::fmin(fs * 0.45, db.freq > 0 ? db.freq : 1000)), q = std::fmax(0.3, std::fmin(10, db.q > 0 ? db.q : 1.4));
+            double w = 2 * M_PI * f / fs;
+            o.cw = std::cos(w); o.al = std::sin(w) / (2 * q);
+            o.thr = std::fmax(-80, std::fmin(0, db.thr_db)); o.range = std::fmax(0, std::fmin(12, db.range_db));
+            double a0 = 1 + o.al;   // passa-banda (0 dB al centro) per ascoltare la banda
+            o.bp = {o.al / a0, 0, -o.al / a0, -2 * o.cw / a0, (1 - o.al) / a0};
+            if (b < nd) p.dynN = b + 1;
+        }
+        p.dynAtk = onepole(fs, 0.003); p.dynRel = onepole(fs, 0.120);
+    }
+    p.alOn = d.align_on ? 1 : 0;
+    for (int c = 0; c < 2; c++) {
+        double us = std::fmax(-2000, std::fmin(2000, d.align_us));
+        double T = 0;
+        if (p.alOn) T = kAlT / 2 + ((c == 1 && us > 0) || (c == 0 && us < 0) ? std::fabs(us) * fs / 1e6 : 0);
+        int n0 = std::max(0, (int)std::floor(T) - (kAlT / 2 - 1));
+        p.alN0[c] = n0;
+        for (int k = 0; k < kAlT; k++) {
+            double x = (n0 + k) - T, v;
+            if (std::fabs(x) < 1e-12) v = 1; else v = std::sin(M_PI * x) / (M_PI * x);
+            double wpos = (x + kAlT / 2) / kAlT;   // finestra di Blackman centrata sul ritardo
+            double win = (wpos <= 0 || wpos >= 1) ? 0 : 0.42 - 0.5 * std::cos(2 * M_PI * wpos) + 0.08 * std::cos(4 * M_PI * wpos);
+            p.alH[c][k] = T == 0 ? (k == 0 ? 1 : 0) : v * win;
+        }
+    }
+    p.limComp = d.lim_comp ? 1 : 0;
+    p.kwHP = design_pass(EQC_HIGHPASS, fs, 38, 0.5);
+    p.kwHS = design(EQC_HIGHSHELF, fs, 1500, 4.0, 0.7071);
+    p.dBits = (d.dither_bits == 16 || d.dither_bits == 24) ? d.dither_bits : 0;
+    p.dShape = d.dither_shape ? 1 : 0;
     int old = e->shared.exchange(e->w | 4, std::memory_order_acq_rel);
     e->w = old & 3;
 }
 
 // azzera tutti gli stati audio (filtri, moduli, limitatore, convoluzione). Thread audio: niente allocazioni.
 static void reset_state(eqc_engine *e) {
+    e->dac.st.clear(); e->tim.st.clear(); e->ana.st.clear();
     std::memset(e->z, 0, sizeof(e->z));
     for (int i = 0; i < kMaxStages; i++) e->from[i] = e->cur.c[i];
     e->ramp = 0;
     std::memset(e->zE, 0, sizeof(e->zE)); std::memset(e->zV, 0, sizeof(e->zV)); std::memset(e->zBM, 0, sizeof(e->zBM));
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
+    std::memset(e->satZ, 0, sizeof(e->satZ)); std::memset(e->airZ, 0, sizeof(e->airZ)); std::memset(e->airE, 0, sizeof(e->airE)); e->revClean = false;
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0;
-    e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
+    e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1; e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200;
     e->compEnv = -120; std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
     e->limGain = 1; e->limHold = 0; std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
     e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
     e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0;
+    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f);
+    std::memset(e->soloZ, 0, sizeof(e->soloZ));
     if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
     std::memset(e->cdly, 0, sizeof(e->cdly)); std::memset(e->chd, 0, sizeof(e->chd));
+    e->lin.clear(); e->lin.k = e->linCur; std::memset(e->linDry, 0, sizeof(e->linDry));
+    std::memset(e->dynSc, 0, sizeof(e->dynSc)); std::memset(e->dynZ, 0, sizeof(e->dynZ));
+    for (int b = 0; b < 4; b++) { e->dynEnv[b] = 0; e->dynGdb[b] = 0; e->dynC[b] = identity(); }
+    std::memset(e->alBuf, 0, sizeof(e->alBuf)); e->alXf = 0;
+    std::memset(e->osHist, 0, sizeof(e->osHist)); for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1; std::memset(e->lcZ, 0, sizeof(e->lcZ)); std::memset(e->dErr, 0, sizeof(e->dErr));
+    e->lcSsPre = e->lcSsPost = 0; e->lcN = 0;
     if (e->convCur) {
         eqconv::IR *c = e->convCur;
         std::fill(c->fdl.begin(), c->fdl.end(), eqconv::cpx(0, 0));
@@ -354,7 +580,7 @@ eqc_engine *eqc_create(double fs) {
     if (!e) return nullptr;
     e->fs = fs > 0 ? fs : 48000;
     e->w = 0; e->r = 1; e->shared.store(2);
-    e->level = 0; e->profile_pre = 0; e->presence = 0; e->limType = EQC_LIM_SOFT; e->limThr = -0.5; e->bypass = 0; e->nparam = 0;
+    e->level = 0; e->profile_pre = 0; e->presence = 0; e->limType = EQC_LIM_SOFT; e->limThr = -0.5; e->bypass = 0; e->nparam = 0; e->nuser = 0;
     for (double &g : e->graphic) g = 0;
     for (double &g : e->gfilt) g = 0;
     for (double &q : e->gq) q = kGraphicQ;
@@ -367,18 +593,53 @@ eqc_engine *eqc_create(double fs) {
     std::memset(e->zE, 0, sizeof(e->zE)); std::memset(e->zV, 0, sizeof(e->zV)); std::memset(e->zBM, 0, sizeof(e->zBM));
     std::memset(e->zBP, 0, sizeof(e->zBP)); std::memset(e->zA, 0, sizeof(e->zA)); std::memset(e->zD, 0, sizeof(e->zD));
     std::memset(e->zX, 0, sizeof(e->zX)); std::memset(e->zP, 0, sizeof(e->zP)); std::memset(e->amb, 0, sizeof(e->amb));
+    std::memset(e->satZ, 0, sizeof(e->satZ)); std::memset(e->airZ, 0, sizeof(e->airZ)); std::memset(e->airE, 0, sizeof(e->airE)); e->revClean = false;
     e->bpE = 0; e->dE = 0; e->dG = 1; e->pF = e->pS = e->pG = 0; e->ambPos = 0;
     e->fft.init(eqconv::N); e->convCur = nullptr; e->convPending.store(nullptr); e->convRetired.store(nullptr);
     e->convFade = 0; std::memset(e->cdly, 0, sizeof(e->cdly)); e->cpos = 0;
-    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f); e->nanStage.store(0); e->nanCount.store(0);
+    e->agcG = 1; e->agcMs = -1; e->agcEnv = -120; e->blkSs = 0; e->blkPk = 0; e->blkN = 0; e->agcQuiet = 0; e->agcDb.store(0.f);
+    e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f); e->protPkDb.store(-120.f); e->protTgDb.store(0.f);
+    e->soloOn.store(0); e->soloListen.store(-1); e->soloMix = 0;
+    e->revRoomCur = -1; e->revClean = false; e->satTypeCur = -1; e->rvPos = 0; e->rvPrePos = 0;
+    for (int w = 0; w < EQC_SOLO_N; w++) { e->soloUse[w].store(0); e->soloLoT[w].store(20.f); e->soloHiT[w].store(20000.f); e->soloG[w] = 0; e->soloLo[w] = 0; e->soloHi[w] = 0; e->soloLive[w] = 0; }
+    std::memset(e->soloZ, 0, sizeof(e->soloZ)); e->nanStage.store(0); e->nanCount.store(0);
     std::memset(e->chd, 0, sizeof(e->chd)); e->chPos = 0; e->swapMix = 0;
     for (int c = 0; c < 2; c++) { e->chCur[c] = e->chOld[c] = 0; e->chXf[c] = 0; }
     std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry)); std::memset(e->hist, 0, sizeof(e->hist));
     for (double &v : e->need) v = 1;
-    std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3;
+    std::memset(&e->dsp, 0, sizeof(e->dsp)); e->dsp.width = 1; e->dsp.xfeed_level = 1; e->dsp.mac_volume = 1; e->dsp.loud_strength = 0.5; e->dsp.bass_db = 3; e->dsp.ceiling_db = 99; e->headroom = 0;   // senza eqc_set_dsp: nessun tetto (compatibile)
     e->compEnv = -120; e->compMin.store(1.f); std::memset(e->xlo, 0, sizeof(e->xlo)); std::memset(e->xhi, 0, sizeof(e->xhi)); std::memset(e->xasis, 0, sizeof(e->xasis));
-    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
+    e->lpos = 0; e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0; e->lastType = EQC_LIM_SOFT; e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200; e->widthNow = 1; e->balNow[0] = e->balNow[1] = 1; e->xfMix = 0; e->compMix = 0; e->limFade = 1;
     e->cur.limType = EQC_LIM_SOFT; for (int &o : e->cur.on) o = 0; e->cur.conv = 0; e->cur.balL = e->cur.balR = 1; e->cur.agc = 0; e->cur.dlyN[0] = e->cur.dlyN[1] = 0; e->cur.swap = 0; e->cur.comp = 0; e->cur.xf = 0; e->cur.width = 1; e->cur.ceil = std::pow(10.0, -0.5 / 20); e->ramp = 0; e->clips.store(0); e->hard.store(0); e->minLim.store(1.f);
+    // Studio
+    e->lin.init(&e->fft); e->linCur = nullptr; e->linPending.store(nullptr); e->linRetired.store(nullptr);
+    e->linNow = 0; e->msNow = 0; e->linLat = 0; e->sFade = 1; e->sHold = 0;
+    std::memset(e->linDry, 0, sizeof(e->linDry)); e->linDpos = 0;
+    std::memset(e->dynSc, 0, sizeof(e->dynSc)); std::memset(e->dynZ, 0, sizeof(e->dynZ));
+    for (int b = 0; b < 4; b++) { e->dynEnv[b] = 0; e->dynGdb[b] = 0; e->dynC[b] = identity(); }
+    e->dynMin.store(0.f);
+    std::memset(e->alBuf, 0, sizeof(e->alBuf)); e->alPos = 0; e->alXf = 0; e->alFromN0[0] = e->alFromN0[1] = 0;
+    std::memset(e->alFrom, 0, sizeof(e->alFrom)); e->alFrom[0][0] = e->alFrom[1][0] = 1;
+    e->cur.alOn = 0; e->cur.alN0[0] = e->cur.alN0[1] = 0; std::memset(e->cur.alH, 0, sizeof(e->cur.alH)); e->cur.alH[0][0] = e->cur.alH[1][0] = 1;
+    e->cur.lin = 0; e->cur.ms = 0; e->cur.dynN = 0; e->cur.limComp = 0; e->cur.dBits = 0; e->cur.dShape = 0;
+    for (auto &s : e->slots) s = e->cur;
+    {   // true-peak: interpolatore x8 (sinc con finestra di Kaiser, 192 coefficienti)
+        const int L = kOsF * kOsT; const double beta = 8.0;
+        auto i0 = [](double x) { double s = 1, t = 1; for (int k = 1; k < 30; k++) { t *= (x / 2) / k; s += t * t; } return s; };
+        for (int n = 0; n < L; n++) {
+            double m = n - L / 2.0, x = m / (double)kOsF;   // centro su un campione: le fasi cadono a 0, 1/8, 2/8...
+            double sn = std::fabs(x) < 1e-12 ? 1 : std::sin(M_PI * x) / (M_PI * x);
+            double r = m / (L / 2.0);
+            double w = i0(beta * std::sqrt(std::fmax(0, 1 - r * r))) / i0(beta);
+            e->osH[n % kOsF][n / kOsF] = sn * w;
+        }
+        for (int ph = 0; ph < kOsF; ph++) { double sum = 0; for (int j = 0; j < kOsT; j++) sum += e->osH[ph][j]; for (int j = 0; j < kOsT; j++) e->osH[ph][j] /= sum; }
+        std::memset(e->osHist, 0, sizeof(e->osHist));
+    }
+    for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1; e->boxPos = 0;
+    std::memset(e->lcZ, 0, sizeof(e->lcZ)); e->lcPre = e->lcPost = 0; e->lcSsPre = e->lcSsPost = 0; e->lcN = 0; e->lcG = 1; e->lcDbNow = 0; e->lcDb.store(0.f);
+    e->rng = 22222u; std::memset(e->dErr, 0, sizeof(e->dErr));
+    set_scale(e);
     publish(e);
     return e;
 }
@@ -386,9 +647,32 @@ eqc_engine *eqc_create(double fs) {
 void eqc_destroy(eqc_engine *e) {
     if (!e) return;
     delete e->convCur; delete e->convPending.exchange(nullptr); delete e->convRetired.exchange(nullptr);
+    delete e->linCur; delete e->linPending.exchange(nullptr); delete e->linRetired.exchange(nullptr);
     delete e;
 }
-void eqc_housekeeping(eqc_engine *e) { delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); }
+void eqc_housekeeping(eqc_engine *e) { e->dac.collect(); e->tim.collect(); e->ana.collect(); delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel); }
+double eqc_graphic_freq(eqc_engine *e, int b) { return (b >= 0 && b < EQC_BANDS) ? e->bf[b] : 0; }
+int eqc_extra_latency(eqc_engine *e) {
+    int n = 0;
+    if (e->dsp.lin_on) n += eqlin::taps_for(e->fs) / 2 + eqconv::B;
+    if (e->dsp.align_on) n += kAlT / 2 + (int)std::lround(std::fabs(std::fmax(-2000, std::fmin(2000, e->dsp.align_us))) * e->fs / 2e6);
+    return n;
+}
+double eqc_take_dyn_db(eqc_engine *e) { return e->dynMin.exchange(0.f, std::memory_order_relaxed); }
+double eqc_lim_makeup_db(eqc_engine *e) { return e->lcDb.load(std::memory_order_relaxed); }
+double eqc_headroom_db(eqc_engine *e) { return e->headroom; }
+void eqc_set_solo(eqc_engine *e, int on, const double lo[EQC_SOLO_N], const double hi[EQC_SOLO_N], const int use[EQC_SOLO_N], int listen) {
+    if (!e) return;
+    for (int w = 0; w < EQC_SOLO_N; w++) {
+        double a = std::fmax(10.0, std::fmin(40000.0, lo[w])), b = std::fmax(10.0, std::fmin(40000.0, hi[w]));
+        if (b < a * 1.05) b = a * 1.05;
+        e->soloLoT[w].store((float)a); e->soloHiT[w].store((float)b); e->soloUse[w].store(use[w] ? 1 : 0);
+    }
+    e->soloListen.store(listen < -1 || listen >= EQC_SOLO_N ? -1 : listen);
+    e->soloOn.store(on ? 1 : 0);
+}
+double eqc_protect_db(eqc_engine *e) { return e->protDb.load(std::memory_order_relaxed); }
+void eqc_protect_info(eqc_engine *e, double *pk, double *tg) { if (pk) *pk = e->protPkDb.load(std::memory_order_relaxed); if (tg) *tg = e->protTgDb.load(std::memory_order_relaxed); }
 int eqc_conv_latency(void) { return eqconv::B; }
 int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     eqc_housekeeping(e);
@@ -399,7 +683,29 @@ int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     return 0;
 }
 
-void eqc_set_sample_rate(eqc_engine *e, double fs) { if (fs > 0) { e->fs = fs; compensate(e); publish(e); } }
+static void publish_dac(eqc_engine *e) {
+    const eqc_dac &d = e->dacSet;
+    e->dac.publish(eqdac::make(e->fs, d.on ? 1 : 0, std::max(0, std::min(2, d.listen)), std::max(0, std::min(6, d.filter)),
+                               std::max(0, std::min(3, d.converter)), d.amount, d.world, std::max(0, std::min(5, d.shape)), d.dither ? 1 : 0, d.bits, d.stage, d.afilter, d.character));
+}
+void eqc_set_dac(eqc_engine *e, const eqc_dac *d) { if (e && d) { e->dacSet = *d; publish_dac(e); } }
+static void publish_tim(eqc_engine *e) { const eqc_timbre &t = e->timSet; e->tim.publish(eqtim::make(e->fs, t.on, t.colore, t.attacco, t.aria, t.scena)); }
+void eqc_set_timbre(eqc_engine *e, const eqc_timbre *t) { if (e && t) { e->timSet = *t; publish_tim(e); } }
+static void publish_ana(eqc_engine *e) {
+    const eqc_analog &a = e->anaSet;
+    e->ana.publish(eqana::make(e->fs, a.on, a.harm_type, a.harm_order, a.harm_amount, a.harm_decay, a.harm_band, a.bax_bass, a.bax_treble,
+                               a.pul_low_f, a.pul_low_boost, a.pul_low_atten, a.pul_high_f, a.pul_high_boost, a.pul_high_bw, a.pul_atten_f,
+                               a.pul_high_atten, a.tape_on, a.tape_drive, a.tape_speed, a.palette));
+}
+void eqc_set_analog(eqc_engine *e, const eqc_analog *a) { if (e && a) { e->anaSet = *a; publish_ana(e); } }
+void eqc_set_sample_rate(eqc_engine *e, double fs) {
+    if (fs <= 0) return;
+    const bool moved = fs != e->fs;
+    e->fs = fs; set_scale(e); compensate(e); publish(e);
+    if (moved && e->dacSet.on) publish_dac(e);
+    if (moved && e->timSet.on) publish_tim(e);
+    if (moved && e->anaSet.on) publish_ana(e);
+}
 void eqc_set_graphic(eqc_engine *e, const double *g) {
     for (int i = 0; i < EQC_BANDS; i++) e->graphic[i] = std::fmax(-24, std::fmin(24, g[i]));
     compensate(e);
@@ -412,18 +718,34 @@ void eqc_set_param(eqc_engine *e, const eqc_filter *f, int n, double pre) {
     e->nparam = n; e->profile_pre = pre;
     publish(e);
 }
+void eqc_set_user(eqc_engine *e, const eqc_ufilter *f, int n) {
+    if (n < 0 || !f) n = 0;
+    if (n > EQC_MAX_USER) n = EQC_MAX_USER;
+    for (int i = 0; i < n; i++) e->user[i] = f[i];
+    e->nuser = n;
+    publish(e);
+}
 void eqc_set_level(eqc_engine *e, double db) { e->level = std::fmax(-60, std::fmin(12, db)); publish(e); }
 void eqc_set_limiter(eqc_engine *e, int type, double thr) {
-    e->limType = (type >= 0 && type <= 4) ? type : EQC_LIM_SOFT;
+    e->limType = (type >= 0 && type <= 7) ? type : EQC_LIM_SOFT;
     e->limThr = std::fmax(-12, std::fmin(0, thr));
     publish(e);
 }
-void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d) { if (d) { e->dsp = *d; publish(e); } }
+void eqc_set_dsp(eqc_engine *e, const eqc_dsp *d) {
+    if (!d) return;
+    bool sc = (d->bark_on != 0) != (e->dsp.bark_on != 0);
+    e->dsp = *d;
+    if (sc) { set_scale(e); compensate(e); }
+    publish(e);
+}
 double eqc_agc_db(eqc_engine *e) { return e->agcDb.load(std::memory_order_relaxed); }
 void eqc_set_agc_db(eqc_engine *e, double db) { if (!e || !std::isfinite(db)) return; db = std::fmax(-6, std::fmin(6, db)); e->agcG = std::pow(10, db / 20); e->agcDb.store((float)db); }
 double eqc_take_comp_db(eqc_engine *e) { float g = e->compMin.exchange(1.f, std::memory_order_relaxed); return 20 * std::log10(std::fmax(1e-6, (double)g)); }
 void eqc_set_presence(eqc_engine *e, double db) { e->presence = std::fmax(-6, std::fmin(6, db)); publish(e); }
 void eqc_set_bypass(eqc_engine *e, int b) { e->bypass = b ? 1 : 0; publish(e); }
+void eqc_set_input_trim(eqc_engine *e, double db) { if (e) { e->inTrim = std::fmax(-24, std::fmin(0, db)); publish(e); } }
+void eqc_set_advisor_preamp(eqc_engine *e, double db) { if (e) { e->advPre = std::fmax(-24, std::fmin(0, db)); publish(e); } }
+void eqc_set_bypass_matched(eqc_engine *e, int on) { if (e) e->bypassMatched.store(on ? 1 : 0); }
 double eqc_band_freq(int b) { return (b >= 0 && b < EQC_BANDS) ? kFreqs[b] : 0; }
 unsigned long eqc_clip_count(eqc_engine *e) { return e->clips.load(std::memory_order_relaxed); }
 unsigned long eqc_hard_clips(eqc_engine *e) { return e->hard.load(std::memory_order_relaxed); }
@@ -432,29 +754,41 @@ void eqc_graphic_filters(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BAN
 double eqc_graphic_q(void) { return kGraphicQ; }
 void eqc_set_graphic_q(eqc_engine *e, const double *q) {
     for (int i = 0; i < EQC_BANDS; i++) e->gq[i] = q ? std::fmax(0.5, std::fmin(8, q[i])) : kGraphicQ;
+    set_scale(e);
     compensate(e);
     publish(e);
 }
-void eqc_graphic_qs(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->gq[i]; }
+void eqc_graphic_qs(eqc_engine *e, double *o) { for (int i = 0; i < EQC_BANDS; i++) o[i] = e->qe[i]; }   // Q vere (con Bark adattate)
 
-void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
-    for (int k = 0; k < n; k++) {
-        double s = 0;
-        for (int i = 0; i < EQC_BANDS; i++)
-            s += mag_db(design(EQC_PEAK, e->fs, kFreqs[i], e->gfilt[i], e->gq[i]), e->fs, freqs[k]);
+static double group_db(eqc_engine *e, int g, double f) {
+    const double fs = e->fs; const eqc_dsp &d = e->dsp;
+    double s = 0;
+    if (g == EQC_GROUP_EQ) {
+        for (int i = 0; i < EQC_BANDS; i++) s += mag_db(design(EQC_PEAK, fs, e->bf[i], e->gfilt[i], e->qe[i]), fs, f);
         for (int i = 0; i < e->nparam; i++)
-            if (e->param[i].enabled)
-                s += mag_db(design(e->param[i].type, e->fs, e->param[i].freq, e->param[i].gain, e->param[i].q), e->fs, freqs[k]);
-        s += mag_db(design(EQC_PEAK, e->fs, kPresenceF, e->presence, kPresenceQ), e->fs, freqs[k]);
-        if (e->dsp.bass_on) s += mag_db(design(EQC_LOWSHELF, e->fs, 80, e->dsp.bass_db, 0.7), e->fs, freqs[k]);
+            if (e->param[i].enabled) s += mag_db(design(e->param[i].type, fs, e->param[i].freq, e->param[i].gain, e->param[i].q), fs, f);
+    } else if (g == EQC_GROUP_DSP) {
+        s += mag_db(design(EQC_PEAK, fs, kPresenceF, e->presence, kPresenceQ), fs, f);
+        if (d.bass_on) s += mag_db(design(EQC_LOWSHELF, fs, 80, d.bass_db, 0.7), fs, f);
         double lb, lt; loudness(e, lb, lt);
-        s += mag_db(design(EQC_LOWSHELF, e->fs, 100, lb, 0.7), e->fs, freqs[k]) + mag_db(design(EQC_HIGHSHELF, e->fs, 10000, lt, 0.7), e->fs, freqs[k]);
-        const eqc_dsp &d = e->dsp; const double fs = e->fs, f = freqs[k];
+        s += mag_db(design(EQC_LOWSHELF, fs, 100, lb, 0.7), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 10000, lt, 0.7), fs, f);
         s += mag_db(design(EQC_LOWSHELF, fs, 100, std::fmax(-6, std::fmin(6, d.auto_bass)), 0.7), fs, f)
            + mag_db(design(EQC_HIGHSHELF, fs, 8000, std::fmax(-6, std::fmin(6, d.auto_treble)), 0.7), fs, f);
         if (d.treble_on) s += mag_db(design(EQC_HIGHSHELF, fs, 10000, d.treble_db, 0.7), fs, f);
+        { double ra = std::fmax(0, std::fmin(4, d.resp_air_db)), rb = std::fmax(0, std::fmin(4, d.resp_body_db));
+          s += mag_db(design(EQC_HIGHSHELF, fs, 12000, ra, 0.7), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 90, rb, 0.7), fs, f);
+          if (rb > 0) s += mag_db(design_pass(EQC_HIGHPASS, fs, 22, 0.7071), fs, f);
+          if (d.exc_on) s += mag_db(design(EQC_HIGHSHELF, fs, 9000, 3.0 * std::fmax(0, std::fmin(1, d.exc)), 0.7), fs, f); }
+        // 0.13.9 Colore: la parte lineare di Aria (scaffale 12 kHz) e del Nastro (colpo di basso, alti morbidi)
+        if (d.air_on) s += mag_db(design(EQC_HIGHSHELF, fs, 12000, 2.0 * std::fmax(0, std::fmin(1, d.air)), 0.7071), fs, f);
+        if (d.sat_on && d.sat_type == 1) { double k = std::fmax(0, std::fmin(1, d.sat));
+            s += mag_db(design(EQC_PEAK, fs, 70, 1.0 * k, 1.0), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 14000, -1.0 * k, 0.7071), fs, f); }
+        if (d.voice_on) { double vg = std::fmax(0, std::fmin(8, d.voice_db)); s += mag_db(design(EQC_PEAK, fs, 2500, vg, 0.9), fs, f) + mag_db(design(EQC_LOWSHELF, fs, 150, -2.0 * vg / 4.5, 0.7071), fs, f); }
         if (d.hp_on) s += mag_db(design_pass(EQC_HIGHPASS, fs, std::fmax(15, std::fmin(150, d.hp_freq)), 0.7071), fs, f);
         if (d.lp_on) s += mag_db(design_pass(EQC_LOWPASS, fs, std::fmax(4000, std::fmin(22000, d.lp_freq)), 0.7071), fs, f);
+    } else if (g == EQC_GROUP_FILTERS) {
+        for (int i = 0; i < e->nuser; i++) { Coef uc[kUserSt]; int m = user_coefs(e->user[i], fs, uc); for (int k = 0; k < m; k++) s += mag_db(uc[k], fs, f); }
+    } else if (g == EQC_GROUP_SYSTEM) {
         if (d.spk_on) for (int i = 0; i < d.spk_n && i < 6; i++) if (d.spk[i].enabled) s += mag_db(design_any(d.spk[i].type, fs, d.spk[i].freq, d.spk[i].gain, d.spk[i].q), fs, f);
         if (d.elec_on) {
             double ek = std::fmax(0, std::fmin(2, d.elec_amount));
@@ -462,7 +796,17 @@ void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
             s += mag_db(design(EQC_LOWSHELF, fs, 70, d.elec_bass * ek, 0.7), fs, f) + mag_db(design(EQC_PEAK, fs, 1200, d.elec_bloom * ek, 0.8), fs, f)
                + mag_db(design(EQC_PEAK, fs, 3000, d.elec_pres * ek, 1.0), fs, f) + mag_db(design(EQC_HIGHSHELF, fs, 12000, d.elec_air * ek, 0.7), fs, f);
         }
-        out[k] = s + e->profile_pre;
+    }
+    return s;
+}
+void eqc_group_response(eqc_engine *e, int g, const double *freqs, double *out, int n) {
+    for (int k = 0; k < n; k++) out[k] = group_db(e, g, freqs[k]);
+}
+void eqc_response(eqc_engine *e, const double *freqs, double *out, int n) {
+    for (int k = 0; k < n; k++) {
+        double f = freqs[k];
+        out[k] = group_db(e, EQC_GROUP_EQ, f) + group_db(e, EQC_GROUP_DSP, f) + group_db(e, EQC_GROUP_FILTERS, f)
+               + group_db(e, EQC_GROUP_SYSTEM, f) + e->profile_pre;
     }
 }
 
@@ -486,7 +830,11 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         int old = e->shared.exchange(e->r, std::memory_order_acq_rel);
         e->r = old & 3;
         for (int i = 0; i < kMaxStages; i++) e->from[i] = e->cur.c[i];
-        e->cur = e->slots[e->r];
+        const Params &nw = e->slots[e->r];
+        if (std::memcmp(nw.alH, e->cur.alH, sizeof(nw.alH)) != 0 || nw.alN0[0] != e->cur.alN0[0] || nw.alN0[1] != e->cur.alN0[1]) {
+            std::memcpy(e->alFrom, e->cur.alH, sizeof(e->alFrom)); e->alFromN0[0] = e->cur.alN0[0]; e->alFromN0[1] = e->cur.alN0[1]; e->alXf = 512;
+        }
+        e->cur = nw;
         e->ramp = 512;  // ~10 ms: niente click quando si muove un cursore
     }
     const Params &p = e->cur;
@@ -518,7 +866,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         } else if (p.agc && rms > -55 && blk > -55) {
             double want = p.agcAmt * (-16.0 - rms);
             want = std::fmin(want, p.agcCeilDb + 2.0 - e->agcEnv);
-            want = std::fmax(-6.0, std::fmin(6.0, want));
+            want = std::fmax(-6.0, std::fmin(p.agcUpMax, want));   // mai sopra il tetto
             double step = (want > g0 ? 0.3 : 1.0) * dt;
             g1 = g0 + std::fmax(-step, std::fmin(step, want - g0));
         } else if (!p.agc) {
@@ -531,15 +879,80 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         e->agcDb.store((float)g1, std::memory_order_relaxed);
     }
     e->blkSs = 0; e->blkPk = 0; e->blkN = 0;
+    // 0.13.6 protezione distorsione: picco (prima del limitatore, senza la protezione) con tenuta 2 s e discesa 1 dB/s;
+    // l'ingresso scende al massimo 6 dB/s, risale 0,5 dB/s, mai sotto -12 dB. I cursori non si toccano.
+    double pr0 = e->protG, pr1 = e->protG;
+    if (e->prN > 0) {
+        double dt = e->prN / e->fs, g = 20 * std::log10(e->protG);
+        double pk = 20 * std::log10(e->prPk + 1e-9) - g;
+        if (pk >= e->protEnv) { e->protEnv = pk; e->protHold = 2.0; }
+        else if (e->protHold > 0) e->protHold -= dt;
+        else e->protEnv = std::fmax(pk, e->protEnv - 1.0 * dt);
+        double want = p.prot ? std::fmin(0.0, std::fmax(-12.0, p.protTarget - e->protEnv)) : 0.0;
+        double ng = want < g ? g - std::fmin(g - want, 6.0 * dt) : g + std::fmin(want - g, (p.prot ? 0.5 : 1.0) * dt);
+        if (ng > -0.01 && want >= 0) ng = 0;
+        pr1 = std::pow(10.0, ng / 20); e->protG = pr1;
+        e->protDb.store((float)ng, std::memory_order_relaxed);
+        e->protPkDb.store((float)e->protEnv, std::memory_order_relaxed); e->protTgDb.store((float)p.protTarget, std::memory_order_relaxed);
+    }
+    e->prPk = 0; e->prN = 0;
+    const bool protActive = p.prot || pr0 != 1.0 || pr1 != 1.0;
+    // 0.13.8 Solo bande: obiettivi del blocco, frequenze che scivolano (50 ms), filtri ricalcolati solo se si muovono
+    const int soloOnNow = e->soloOn.load(std::memory_order_relaxed);
+    double soloGT[EQC_SOLO_N]; bool soloActive = soloOnNow || e->soloMix > 0;
+    {
+        const int lis = e->soloListen.load(std::memory_order_relaxed);
+        const double k = 1.0 - std::exp(-(double)frames / (0.050 * e->fs));
+        for (int w = 0; w < EQC_SOLO_N; w++) {
+            soloGT[w] = (soloOnNow && e->soloUse[w].load(std::memory_order_relaxed) && (lis < 0 || lis == w)) ? 1.0 : 0.0;
+            if (soloGT[w] > 0 || e->soloG[w] > 1e-5) soloActive = true;
+            if (!soloActive && soloGT[w] == 0) continue;
+            double lt = e->soloLoT[w].load(std::memory_order_relaxed), ht = e->soloHiT[w].load(std::memory_order_relaxed);
+            bool fresh = e->soloLo[w] <= 0;
+            double nl = fresh ? lt : std::exp(std::log(e->soloLo[w]) + (std::log(lt) - std::log(e->soloLo[w])) * k);
+            double nh = fresh ? ht : std::exp(std::log(e->soloHi[w]) + (std::log(ht) - std::log(e->soloHi[w])) * k);
+            if (fresh || std::fabs(nl / e->soloLo[w] - 1) > 1e-5 || std::fabs(nh / e->soloHi[w] - 1) > 1e-5) {
+                e->soloLo[w] = nl; e->soloHi[w] = nh;
+                Coef h = nl > 12 ? design_pass(EQC_HIGHPASS, e->fs, nl, M_SQRT1_2) : identity();
+                Coef l = design_pass(EQC_LOWPASS, e->fs, nh, M_SQRT1_2);
+                e->soloC[w][0] = h; e->soloC[w][1] = h; e->soloC[w][2] = l; e->soloC[w][3] = l;
+            }
+        }
+    }
+    const double soloMixT = soloOnNow ? 1.0 : 0.0, soloK = 1.0 - std::exp(-1.0 / (0.020 * e->fs));
+    // compensazione del limitatore: il livello (pesato come l'orecchio) dopo il limitatore torna uguale a quello prima
+    double lc0 = e->lcG, lc1 = e->lcG;
+    {
+        const bool want = p.limComp && p.limType != EQC_LIM_OFF;
+        double dt = e->lcN / e->fs, mk = 20 * std::log10(e->lcG);
+        if (e->lcN > 0) {
+            double a = std::exp(-dt / 3.0);
+            e->lcPre = a * e->lcPre + (1 - a) * e->lcSsPre / e->lcN;
+            e->lcPost = a * e->lcPost + (1 - a) * e->lcSsPost / e->lcN;
+            double pre = 10 * std::log10(e->lcPre + 1e-20), post = 10 * std::log10(e->lcPost + 1e-20);
+            double nm = mk;
+            if (want && pre > -50 && e->lcSsPre / e->lcN > 1e-6) nm = mk + std::fmax(-1.0 * dt, std::fmin(1.0 * dt, pre - post));
+            else if (!want) nm = mk + std::fmax(-2.0 * dt, std::fmin(2.0 * dt, -mk));
+            nm = std::fmax(0, std::fmin(4, nm));   // max +4 dB: non spinge il limitatore a lavorare troppo
+            if (!want && nm < 0.005) nm = 0;
+            lc1 = std::pow(10, nm / 20); e->lcG = lc1; e->lcDb.store((float)nm, std::memory_order_relaxed);
+        }
+        e->lcSsPre = e->lcSsPost = 0; e->lcN = 0;
+    }
+    const bool lcActive = (p.limComp && p.limType != EQC_LIM_OFF) || lc0 != 1.0 || lc1 != 1.0;
+    float dynMinB = 0;
     const bool agcActive = p.agc || agc0 != 1.0 || agc1 != 1.0;
     const double mixTarget = p.bypass ? 0.0 : 1.0;
     const double mixStep = 1.0 / (0.015 * e->fs);      // dissolvenza bypass 15 ms
     const double gainCoef = 1.0 - std::exp(-1.0 / (0.010 * e->fs));
-    const double relCoef = 1.0 - std::exp(-1.0 / (0.300 * e->fs));   // rilascio lento: niente salti di timbro
-    const int holdN = (int)(0.030 * e->fs);
+    const int lt0 = e->lastType;
+    const double relS = lt0 == EQC_LIM_SLOW ? 1.5 : lt0 == EQC_LIM_DENSE ? 0.060 : 0.300;
+    const double relCoef = 1.0 - std::exp(-1.0 / (relS * e->fs));   // rilascio lento: niente salti di timbro
+    const int holdN = (int)((lt0 == EQC_LIM_SLOW ? 0.100 : lt0 == EQC_LIM_DENSE ? 0.005 : 0.030) * e->fs);
+    const double nAtk = 1.0 - std::exp(-1.0 / (0.050 * e->fs)), nRel = 1.0 - std::exp(-1.0 / (0.600 * e->fs));
+    const double nGc = 1.0 - std::exp(-1.0 / (0.150 * e->fs));
     const double smCoef = 1.0 - std::exp(-1.0 / (0.008 * e->fs));   // ~8 ms
     const double limFStep = 1.0 / (0.006 * e->fs);                   // ~6 ms
-    const double atkCoef = 1.0 - std::exp(-1.0 / (kLA / 4.0));
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
     unsigned long clipped = 0, hard = 0;
@@ -566,12 +979,53 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         const double wet = 0.5 - 0.5 * std::cos(M_PI * e->mix);  // dissolvenza morbida
 
         double xs[2], dry[2];
-        for (int ch = 0; ch < 2; ch++) {
-            {   // ingresso non valido o assurdo (oltre +12 dB sopra il fondo scala): non deve rompere i filtri
-                double v = in[ch][t];
-                dry[ch] = std::isfinite(v) ? std::fmax(-4.0, std::fmin(4.0, v)) : 0.0;
+        for (int ch = 0; ch < 2; ch++) {   // ingresso non valido o assurdo (oltre +12 dB sopra il fondo scala): non deve rompere i filtri
+            double v = in[ch][t];
+            dry[ch] = std::isfinite(v) ? std::fmax(-4.0, std::fmin(4.0, v)) : 0.0;
+        }
+        // cambio di struttura (Preciso o Mid/Side): l'uscita scende in ~6 ms, si cambia, poi risale (niente click)
+        if (p.lin != e->linNow || p.ms != e->msNow) {
+            e->sFade = std::fmax(0.0, e->sFade - limFStep);
+            if (e->sFade <= 0) {
+                e->linNow = p.lin; e->msNow = p.ms;
+                std::memset(e->z, 0, sizeof(e->z));
+                e->lin.clear();
+                if (e->linNow && !e->linRetired.load(std::memory_order_acquire)) {
+                    eqlin::Kernel *nx = e->linPending.exchange(nullptr, std::memory_order_acq_rel);
+                    if (nx) { if (e->linCur) e->linRetired.store(e->linCur, std::memory_order_release); e->linCur = nx; }
+                }
+                e->lin.k = e->linCur;
+                std::memset(e->linDry, 0, sizeof(e->linDry));
+                e->sHold = (e->linNow && e->linCur) ? e->linCur->taps / 2 + eqconv::B : 0;   // aspetta che il FIR si riempia
             }
-            double x = dry[ch];
+        } else if (e->sHold > 0) e->sHold--;
+        else if (e->sFade < 1) e->sFade = std::fmin(1.0, e->sFade + limFStep);
+        double u[2] = {dry[0], dry[1]};
+        if (e->msNow) { u[0] = 0.5 * (dry[0] + dry[1]); u[1] = 0.5 * (dry[0] - dry[1]); }
+        if (protActive) { double g = pr0 + (pr1 - pr0) * (double)t / frames; u[0] *= g; u[1] *= g; }   // solo il ramo con EQPec (il Bypass resta com'e')
+        if (e->linNow) {   // Preciso: FIR a fase lineare; il diretto (bypass) si ritarda uguale
+            eqlin::Kernel *retire = nullptr;
+            if (e->lin.pos == eqconv::B - 1 && e->linPending.load(std::memory_order_acquire) && !e->linRetired.load(std::memory_order_acquire)) {
+                eqlin::Kernel *nx = e->linPending.exchange(nullptr, std::memory_order_acq_rel);
+                if (nx) {
+                    e->lin.old = (e->linCur && e->linCur->taps == nx->taps) ? e->linCur : nullptr;
+                    retire = e->linCur; e->linCur = nx; e->lin.k = nx;
+                }
+            }
+            double o0, o1;
+            e->lin.tick(u[0], u[1], o0, o1);
+            if (retire) e->linRetired.store(retire, std::memory_order_release);
+            u[0] = o0; u[1] = o1;
+            const int lat = e->linCur ? e->linCur->taps / 2 + eqconv::B : 0;
+            int w = e->linDpos;
+            e->linDry[w][0] = dry[0]; e->linDry[w][1] = dry[1];
+            int r = (w - lat) & (kLinDly - 1);
+            dry[0] = e->linDry[r][0]; dry[1] = e->linDry[r][1];
+            e->linDpos = (w + 1) & (kLinDly - 1);
+        }
+        for (int ch = 0; ch < 2; ch++) {
+            if (e->linNow || (e->msNow && ch != e->msNow - 1)) { xs[ch] = u[ch]; continue; }
+            double x = u[ch];
             for (int k = 0; k < nAct; k++) {
                 const int i = act[k];
                 Coef c = p.c[i];
@@ -586,15 +1040,47 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 s[1] = c.b2 * x - c.a2 * y;
                 x = y;
             }
-            xs[ch] = x * e->gainNow;
+            xs[ch] = x;
+        }
+        if (e->msNow) { double l = xs[0] + xs[1], r = xs[0] - xs[1]; xs[0] = l; xs[1] = r; }
+        xs[0] *= e->gainNow; xs[1] *= e->gainNow;
+        // EQ dinamico: ogni banda scende solo quando la sua zona supera la soglia (stereo collegato)
+        for (int b = 0; b < 4; b++) {
+            const auto &o = p.dyn[b];
+            if (!(b < p.dynN && o.on) && e->dynGdb[b] == 0) continue;
+            double s0 = bq(o.bp, e->dynSc[b][0], xs[0]), s1 = bq(o.bp, e->dynSc[b][1], xs[1]);
+            double pw = std::fmax(s0 * s0, s1 * s1);
+            e->dynEnv[b] += (pw - e->dynEnv[b]) * (pw > e->dynEnv[b] ? p.dynAtk : p.dynRel);
+            if ((t & 15) == 0) {
+                bool on = b < p.dynN && o.on;
+                double lv = 10 * std::log10(e->dynEnv[b] * 2 + 1e-20);   // livello della banda come sinusoide (dBFS)
+                double tg = on ? -std::fmin(o.range, std::fmax(0.0, lv - o.thr) * 0.75) : 0.0;
+                double g = e->dynGdb[b] + (tg - e->dynGdb[b]) * 0.25;
+                if (!on && g > -0.005) g = 0;
+                e->dynGdb[b] = g;
+                if (g < dynMinB) dynMinB = (float)g;
+                if (g == 0) e->dynC[b] = identity();
+                else {
+                    double A = std::pow(10.0, g / 40.0), a0 = 1 + o.al / A;
+                    e->dynC[b] = {(1 + o.al * A) / a0, -2 * o.cw / a0, (1 - o.al * A) / a0, -2 * o.cw / a0, (1 - o.al / A) / a0};
+                }
+            }
+            xs[0] = bq(e->dynC[b], e->dynZ[b][0], xs[0]); xs[1] = bq(e->dynC[b], e->dynZ[b][1], xs[1]);
         }
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 1;
         // moduli: ognuno entra e esce con una dissolvenza di 20 ms (niente click)
         for (int m = 0; m < M_N; m++) {
-            if (p.on[m]) { if (e->fx[m] < 1) e->fx[m] = std::fmin(1, e->fx[m] + p.fadeStep); }
+            if (p.on[m] && (m != M_REV || p.rev.room == e->revRoomCur) && (m != M_SAT || p.sat.type == e->satTypeCur)) { if (e->fx[m] < 1) e->fx[m] = std::fmin(1, e->fx[m] + p.fadeStep); }
             else if (e->fx[m] > 0) e->fx[m] = std::fmax(0, e->fx[m] - p.fadeStep);
         }
         const double *fx = e->fx;
+        if (p.sat.type == e->satTypeCur) e->satK = p.sat;          // stesso tipo: la quantita' segue subito
+        else if (fx[M_SAT] == 0) { e->satK = p.sat; e->satTypeCur = p.sat.type; std::memset(e->satZ, 0, sizeof(e->satZ)); }
+        if (p.rev.room == e->revRoomCur) e->revK = p.rev;
+        if (fx[M_REV] == 0 && (!e->revClean || e->revRoomCur != p.rev.room)) {   // riverbero fermo: coda pulita; cambio ambiente da fermo
+            std::memset(e->rv, 0, sizeof(e->rv)); std::memset(e->rvPre, 0, sizeof(e->rvPre)); std::memset(e->rvD, 0, sizeof(e->rvD));
+            std::memset(e->rvHz, 0, sizeof(e->rvHz)); e->revRoomCur = p.rev.room; e->revK = p.rev; e->revClean = true;
+        }
         if (fx[M_ELEC] > 0) {   // armoniche di pre e finale, solo dalla parte sotto 5 kHz
             for (int ch = 0; ch < 2; ch++) {
                 double lo = bq(p.eLP2, e->zE[ch][1], bq(p.eLP1, e->zE[ch][0], xs[ch]));
@@ -669,6 +1155,53 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (fx[M_WARM] > 0) {   // calore: saturazione morbida tipo valvola
             for (int ch = 0; ch < 2; ch++) { double w = std::tanh(xs[ch] * p.warmD) / p.warmD; xs[ch] += (w - xs[ch]) * fx[M_WARM]; }
         }
+        if (fx[M_SAT] > 0) {    // 0.13.9 saturazione (valvola / nastro / trasformatore)
+            for (int ch = 0; ch < 2; ch++) {
+                const SatP &k = e->satK;
+                double lo = bq(k.lp2, e->satZ[ch][1], bq(k.lp1, e->satZ[ch][0], xs[ch]));
+                lo = std::fmax(-1.5, std::fmin(1.5, lo));
+                double n = bq(k.dc, e->satZ[ch][2], k.a * lo * lo - k.b * lo * lo * lo);
+                double y = xs[ch] + n;
+                if (k.type == 1) y = bq(k.hs, e->satZ[ch][4], bq(k.bump, e->satZ[ch][3], y));
+                xs[ch] += (y - xs[ch]) * fx[M_SAT];
+            }
+        }
+        if (fx[M_AIR] > 0) {    // 0.13.9 aria: armoniche pari a livello costante (non crescono col volume) + scaffale
+            for (int ch = 0; ch < 2; ch++) {
+                double b = bq(p.airLP, e->airZ[ch][1], bq(p.airHP, e->airZ[ch][0], xs[ch]));
+                double en = b * b; e->airE[ch] += (en - e->airE[ch]) * (en > e->airE[ch] ? p.airAtk : p.airRel);
+                double g = b * b / (std::sqrt(e->airE[ch]) + 1e-4);
+                g = bq(p.airHP3, e->airZ[ch][3], bq(p.airHP2, e->airZ[ch][2], g));
+                double y = bq(p.airShelf, e->airZ[ch][4], xs[ch]) + g * p.airA;
+                xs[ch] += (y - xs[ch]) * fx[M_AIR];
+            }
+        }
+        if (fx[M_REV] > 0) {    // 0.13.9 riverbero (FDN 8 linee)
+            e->revClean = false;
+            const RevP &rk = e->revK;
+            double in = bq(rk.hp, e->rvHz, 0.5 * (xs[0] + xs[1]));
+            e->rvPre[e->rvPrePos] = in;
+            double pin = e->rvPre[(e->rvPrePos - rk.pre + kRevPre) % kRevPre];
+            e->rvPrePos = (e->rvPrePos + 1) % kRevPre;
+            double o[8];
+            for (int i = 0; i < 8; i++) {
+                double v = e->rv[i][(e->rvPos - rk.len[i] + kRevN) % kRevN];
+                e->rvD[i] += (v - e->rvD[i]) * rk.damp;   // alti che si spengono prima
+                o[i] = e->rvD[i];
+            }
+            // Hadamard 8 (veloce), normalizzata
+            double h[8]; for (int i = 0; i < 8; i++) h[i] = o[i];
+            for (int len = 1; len < 8; len <<= 1)
+                for (int i = 0; i < 8; i += len << 1)
+                    for (int j = i; j < i + len; j++) { double a = h[j], b2 = h[j + len]; h[j] = a + b2; h[j + len] = a - b2; }
+            const double nrm = 0.35355339059327373;
+            for (int i = 0; i < 8; i++) e->rv[i][e->rvPos] = pin * ((i & 1) ? -0.5 : 0.5) + h[i] * nrm * rk.g[i];
+            e->rvPos = (e->rvPos + 1) % kRevN;
+            double wl = (o[0] - o[2] + o[4] - o[6] + o[1] * 0.5 - o[7] * 0.5) * 0.45;
+            double wr = (o[1] - o[3] + o[5] - o[7] + o[0] * 0.5 - o[6] * 0.5) * 0.45;
+            double a = rk.mix * fx[M_REV];
+            xs[0] += wl * a; xs[1] += wr * a;
+        }
         if (fx[M_EXC] > 0) {    // brillantezza: armoniche delicate sopra 3,5 kHz
             for (int ch = 0; ch < 2; ch++) {
                 double hi = bq(p.exHP, e->zX[ch], xs[ch]);
@@ -685,6 +1218,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double k = 1.0 + e->pG * fx[M_PUNCH];
             xs[0] *= k; xs[1] *= k;
         }
+        e->tim.tick(xs);   // 0.14.0 Timbro
+        e->ana.tick(xs);   // 0.15.0 armoniche, Pultec, Baxandall, nastro
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 2;
         // convoluzione (ritardo di 256 campioni; il diretto viene ritardato uguale)
         if (convTarget > e->convFade) e->convFade = std::fmin(1, e->convFade + p.fadeStep * 2);
@@ -743,6 +1278,25 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 xs[0] = l * (1 - m) + r * m; xs[1] = r * (1 - m) + l * m;
             }
         }
+        {   // allineamento dei canali: ritardo frazionario (sinc con finestra), al microsecondo
+            int w = e->alPos;
+            e->alBuf[w][0] = xs[0]; e->alBuf[w][1] = xs[1];
+            if (p.alOn || e->alXf > 0) {
+                for (int c = 0; c < 2; c++) {
+                    double y = 0;
+                    for (int k = 0; k < kAlT; k++) y += p.alH[c][k] * e->alBuf[(w - p.alN0[c] - k) & (kAlN - 1)][c];
+                    if (e->alXf > 0) {
+                        double y0 = 0;
+                        for (int k = 0; k < kAlT; k++) y0 += e->alFrom[c][k] * e->alBuf[(w - e->alFromN0[c] - k) & (kAlN - 1)][c];
+                        double a = (double)e->alXf / 512;
+                        y = y0 * a + y * (1 - a);
+                    }
+                    xs[c] = y;
+                }
+                if (e->alXf > 0) e->alXf--;
+            }
+            e->alPos = (w + 1) & (kAlN - 1);
+        }
         if (agcActive) {
             double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1]));
             e->blkSs += 0.5 * (xs[0] * xs[0] + xs[1] * xs[1]); if (pk > e->blkPk) e->blkPk = pk; e->blkN++;
@@ -755,14 +1309,40 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->limFade -= limFStep;
             if (e->limFade <= 0) {
                 e->lastType = p.limType; e->limGain = 1;
-                e->limFade = p.limType == EQC_LIM_TRUEPEAK ? -(double)kLA * limFStep : 0.0;   // true-peak: aspetta che l'anticipo si riempia
+                e->limFade = (p.limType == EQC_LIM_TRUEPEAK || p.limType >= EQC_LIM_SLOW) ? -(double)kLA * limFStep : 0.0;   // true-peak: aspetta che l'anticipo si riempia
                 std::memset(e->dly, 0, sizeof(e->dly)); std::memset(e->ddry, 0, sizeof(e->ddry));
                 for (double &v : e->need) v = 1;
+                for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1;
                 e->dcx[0] = e->dcx[1] = e->dcy[0] = e->dcy[1] = 0;
+                e->nightEnv = 0; e->nightGain = 1; e->nightLv = -200;
             }
         } else if (e->limFade < 1) e->limFade = std::fmin(1.0, e->limFade + limFStep);
         const int lt = e->lastType;
         const double ceil = p.ceil;
+        if (lcActive) {   // compensazione: misura prima (senza compensazione), poi alza
+            for (int ch = 0; ch < 2; ch++) { double k = bq(p.kwHS, e->lcZ[0][1][ch], bq(p.kwHP, e->lcZ[0][0][ch], xs[ch])); e->lcSsPre += 0.5 * k * k; }
+            double g = lc0 + (lc1 - lc0) * (double)t / frames;
+            xs[0] *= g; xs[1] *= g;
+        }
+        if (soloActive) {   // Solo bande: tutto -> solo le finestre (somma), con dissolvenze morbide
+            e->soloMix += (soloMixT - e->soloMix) * soloK; if (soloMixT == 0 && e->soloMix < 1e-6) e->soloMix = 0;
+            double sum[2] = {0, 0};
+            for (int w = 0; w < EQC_SOLO_N; w++) {
+                e->soloG[w] += (soloGT[w] - e->soloG[w]) * soloK;
+                if (soloGT[w] == 0 && e->soloG[w] < 1e-6) {   // spenta: stato a zero, cosi' riparte pulita
+                    if (e->soloLive[w]) { e->soloG[w] = 0; std::memset(e->soloZ[w], 0, sizeof(e->soloZ[w])); e->soloLive[w] = 0; }
+                    continue;
+                }
+                e->soloLive[w] = 1;
+                for (int ch = 0; ch < 2; ch++) {
+                    double v = xs[ch];
+                    for (int st = 0; st < 4; st++) v = bq(e->soloC[w][st], e->soloZ[w][st][ch], v);
+                    sum[ch] += e->soloG[w] * v;
+                }
+            }
+            for (int ch = 0; ch < 2; ch++) xs[ch] = xs[ch] * (1 - e->soloMix) + sum[ch] * e->soloMix;
+        }
+        if (protActive) { double pk = std::fmax(std::fabs(xs[0]), std::fabs(xs[1])); if (pk > e->prPk) e->prPk = pk; e->prN++; }
         double ys[2] = {xs[0], xs[1]}, dr[2] = {dry[0], dry[1]};
         if (lt == EQC_LIM_TUBE || lt == EQC_LIM_TAPE) {
             // saturazione morbida sopra la soglia: guadagno 1 per i segnali piccoli
@@ -779,30 +1359,51 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 ys[ch] = y * ceil;
             }
         }
-        if (lt == EQC_LIM_TRUEPEAK) {
+        if (lt == EQC_LIM_NIGHT) {   // Notte: livello medio (50 ms su, 600 ms giu'), 3:1 sopra soglia-15 dB, guadagno liscio
+            double ms = 0.5 * (xs[0] * xs[0] + xs[1] * xs[1]);
+            e->nightEnv += (ms - e->nightEnv) * nAtk;   // media di potenza (50 ms)
+            double lvNow = 10 * std::log10(e->nightEnv * 2 + 1e-20);
+            // livello in dB: sale subito, scende piano (600 ms) ma in dB, cosi' dopo un forte non resta basso a lungo
+            e->nightLv = lvNow > e->nightLv ? lvNow : e->nightLv + (lvNow - e->nightLv) * nRel;
+            double lv = e->nightLv, knee = 20 * std::log10(ceil) - 15;
+            double gdb = lv > knee ? -(lv - knee) * (1 - 1.0 / 3) : 0;
+            double gt = std::pow(10.0, std::fmax(-12.0, gdb) / 20);
+            e->nightGain += (gt - e->nightGain) * nGc;
+            xs[0] *= e->nightGain; xs[1] *= e->nightGain;
+        }
+        if (lt == EQC_LIM_TRUEPEAK || lt >= EQC_LIM_SLOW) {
             // stima del picco vero (anche fra un campione e l'altro) e anticipo di kLA campioni
             double tp = 0;
-            for (int ch = 0; ch < 2; ch++) {
-                double *h = e->hist[ch], x3 = xs[ch];
-                tp = std::fmax(tp, std::fabs(x3));
-                for (int k = 1; k < 4; k++) {   // Catmull-Rom fra h[1] e h[2]
-                    double t2 = k / 4.0;
-                    double v = 0.5 * ((2 * h[1]) + (-h[0] + h[2]) * t2 + (2 * h[0] - 5 * h[1] + 4 * h[2] - x3) * t2 * t2
-                                      + (-h[0] + 3 * h[1] - 3 * h[2] + x3) * t2 * t2 * t2);
+            for (int ch = 0; ch < 2; ch++) {   // sovracampionamento x8 (interpolatore a 192 coefficienti): picchi fra i campioni
+                double *h = e->osHist[ch];
+                for (int j = kOsT - 1; j > 0; j--) h[j] = h[j - 1];
+                h[0] = xs[ch];
+                tp = std::fmax(tp, std::fabs(xs[ch]));
+                for (int ph = 1; ph < kOsF; ph++) {
+                    double v = 0; const double *c = e->osH[ph];
+                    for (int j = 0; j < kOsT; j++) v += c[j] * h[j];
                     tp = std::fmax(tp, std::fabs(v));
                 }
-                h[0] = h[1]; h[1] = h[2]; h[2] = x3;
             }
             e->need[e->lpos] = tp > ceil ? ceil / tp : 1.0;
+            // minimo sugli ultimi H campioni, poi media mobile di H: il guadagno scende con una rampa liscia
+            // e arriva al valore chiesto esattamente quando il picco esce (H = anticipo - ritardo della stima)
+            const int H = kLA - kOsT / 2 + 1;   // ritardo della stima: kOsT/2 campioni
             double mn = 1.0;
-            for (int k = 0; k < kLA; k++) mn = std::fmin(mn, e->need[k]);
-            if (mn < e->limGain) { e->limGain += (mn - e->limGain) * atkCoef; e->limHold = holdN; }
+            for (int k = 0; k < H; k++) { int i = e->lpos - k; if (i < 0) i += kLA; mn = std::fmin(mn, e->need[i]); }
+            int bp = e->boxPos;
+            e->boxSum += mn - e->boxR[bp]; e->boxR[bp] = mn;
+            e->boxPos = bp + 1 >= H ? 0 : bp + 1;
+            if (e->boxPos == 0) { double sm = 0; for (int k = 0; k < H; k++) sm += e->boxR[k]; e->boxSum = sm; }
+            double target = std::fmin(1.0, e->boxSum / H);
+            if (target <= e->limGain) { e->limGain = target; e->limHold = holdN; }
             else if (e->limHold > 0) e->limHold--;
-            else { e->limGain += (mn - e->limGain) * relCoef; if (e->limGain > 0.999999) e->limGain = mn; }
+            else { e->limGain += (target - e->limGain) * relCoef; if (e->limGain > 0.999999) e->limGain = target; }
+            double gs = e->limGain;
             for (int ch = 0; ch < 2; ch++) {
                 double o = e->dly[ch][e->lpos], od = e->ddry[ch][e->lpos];
                 e->dly[ch][e->lpos] = xs[ch]; e->ddry[ch][e->lpos] = dry[ch];
-                ys[ch] = o * e->limGain; dr[ch] = od;
+                ys[ch] = o * gs; dr[ch] = od;
             }
             e->lpos = (e->lpos + 1) % kLA;
         } else if (lt != EQC_LIM_OFF) {
@@ -817,12 +1418,35 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         } else {
             e->limGain = 1.0;
         }
+        {   // 0.16.3 anche per l'analisi del solo DAC
+            const unsigned w = e->dcapW.load(std::memory_order_relaxed) & 32767;
+            e->dcapIn[w] = (float)(0.5 * (ys[0] + ys[1]));
+            e->dac.tick(ys, e->fs);   // 0.14.0 DAC virtuale
+            e->dcapOut[w] = (float)(0.5 * (ys[0] + ys[1]));
+            e->dcapW.store(e->dcapW.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        }
+        const double gNow = e->limGain * (lt == EQC_LIM_NIGHT ? e->nightGain : 1.0);
         if (e->limGain < 0.999) clipped++;
-        if (e->limGain < minLim) minLim = e->limGain;
+        if (gNow < minLim) minLim = gNow;
+        if (lcActive) { for (int ch = 0; ch < 2; ch++) { double k = bq(p.kwHS, e->lcZ[1][1][ch], bq(p.kwHP, e->lcZ[1][0][ch], ys[ch])); e->lcSsPost += 0.5 * k * k; } e->lcN++; }
         for (int ch = 0; ch < 2; ch++) {
             double x = ys[ch];
-            if (x > 1.0) { x = 1.0; hard++; } else if (x < -1.0) { x = -1.0; hard++; }
-            double o = (wet * x + (1 - wet) * dr[ch]) * std::fmax(0.0, e->limFade);
+            // clip vero solo oltre 0 dB di piu' di 0,005 dB (a soglia 0 dB il limitatore arriva a 1,0 con gli arrotondamenti)
+            if (x > 1.0) { if (x > 1.0006) hard++; x = 1.0; } else if (x < -1.0) { if (x < -1.0006) hard++; x = -1.0; }
+            const double bm = e->bypassMatched.load(std::memory_order_relaxed) ? e->gainNow : 1.0;
+            double o = (wet * x + (1 - wet) * dr[ch] * bm) * std::fmax(0.0, e->limFade);
+            if (e->sFade < 1) o *= e->sFade;
+            if (p.dBits && wet > 0 && std::isfinite(o)) {   // dithering TPDF (0.16.7: non in Bypass, dove i campioni passano intatti) (+ noise shaping) sulla griglia a 16 o 24 bit
+                const double q = p.dBits == 16 ? 32768.0 : 8388608.0;
+                double *er = e->dErr[ch], w = o * q;
+                if (p.dShape) w -= 1.623 * er[0] - 0.982 * er[1] + 0.109 * er[2];
+                unsigned r = e->rng; r ^= r << 13; r ^= r >> 17; r ^= r << 5; double r1 = r * 2.3283064365386963e-10;
+                r ^= r << 13; r ^= r >> 17; r ^= r << 5; double r2 = r * 2.3283064365386963e-10; e->rng = r;
+                double y = std::floor(w + (r1 - r2) + 0.5);
+                y = std::fmax(-q, std::fmin(q - 1, y));
+                er[2] = er[1]; er[1] = er[0]; er[0] = std::fmax(-4.0, std::fmin(4.0, y - w));
+                o = y / q;
+            }
             if (!std::isfinite(o)) { if (!bad) bad = 5; o = 0; }
             out[ch][t] = bad ? 0.f : (float)o;
         }
@@ -836,9 +1460,388 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);
     if (compMin < e->compMin.load(std::memory_order_relaxed)) e->compMin.store((float)compMin, std::memory_order_relaxed);
     if (minLim < e->minLim.load(std::memory_order_relaxed)) e->minLim.store((float)minLim, std::memory_order_relaxed);
+    if (dynMinB < e->dynMin.load(std::memory_order_relaxed)) e->dynMin.store(dynMinB, std::memory_order_relaxed);
 #if defined(__x86_64__) || defined(__i386__)
     _mm_setcsr(csr);
 #endif
 }
 
 }  // extern "C"
+
+// riferimento lineare, allineamento e guadagno (comune a eqc_distortion e alla mappa)
+static double dist_core(eqc_engine *sc, eqc_engine *src, const float *in, const float *out, int n, int *lag_out, std::vector<float> *ref, double *gain, bool dacOnly = false,
+                        const float *inR = nullptr, const float *outR = nullptr) {
+    if (!sc || !src || n < 2048) return -1;
+    // copia dello stato lineare (solo thread interfaccia): moduli non lineari, dinamica e limitatore spenti
+    sc->fs = src->fs;
+    std::memcpy(sc->graphic, src->graphic, sizeof(sc->graphic)); std::memcpy(sc->gq, src->gq, sizeof(sc->gq));
+    std::memcpy(sc->param, src->param, sizeof(sc->param)); sc->nparam = src->nparam;
+    std::memcpy(sc->user, src->user, sizeof(sc->user)); sc->nuser = src->nuser;
+    sc->presence = src->presence; sc->profile_pre = 0; sc->level = 0; sc->bypass = 0;
+    sc->dsp = src->dsp;
+    eqc_dsp &d = sc->dsp;
+    d.elec_h2 = d.elec_h3 = 0; d.voice_on = 0; d.bmono_on = 0; d.bplus_on = 0; d.amb_on = 0; d.dess_on = 0; d.warm_on = 0; d.sat_on = 0; d.air_on = 0; d.rev_on = 0;
+    d.punch_on = 0; d.conv_on = 0; d.comp_on = 0; d.agc_on = 0; d.xfeed_on = 0; d.width_on = 0; d.bal_on = 0;
+    d.lin_on = 0; d.dyn_n = 0; d.align_on = 0; d.ms_mode = 0; d.lim_comp = 0; d.dither_bits = 0; d.ceiling_db = 99;
+    d.prot_on = 0;   // 0.16.6 anche la protezione (abbassa l'ingresso nel tempo): nel riferimento, senza Livello, scattava da sola sui brani sopra 0 dB e falsava la misura
+    d.delay_l_ms = d.delay_r_ms = 0; d.swap_lr = 0;
+    sc->limType = EQC_LIM_OFF;
+    if (dacOnly) {   // 0.16.3 solo il DAC: niente EQ, filtri, DSP, Timbro, Analogico; resta solo il DAC ideale con lo stesso filtro
+        std::memset(sc->graphic, 0, sizeof(sc->graphic)); sc->nparam = 0; sc->nuser = 0; sc->presence = 0;
+        d = eqc_dsp{}; d.ceiling_db = 99;   // nessun modulo DSP
+    }
+    set_scale(sc); compensate(sc); publish(sc);
+    // 0.14.9: anche il riferimento passa nel DAC, con lo stesso filtro ma convertitore ideale e senza stadio d'uscita:
+    // il filtro del DAC (NOS, lento, fase minima) e' lineare e non e' distorsione; restano i difetti e le armoniche vere
+    if (src->dacSet.on) {
+        eqc_dac dd = src->dacSet; dd.listen = 0; dd.amount = 0; dd.stage = dd.stage > 0 ? dd.stage + 10 : 0; dd.dither = 0;
+        sc->dacSet = dd; publish_dac(sc);
+    } else if (sc->dacSet.on) { sc->dacSet.on = 0; publish_dac(sc); }
+    // 0.15.0 anche le parti lineari di Timbro (Scena) e Analogico (Pultec, Baxandall, nastro quasi pulito) vanno nel riferimento:
+    // cambiano il suono ma non sono distorsione. Restano fuori armoniche, Colore, Attacco, Aria e la saturazione del nastro.
+    {
+        eqc_timbre t = {}; t.on = dacOnly ? 0 : src->timSet.on; t.scena = src->timSet.scena;
+        sc->timSet = t; publish_tim(sc);
+        eqc_analog a = src->anaSet; a.harm_type = 0; a.tape_drive = 0;
+        if (dacOnly) a = eqc_analog{};
+        sc->anaSet = a; publish_ana(sc);
+    }
+    reset_state(sc);
+    // 0.16.6 in stereo quando ci sono i due canali: Scena, ampiezza, crossfeed lavorano su sinistro e destro separati,
+    // e col solo canale centrale la misura contava come "suono nuovo" anche cio' che e' solo spazio (Scena su musica stereo: 4%)
+    std::vector<float> y(in, in + n), y2(inR ? inR : in, (inR ? inR : in) + n);
+    std::vector<float> om;
+    if (outR) { om.resize(n); for (int k = 0; k < n; k++) om[k] = 0.5f * (out[k] + outR[k]); out = om.data(); }
+    // in Bypass il riferimento e' il brano stesso (curva piatta): non si filtra
+    if (!src->bypass || dacOnly) for (int i = 0; i < n; i += 256) { int m = std::min(256, n - i); eqc_process(sc, &y[i], &y2[i], &y[i], &y2[i], m); }
+    reset_state(sc);
+    if (inR) for (int k = 0; k < n; k++) y[k] = 0.5f * (y[k] + y2[k]);
+    // allineamento: il ritardo con la correlazione piu' alta (0..1024), sulla seconda meta' (i filtri si sono assestati)
+    const int a = (n * 3) / 4, maxLag = std::min(1024, a - 1);
+    double best = -1, bestG = 0; int bestL = 0;
+    double sOut = 0; for (int k = a; k < n; k++) sOut += (double)out[k] * out[k];
+    if (sOut < 1e-9 * (n - a)) return -1;   // silenzio
+    for (int L = 0; L <= maxLag; L++) {
+        double xy = 0, yy = 0;
+        for (int k = a; k < n; k++) { double v = y[k - L]; xy += out[k] * v; yy += v * v; }
+        if (yy <= 0) continue;
+        double c = xy * xy / yy;   // energia spiegata
+        if (c > best) { best = c; bestG = xy / yy; bestL = L; }
+    }
+    double r = 0;
+    for (int k = a; k < n; k++) { double e = out[k] - bestG * y[k - bestL]; r += e * e; }
+    if (lag_out) *lag_out = bestL;
+    if (gain) *gain = bestG;
+    if (ref) { ref->assign(n, 0.f); for (int k = bestL; k < n; k++) (*ref)[k] = y[k - bestL]; }
+    return 100.0 * std::sqrt(r / sOut);
+}
+double eqc_distortion(eqc_engine *sc, eqc_engine *src, const float *in, const float *out, int n, int *lag_out) {
+    return dist_core(sc, src, in, out, n, lag_out, nullptr, nullptr);
+}
+double eqc_distortion_stereo(eqc_engine *sc, eqc_engine *src, const float *inL, const float *inR, const float *outL, const float *outR, int n, int *lag_out) {
+    return dist_core(sc, src, inL, outL, n, lag_out, nullptr, nullptr, false, inR, outR);
+}
+static void spectrum_db(const float *x, int n, double fs, float *db, int nbins, double fmin, double fmax);
+double eqc_distortion_map_stereo(eqc_engine *sc, eqc_engine *src, const float *inL, const float *inR, const float *outL, const float *outR, int n,
+                                 float *sig_db, float *res_db, int nbins, double fmin, double fmax) {
+    std::vector<float> ref; double g = 0; int L = 0;
+    double pct = dist_core(sc, src, inL, outL, n, &L, &ref, &g, false, inR, outR);
+    if (pct < 0 || (int)ref.size() != n) { for (int i = 0; i < nbins; i++) { if (sig_db) sig_db[i] = -160; if (res_db) res_db[i] = -160; } return pct; }
+    std::vector<float> om(n), res(n);
+    for (int k = 0; k < n; k++) { om[k] = 0.5f * (outL[k] + outR[k]); res[k] = k >= L ? (float)(om[k] - g * ref[k]) : 0.f; }
+    // 0.16.7 solo la seconda meta': all'inizio i filtri del riferimento si stanno assestando (falsi rossi nei bassi)
+    if (sig_db) spectrum_db(om.data() + n / 2, n - n / 2, src->fs, sig_db, nbins, fmin, fmax);
+    if (res_db) spectrum_db(res.data() + n / 2, n - n / 2, src->fs, res_db, nbins, fmin, fmax);
+    return pct;
+}
+
+// ---------- 0.16.3 forma del DAC: risposta in frequenza delle sue parti lineari (filtro digitale, filtro analogico, carattere) ----------
+int eqc_dac_response(eqc_engine *e, const double *freqs, double *out_db, int n) {
+    for (int k = 0; k < n; k++) out_db[k] = 0;
+    if (!e || !e->dacSet.on || e->dacSet.listen != 0) return 0;
+    {   // gia' calcolata con le stesse regolazioni e le stesse frequenze?
+        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0;
+        if (std::memcmp(&k, &e->respKey, sizeof k) == 0 && (int)e->respF.size() == n && std::equal(freqs, freqs + n, e->respF.begin())) {
+            for (int i = 0; i < n; i++) out_db[i] = e->respV[i];
+            return 1;
+        }
+        e->respKey = k;
+    }
+    eqc_engine *sc = eqc_create(e->fs);
+    if (!sc) return 0;
+    eqc_set_limiter(sc, EQC_LIM_OFF, 0);
+    eqc_dac d = e->dacSet; d.amount = 0; d.dither = 0; d.stage = d.stage > 0 ? d.stage + 10 : 0;
+    eqc_set_dac(sc, &d);
+    // l'impulso arriva dopo che il DAC e' entrato del tutto (la sua dissolvenza d'ingresso falserebbe la misura)
+    const int N = 16384, T = 32768, at = 12000;
+    std::vector<float> l(T, 0.f), r(T, 0.f);
+    l[at] = r[at] = 0.25f;
+    for (int i = 0; i < T; i += 512) eqc_process(sc, &l[i], &r[i], &l[i], &r[i], 512);
+    eqc_destroy(sc);
+    std::vector<std::complex<double>> a(N);
+    for (int i = 0; i < N; i++) a[i] = l[at - 512 + i] / 0.25;
+    eqdac::fft(a, false);
+    auto mag = [&](double f) { double x = f / e->fs * N; int i = (int)x; double t = x - i;
+        if (i < 0 || i + 1 > N / 2) return -120.0;
+        double m = std::abs(a[i]) * (1 - t) + std::abs(a[i + 1]) * t; return 20 * std::log10(m + 1e-9); };
+    const double ref = mag(1000);
+    for (int k = 0; k < n; k++) out_db[k] = mag(std::fmin(freqs[k], 0.499 * e->fs)) - ref;   // 0.16.12 oltre la meta' della frequenza (22 kHz a 44,1) si tiene l'ultimo valore: prima -60 dB schiacciava tutta la curva
+    e->respF.assign(freqs, freqs + n); e->respV.assign(out_db, out_db + n);
+    return 1;
+}
+
+// ---------- 0.16.11 forma di DAC, Palette e Analogico insieme (le parti lineari: filtri del DAC, carattere, Palette,
+// Baxandall, Pultec, colore del nastro). Le armoniche, Colore, Attacco e Aria non cambiano la forma e restano fuori.
+int eqc_color_response(eqc_engine *e, const double *freqs, double *out_db, int n) {
+    for (int k = 0; k < n; k++) out_db[k] = 0;
+    if (!e) return 0;
+    const bool dacOn = e->dacSet.on && e->dacSet.listen == 0;
+    eqc_analog a = e->anaSet; a.harm_type = 0;
+    bool anaOn = a.on && (a.bax_bass != 0 || a.bax_treble != 0 || a.pul_low_boost != 0 || a.pul_low_atten != 0 || a.pul_high_boost != 0 || a.pul_high_atten != 0 || a.tape_on);
+    for (int i = 0; i < 6; i++) if (a.on && a.palette[i] != 0) anaOn = true;
+    if (!dacOn && !anaOn) return 0;
+    {   // gia' calcolata con le stesse regolazioni?
+        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0;
+        if (!dacOn) k = eqc_dac{};
+        if (std::memcmp(&k, &e->colKeyD, sizeof k) == 0 && std::memcmp(&a, &e->colKeyA, sizeof a) == 0 && (int)e->colF.size() == n && std::equal(freqs, freqs + n, e->colF.begin())) {
+            for (int i = 0; i < n; i++) out_db[i] = e->colV[i];
+            return 1;
+        }
+        e->colKeyD = k; e->colKeyA = a;
+    }
+    eqc_engine *sc = eqc_create(e->fs);
+    if (!sc) return 0;
+    eqc_set_limiter(sc, EQC_LIM_OFF, 0);
+    if (dacOn) { eqc_dac d = e->dacSet; d.amount = 0; d.dither = 0; d.stage = d.stage > 0 ? d.stage + 10 : 0; eqc_set_dac(sc, &d); }
+    if (anaOn) eqc_set_analog(sc, &a);
+    const int N = 16384, T = 32768, at = 12000;
+    const float amp = 0.01f;   // impulso piccolo: il nastro resta nella sua zona lineare
+    std::vector<float> l(T, 0.f), r(T, 0.f);
+    l[at] = r[at] = amp;
+    for (int i = 0; i < T; i += 512) eqc_process(sc, &l[i], &r[i], &l[i], &r[i], 512);
+    eqc_destroy(sc);
+    std::vector<std::complex<double>> v(N);
+    for (int i = 0; i < N; i++) v[i] = l[at - 512 + i] / amp;
+    eqdac::fft(v, false);
+    auto mag = [&](double f) { double x = f / e->fs * N; int i = (int)x; double t = x - i;
+        if (i < 0 || i + 1 > N / 2) return -120.0;
+        double m = std::abs(v[i]) * (1 - t) + std::abs(v[i + 1]) * t; return 20 * std::log10(m + 1e-9); };
+    const double ref = mag(1000);
+    for (int k = 0; k < n; k++) out_db[k] = mag(std::fmin(freqs[k], 0.499 * e->fs)) - ref;   // 0.16.12 oltre la meta' della frequenza (22 kHz a 44,1) si tiene l'ultimo valore: prima -60 dB schiacciava tutta la curva
+    e->colF.assign(freqs, freqs + n); e->colV.assign(out_db, out_db + n);
+    return 1;
+}
+
+// ---------- 0.16.3 dinamica (metodo DR: picco, secondo piu' alto, contro il volume medio del 20% piu' forte) ----------
+double eqc_dr(const float *blocks, int n, int which) {
+    if (!blocks || n < 5) return -1;
+    double sum = 0; int chs = 0;
+    for (int ch = 0; ch < 2; ch++) {
+        std::vector<double> r, p;
+        for (int i = 0; i < n; i++) {
+            double rv = blocks[8 * i + 2 * which + ch], pv = blocks[8 * i + 4 + 2 * which + ch];
+            if (rv > 1e-4) { r.push_back(rv); p.push_back(pv); }   // i blocchi di silenzio non contano
+        }
+        if (r.size() < 5) continue;
+        std::sort(p.begin(), p.end(), std::greater<double>());
+        std::sort(r.begin(), r.end(), std::greater<double>());
+        const double pk = p.size() >= 2 ? p[1] : p[0];
+        const size_t top = std::max<size_t>(1, (size_t)std::ceil(0.2 * r.size()));
+        double ms = 0; for (size_t i = 0; i < top; i++) ms += r[i] * r[i];
+        const double rms = std::sqrt(ms / top);
+        if (rms <= 0 || pk <= 0) continue;
+        sum += 20 * std::log10(pk / rms); chs++;
+    }
+    return chs ? sum / chs : -1;
+}
+
+// 0.16.4 di quanto EQPec cambia la dinamica, blocco per blocco (picco contro volume medio dentro lo stesso blocco di 3 s):
+// un cambio di volume lento (il Livello che si muove, il volume automatico) non conta, un compressore o un limitatore si'.
+// Media sul 20% dei blocchi piu' forti del brano, i due canali. Negativo = EQPec schiaccia.
+double eqc_dr_delta(const float *blocks, int n) {
+    if (!blocks || n < 5) return 0;
+    std::vector<std::pair<double, double>> v;   // (volume del blocco, differenza di cresta in dB)
+    for (int i = 0; i < n; i++) for (int ch = 0; ch < 2; ch++) {
+        const double ri = blocks[8 * i + ch], ro = blocks[8 * i + 2 + ch], pi = blocks[8 * i + 4 + ch], po = blocks[8 * i + 6 + ch];
+        if (ri > 1e-4 && ro > 1e-5 && pi > 0 && po > 0) v.push_back({ri, 20 * std::log10(po / ro) - 20 * std::log10(pi / ri)});
+    }
+    if (v.size() < 10) return 0;
+    std::sort(v.begin(), v.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first > b.first; });
+    const size_t top = std::max<size_t>(2, (size_t)std::ceil(0.2 * v.size()));
+    double s = 0; for (size_t i = 0; i < top; i++) s += v[i].second;
+    return s / top;
+}
+
+// ---------- 0.16.7 prova Bypass bit perfect ----------
+// Cerca il ritardo a cui l'uscita e' uguale all'ingresso e conta i campioni identici bit per bit (i due canali).
+// Ritorna la percentuale di campioni identici (-1 se silenzio), il ritardo e lo scarto massimo (dBFS, -200 se nessuno).
+double eqc_bitperfect(const float *inL, const float *inR, const float *outL, const float *outR, int n, int *lag_out, double *maxdiff_db) {
+    if (lag_out) *lag_out = 0;
+    if (maxdiff_db) *maxdiff_db = -200;
+    if (!inL || !inR || !outL || !outR || n < 1024) return -1;
+    double e = 0; for (int k = 0; k < n; k++) e += (double)outL[k] * outL[k] + (double)outR[k] * outR[k];
+    if (e < 1e-10 * n) return -1;   // silenzio: non si puo' dire
+    const int maxLag = n / 2, a = n / 2;
+    int bestL = 0; long best = -1;
+    for (int L = 0; L <= maxLag; L++) {
+        int quick = 0;   // prima un assaggio di 64 punti: se meno di un quarto coincide, questo ritardo non e' quello giusto
+        for (int q = 0; q < 64; q++) { int k = a + q * ((n - a) / 64); quick += (outL[k] == inL[k - L]); }
+        if (quick < 16) continue;
+        long same = 0;
+        for (int k = a; k < n; k += 4) same += (outL[k] == inL[k - L]) + (outR[k] == inR[k - L]);
+        if (same > best) { best = same; bestL = L; }
+    }
+    if (best < 0) {   // nessun ritardo con campioni uguali: si cerca quello piu' simile, per dire di quanto si scosta
+        double be = 1e300;
+        for (int L = 0; L <= maxLag; L += 1) {
+            double s = 0; for (int k = a; k < n; k += 16) { double d = (double)outL[k] - inL[k - L]; s += d * d; }
+            if (s < be) { be = s; bestL = L; }
+        }
+    }
+    long same = 0; double md = 0;
+    for (int k = a; k < n; k++) {
+        same += (outL[k] == inL[k - bestL]) + (outR[k] == inR[k - bestL]);
+        md = std::fmax(md, std::fmax(std::fabs((double)outL[k] - inL[k - bestL]), std::fabs((double)outR[k] - inR[k - bestL])));
+    }
+    if (lag_out) *lag_out = bestL;
+    if (maxdiff_db) *maxdiff_db = md > 0 ? 20 * std::log10(md) : -200;
+    return 100.0 * same / (2.0 * (n - a));
+}
+
+// ---------- 0.15.0 Analisi ----------
+static void spectrum_db(const float *x, int n, double fs, float *db, int nbins, double fmin, double fmax) {
+    int N = 1; while (N * 2 <= n && N < 16384) N *= 2;
+    for (int i = 0; i < nbins; i++) db[i] = -160;
+    if (N < 256 || nbins < 1 || fs <= 0) return;
+    std::vector<std::complex<double>> a(N);
+    double sw = 0;
+    for (int i = 0; i < N; i++) { double w = 0.5 - 0.5 * std::cos(2 * M_PI * i / (N - 1)); a[i] = w * x[n - N + i]; sw += w; }
+    eqdac::fft(a, false);
+    std::vector<double> mag(N / 2 + 1);
+    for (int i = 0; i <= N / 2; i++) mag[i] = 2 * std::abs(a[i]) / sw;
+    {   // sui picchi, interpolazione parabolica in dB: un seno fra due bin si legge al suo livello vero
+        std::vector<double> c = mag;
+        for (int i = 2; i < N / 2 - 1; i++)
+            if (mag[i] > mag[i - 1] && mag[i] >= mag[i + 1] && mag[i] > 1e-7) {
+                double al = 20 * std::log10(mag[i - 1] + 1e-12), be = 20 * std::log10(mag[i]), ga = 20 * std::log10(mag[i + 1] + 1e-12);
+                double den = al - 2 * be + ga, p = std::fabs(den) > 1e-9 ? 0.5 * (al - ga) / den : 0;
+                c[i] = std::pow(10.0, (be - 0.25 * (al - ga) * p) / 20);
+            }
+        mag.swap(c);
+    }
+    const double df = fs / N, lr = std::log(fmax / fmin);
+    for (int b = 0; b < nbins; b++) {
+        double f0 = fmin * std::exp(lr * b / nbins), f1 = fmin * std::exp(lr * (b + 1) / nbins);
+        int i0 = (int)std::ceil(f0 / df), i1 = (int)std::floor(f1 / df);
+        double m = 0;
+        if (i1 >= i0) { for (int i = std::max(1, i0); i <= std::min(N / 2, i1); i++) m = std::max(m, mag[i]); }
+        else { double fi = std::sqrt(f0 * f1) / df; int k = std::max(1, std::min(N / 2 - 1, (int)fi)); double t = fi - k; m = mag[k] * (1 - t) + mag[k + 1] * t; }
+        db[b] = (float)(20 * std::log10(m + 1e-9));
+    }
+}
+void eqc_spectrum(const float *x, int n, double fs, float *db, int nbins, double fmin, double fmax) {
+    if (x && db) spectrum_db(x, n, fs, db, nbins, fmin, fmax);
+}
+double eqc_distortion_map(eqc_engine *sc, eqc_engine *src, const float *in, const float *out, int n,
+                          float *sig_db, float *res_db, int nbins, double fmin, double fmax) {
+    std::vector<float> ref; double g = 0; int L = 0;
+    double pct = dist_core(sc, src, in, out, n, &L, &ref, &g);
+    if (pct < 0 || (int)ref.size() != n) { for (int i = 0; i < nbins; i++) { if (sig_db) sig_db[i] = -160; if (res_db) res_db[i] = -160; } return pct; }
+    std::vector<float> res(n);
+    for (int k = 0; k < n; k++) res[k] = k >= L ? (float)(out[k] - g * ref[k]) : 0.f;
+    // 0.16.7 solo la seconda meta': all'inizio i filtri del riferimento si stanno assestando (falsi rossi nei bassi)
+    if (sig_db) spectrum_db(out + n / 2, n - n / 2, src->fs, sig_db, nbins, fmin, fmax);
+    if (res_db) spectrum_db(res.data() + n / 2, n - n / 2, src->fs, res_db, nbins, fmin, fmax);
+    return pct;
+}
+
+// ---- 0.16.3 analisi del solo DAC ----
+int eqc_dac_capture(eqc_engine *e, float *in, float *out, int n) {
+    if (!e || n <= 0) return 0;
+    if (n > 32768) n = 32768;
+    const unsigned w = e->dcapW.load(std::memory_order_acquire);
+    for (int k = 0; k < n; k++) { unsigned i = (w - (unsigned)n + (unsigned)k) & 32767; in[k] = e->dcapIn[i]; out[k] = e->dcapOut[i]; }
+    return n;
+}
+double eqc_dac_map(eqc_engine *sc, eqc_engine *src, const float *in, const float *out, int n,
+                   float *sig_db, float *res_db, int nbins, double fmin, double fmax) {
+    for (int i = 0; i < nbins; i++) { if (sig_db) sig_db[i] = -160; if (res_db) res_db[i] = -160; }
+    if (!src || !src->dacSet.on) return -2;
+    std::vector<float> ref; double g = 0; int L = 0;
+    double pct = dist_core(sc, src, in, out, n, &L, &ref, &g, true);
+    if (pct < 0 || (int)ref.size() != n) return pct;
+    std::vector<float> res(n);
+    for (int k = 0; k < n; k++) res[k] = k >= L ? (float)(out[k] - g * ref[k]) : 0.f;
+    // 0.16.7 solo la seconda meta': all'inizio i filtri del riferimento si stanno assestando (falsi rossi nei bassi)
+    if (sig_db) spectrum_db(out + n / 2, n - n / 2, src->fs, sig_db, nbins, fmin, fmax);
+    if (res_db) spectrum_db(res.data() + n / 2, n - n / 2, src->fs, res_db, nbins, fmin, fmax);
+    return pct;
+}
+
+// ---- 0.13.0 frequenza nativa ----
+static bool rate_ok(double r, const double *rg, int n) {
+    for (int i = 0; i < n; i++) if (r >= rg[2 * i] - 0.5 && r <= rg[2 * i + 1] + 0.5) return true;
+    return false;
+}
+double eqc_pick_rate(double want, const double *ranges, int nranges, double current) {
+    if (want <= 0 || !ranges || nranges <= 0) return current;
+    if (rate_ok(want, ranges, nranges)) return want;
+    // stessa famiglia, rapporto intero: prima il piu' vicino (x2 e /2), a parita' il piu' alto (non si perde banda)
+    const double ratios[] = {2, 0.5, 4, 0.25, 8, 0.125};
+    for (double k : ratios) if (rate_ok(want * k, ranges, nranges)) return want * k;
+    return current;
+}
+int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
+                    double rate, int channels_wanted) {
+    int best = -1; double bs = -1;
+    for (int i = 0; i < n; i++) {
+        if (rate < rmin[i] - 0.5 || rate > rmax[i] + 0.5) continue;
+        if (channels_wanted > 0 && channels[i] != channels_wanted) continue;
+        double sc = is_float[i] ? (bits[i] >= 32 ? 24.5 : bits[i]) : bits[i];
+        if (sc > bs) { bs = sc; best = i; }
+    }
+    return best;
+}
+
+// ---- 0.13.1 formato del segnale in ingresso ----
+void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzfrac) {
+    int nz = 0, on16 = 0, on24 = 0;
+    for (int i = 0; i < n; i++) {
+        double v = x[i]; if (std::fabs(v) < 1e-9) continue;
+        nz++; double a = v * 65536.0, b = v * 16777216.0;
+        if (std::fabs(a - std::round(a)) < 1e-4) on16++;
+        if (std::fabs(b - std::round(b)) < 1e-3) on24++;
+    }
+    if (f16) *f16 = nz ? (double)on16 / nz : 0; if (f24) *f24 = nz ? (double)on24 / nz : 0; if (nzfrac) *nzfrac = n ? (double)nz / n : 0;
+}
+int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
+    if (hf_db) *hf_db = -200;
+    if (!x || n < 1024) return -1;
+    int nz = 0, on16 = 0, on24 = 0;
+    for (int i = 0; i < n; i++) {
+        double v = x[i];
+        if (std::fabs(v) < 1e-9) continue;
+        nz++;
+        // ingresso mono = (L+R)/2: un brano a 16 bit cade sulla griglia di 2^-16, uno a 24 bit su 2^-24
+        double a = v * 65536.0, b = v * 16777216.0;
+        if (std::fabs(a - std::round(a)) < 1e-4) on16++;
+        if (std::fabs(b - std::round(b)) < 1e-3) on24++;
+    }
+    int bits = -1;
+    if (nz >= n / 4) bits = on16 >= nz * 0.9 ? 16 : on24 >= nz * 0.9 ? 24 : 0;   // 0.13.11: 90% (un caso a caso fuori griglia non cancella la misura; per caso ne cade ~0,02%)
+    if (hf_db && fs >= 88200 && nz >= n / 4) {
+        // 4 passa-alto a 22 kHz (Butterworth 8 poli) e confronto delle energie
+        const double qs[4] = {0.5098, 0.6013, 0.9000, 2.5629};
+        double e = 0, et = 0;
+        std::vector<double> y(x, x + n);
+        for (double q : qs) {
+            double w0 = 2 * M_PI * 22000 / fs, al = std::sin(w0) / (2 * q), c = std::cos(w0), a0 = 1 + al;
+            double b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, b2 = b0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+            double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+            for (int i = 0; i < n; i++) { double in = y[i], o = b0 * in + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = in; y2 = y1; y1 = o; y[i] = o; }
+        }
+        for (int i = n / 4; i < n; i++) { e += y[i] * y[i]; et += (double)x[i] * x[i]; }
+        *hf_db = et > 0 ? 10 * std::log10(e / et + 1e-30) : -200;
+    }
+    return bits;
+}

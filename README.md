@@ -11,7 +11,7 @@ Interfaccia in Swift/AppKit, motore audio in C++ (`Sources/EQCore`), riutilizzab
 - Preset compatibili con EQPec Python (`name`, `preamp_db`, `bands`). Importa anche file AutoEQ / Equalizer APO (.txt).
 
 ## Build
-GitHub Actions (`.github/workflows/build.yml`) crea `EQPec-<versione>.dmg`. In locale: `scripts/make_app.sh` (serve Xcode).
+Per compilare: `./build.sh` (vedi `LEGGIMI.txt`).
 
 ## Crediti
 Profili cuffie: [AutoEQ](https://github.com/jaakkopasanen/AutoEq) di Jaakko Pasanen, licenza MIT (`Resources/AUTOEQ_LICENSE.txt`).
