@@ -599,7 +599,7 @@ final class DialView: FlippedView {
             // 0.18.2 colori come sull'anello: ambra = quello che esce (come il pallino), blu = quello scelto (come l'indice)
             let outCol = Theme.dark ? Theme.amber : Theme.c(196, 110, 20)
             Theme.draw(txt(lv), at: NSPoint(x: c.x, y: c.y - 5), size: 20, color: outCol, weight: .regular)
-            Theme.draw("uscita · scelto " + txt(value), at: NSPoint(x: c.x, y: c.y + 14), size: 8.5, color: Theme.accent)
+            Theme.draw("scelto " + txt(value), at: NSPoint(x: c.x, y: c.y + 14), size: 8.5, color: Theme.accent)
             _ = ink; _ = sub2
         } else {
             Theme.draw(txt(value), at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)
