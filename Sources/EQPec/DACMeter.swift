@@ -25,11 +25,14 @@ enum DACJudge {
         else { v.append(Verdict(level: 2, text: "Armoniche (THD \(pct(th))" + (evenFirst ? "" : ", dispari prevalenti") + "): si sente, il suono si indurisce o si sporca. Abbassa lo stadio d'uscita o i difetti.")) }
         // THD+N
         let n = r.thdn_db
-        v.append(Verdict(level: n < -90 ? 0 : n < -70 ? 1 : 2, text: "THD+N \(pct(r.thdn_pct)) (\(db(n))): " + (n < -100 ? "livello da DAC di riferimento." : n < -90 ? "ottimo." : n < -70 ? "buono, ma rumore o armoniche si misurano." : "scarso: si sente su musica piano.")))
+        let byHarm = r.thd_pct > 0.7 * r.thdn_pct && evenFirst   // quasi tutto e' la 2a armonica dello stadio, non rumore
+        if byHarm && n >= -90 { v.append(Verdict(level: 1, text: "THD+N \(pct(r.thdn_pct)) (\(db(n))): quasi tutto è la seconda armonica dello stadio d'uscita, non rumore. È il prezzo del calore: scelta di gusto, non un difetto.")) }
+        else { v.append(Verdict(level: n < -90 ? 0 : n < -70 ? 1 : 2, text: "THD+N \(pct(r.thdn_pct)) (\(db(n))): " + (n < -100 ? "livello da DAC di riferimento." : n < -90 ? "ottimo." : n < -70 ? "buono, ma rumore o armoniche si misurano." : "scarso: si sente su musica piano."))) }
         // intermodulazione
         let im = max(r.imd_ccif_db, r.imd_smpte_db)
-        v.append(Verdict(level: im < -90 ? 0 : im < -70 ? 1 : 2, text: "Intermodulazione (CCIF \(db(r.imd_ccif_db)), SMPTE \(db(r.imd_smpte_db))): " +
-            (im < -90 ? "alti puliti, niente suoni \"fantasma\"." : im < -70 ? "lieve: con piatti e archi forti un filo di durezza possibile." : "alta: alti duri, fatica d'ascolto.")))
+        if im >= -70 && evenFirst { v.append(Verdict(level: 1, text: "Intermodulazione (CCIF \(db(r.imd_ccif_db)), SMPTE \(db(r.imd_smpte_db))): di secondo ordine, come le valvole: cade sotto i suoni veri ed è poco fastidiosa. Con piatti e archi forti un filo di spessore in più.")) }
+        else { v.append(Verdict(level: im < -90 ? 0 : im < -70 ? 1 : 2, text: "Intermodulazione (CCIF \(db(r.imd_ccif_db)), SMPTE \(db(r.imd_smpte_db))): " +
+            (im < -90 ? "alti puliti, niente suoni \"fantasma\"." : im < -70 ? "lieve: con piatti e archi forti un filo di durezza possibile." : "alta: alti duri, fatica d'ascolto."))) }
         // rumore e gamma dinamica
         if r.noise_dbfs <= -199 { v.append(Verdict(level: 0, text: "Rumore: nessuno (silenzio digitale perfetto). Gamma dinamica \(db(r.dyn_range_db).replacingOccurrences(of: "−", with: "")).")) }
         else {
@@ -148,7 +151,7 @@ final class DACMeterView: NSView {
         spec.yMin = -160; spec.yMax = 0; spec.bars = true
         spec.xTicks = [(0, "20"), (log10(5.0) / 3, "100"), (log10(50.0) / 3, "1k"), (log10(500.0) / 3, "10k")]
         spec.frame = NSRect(x: 4, y: 40, width: W - 8, height: 110); addSubview(spec)
-        jt.title = "J-test: intorno a fs/4 (±2 kHz), righe laterali = jitter"
+        jt.title = "J-test (fs/4 ±2 kHz)"
         jt.yMin = -180; jt.yMax = 0; jt.xTicks = [(0, "−2k"), (0.5, "fs/4"), (1, "+2k")]
         jt.frame = NSRect(x: 4, y: 154, width: (W - 12) / 2, height: 96); addSubview(jt)
         imp.title = "Impulso (5,8 ms)"

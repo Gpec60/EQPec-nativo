@@ -141,7 +141,6 @@ final class Supervisor: NSObject, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false
         p.isFloatingPanel = false
-        p.appearance = NSAppearance(named: .darkAqua)
         p.delegate = self
         guard let c = p.contentView else { return }
         func place(_ v: NSView, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat) {
