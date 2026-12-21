@@ -8,14 +8,11 @@ static int fails = 0;
 static void check(bool ok, const char *what, double v) { printf("%s %s (%.2f)\n", ok ? "ok " : "NO ", what, v); if (!ok) fails++; }
 
 static eqc_dac_report an(int filter, double amount, int stage, int bits, int shape, int dither, double *secs) {
-    eqc_engine *e = eqc_create(44100);
     eqc_dac d = {}; d.on = 1; d.filter = filter; d.converter = 2; d.amount = amount; d.world = 1; d.shape = shape; d.dither = dither; d.bits = bits; d.stage = stage;
-    eqc_set_dac(e, &d);
     eqc_dac_report r;
     auto t0 = std::chrono::steady_clock::now();
-    eqc_dac_analyze(e, &r);
+    eqc_dac_analyze(44100, &d, &r);
     *secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    eqc_destroy(e);
     printf("  filtro %d difetti %.0f stadio %d bit %d: THD %.5f%% THD+N %.5f%% (%.1f dB) H2 %.1f H3 %.1f pari-dispari %.1f | CCIF %.1f SMPTE %.1f | rumore %.1f DR %.1f lin %.2f %.2f %.2f | 10k %.2f 20k %.2f ond %.2f | pre %.2f ms post %.2f ms pre %.1f dB | J %.1f dB %.1f ps fondo %.1f | %.1f s\n",
            filter, amount, stage, bits, r.thd_pct, r.thdn_pct, r.thdn_db, r.harm_db[0], r.harm_db[1], r.even_odd_db, r.imd_ccif_db, r.imd_smpte_db,
            r.noise_dbfs, r.dyn_range_db, r.lin_err_db[0], r.lin_err_db[1], r.lin_err_db[2], r.resp_10k_db, r.resp_20k_db, r.resp_ripple_db,
@@ -26,7 +23,7 @@ static eqc_dac_report an(int filter, double amount, int stage, int bits, int sha
 int main() {
     double s;
     // spento: niente
-    { eqc_engine *e = eqc_create(44100); eqc_dac_report r; check(eqc_dac_analyze(e, &r) == 0, "DAC spento: nessuna misura", 0); eqc_destroy(e); }
+    { eqc_dac d = {}; eqc_dac_report r; check(eqc_dac_analyze(44100, &d, &r) == 0, "DAC spento: nessuna misura", 0); }
     auto ideal = an(1, 0, 0, 24, 2, 0, &s);
     check(ideal.thdn_db < -110, "ideale 24 bit: THD+N sotto -110 dB", ideal.thdn_db);
     check(ideal.jt_ps < 1, "ideale: niente jitter", ideal.jt_ps);

@@ -1899,11 +1899,12 @@ void an_logspec(const std::vector<double> &p, double fs, double ref, float *out,
 }
 }  // namespace
 
-int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r) {
-    if (!e || !r || !e->dacSet.on) return 0;
+int eqc_dac_analyze(double fsIn, const eqc_dac *dIn, eqc_dac_report *r) {
+    if (!dIn || !r || !dIn->on || fsIn < 8000) return 0;
     *r = eqc_dac_report{};
-    AnRun R{e->fs, e->dacSet};
-    const double fs = e->fs; r->fs = fs;
+    eqc_dac set = *dIn; set.listen = 0;
+    AnRun R{fsIn, set};
+    const double fs = fsIn; r->fs = fs;
     const int W = R.warm(), L = W + kAnN;
     const double nyq = fs / 2, top = std::min(20000.0, 0.48 * fs);
     // riferimento: un seno a fondo scala senza DAC (per i dBFS)
@@ -1975,10 +1976,13 @@ int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r) {
         double f[66], v[66];
         for (int i = 0; i < 64; i++) f[i] = 20 * std::pow(15000.0 / 20, i / 63.0);
         f[64] = 10000; f[65] = std::min(20000.0, 0.499 * fs);
-        if (eqc_dac_response(e, f, v, 66)) {
+        eqc_engine *tmp = eqc_create(fs);
+        if (tmp) eqc_set_dac(tmp, &set);
+        if (tmp && eqc_dac_response(tmp, f, v, 66)) {
             double mx = -1e9, mn = 1e9; for (int i = 0; i < 64; i++) { mx = std::max(mx, v[i]); mn = std::min(mn, v[i]); }
             r->resp_ripple_db = mx - mn; r->resp_10k_db = v[64]; r->resp_20k_db = v[65];
         }
+        if (tmp) eqc_destroy(tmp);
     }
     // 7) impulso: pre-eco e post-eco
     {
@@ -1997,7 +2001,7 @@ int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r) {
     // 8) J-test: portante a fs/4 (-3 dBFS) + il bit meno significativo che cambia a fs/192
     {
         const int kc = kAnN / 4;
-        const int B = e->dacSet.bits >= 24 ? 24 : e->dacSet.bits >= 20 ? 20 : 16;
+        const int B = set.bits >= 24 ? 24 : set.bits >= 20 ? 20 : 16;
         const double lsb = std::ldexp(1.0, 1 - B), A = std::pow(10.0, -3.0 / 20);
         std::vector<double> x(L);
         for (int i = 0; i < L; i++) x[i] = A * std::sin(2 * M_PI * kc * (double)i / kAnN) + ((i / 96) % 2 ? 0.5 : -0.5) * lsb;

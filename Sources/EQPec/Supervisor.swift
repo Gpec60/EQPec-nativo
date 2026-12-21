@@ -14,20 +14,26 @@ struct SupPlan {
     var harmType = 0, harmAmount = 0.0, harmBand = 0
     var tapeOn = false, tapeDrive = 0.0, tapeSpeed = 1
     var timOn = true, colore = 0.3, aria = 0.5, scena = 1.0
+    // 0.18.0 tutto il DAC e l'Analogico
+    var dacConv = 2, dacShape = 2              // convertitore: 0 binario, 1 segmentato, 2 + DWA, 3 + casuale · noise shaping: voce del menu 0..4
+    var pulLowF = 2, pulLowBoost = 0.0, pulLowAtten = 0.0   // Pultec bassi: 0 20 Hz, 1 30, 2 60, 3 100
+    var pulHighF = 4, pulHighBoost = 0.0, pulHighBw = 6.0   // Pultec alti: 3 8k, 4 10k, 6 16k
+    var baxBass = 0.0, baxTreble = 0.0
     var why = ""
 }
 
 final class Supervisor: NSObject, NSWindowDelegate {
     static let shared = Supervisor()
-    static let scenarios = ["Filtri", "DSP", "DAC", "Timbro", "Armoniche", "Palette", "Nastro"]
+    static let scenarios = ["Filtri", "DSP", "DAC", "Timbro", "Armoniche", "Palette", "Nastro", "Analogico"]
     static let modeNames = ["Spento fisso", "Decide lui", "Acceso, dosa lui", "Acceso fisso"]
     static let scenarioNotes = ["Filtri": "i 5 filtri del Consigliere (bassi, medi, alti, sibilanti)",
                                 "DSP": "le funzioni DSP pulite (mai compressore, loudness, livello automatico)",
-                                "DAC": "tipo di filtro digitale, stadio d'uscita, carattere",
+                                "DAC": "filtri, convertitore, noise shaping, stadio d'uscita, carattere",
                                 "Timbro": "colore, aria e scena",
                                 "Armoniche": "pari o dispari, quante e dove",
                                 "Palette": "i 6 controlli larghi, corregge il disco",
-                                "Nastro": "saturazione dolce del nastro"]
+                                "Nastro": "saturazione dolce del nastro",
+                                "Analogico": "Pultec e Baxandall, piccoli tocchi"]
     private let d = UserDefaults.standard
 
     var on: Bool { d.bool(forKey: "supOn") }
@@ -47,36 +53,45 @@ final class Supervisor: NSObject, NSWindowDelegate {
         case 1:   // Rock
             p.dacFilter = 4; p.dacChar = 2; p.harmType = 2; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.8; p.tapeSpeed = 0; p.colore = 0.3; p.aria = 0.5; p.scena = 1.0
-            p.why = "rock: attacchi netti (fase minima, presenza), un filo di grinta sui medi, nastro leggero"
+            p.dacStage = 1; p.dacShape = 2; p.pulLowF = 2; p.pulLowBoost = 1.5; p.pulLowAtten = 1.0
+            p.why = "rock: attacchi netti (fase minima, op-amp, presenza), un filo di grinta sui medi, nastro leggero, gobba Pultec a 60 Hz"
         case 2:   // Pop
             p.colore = 0.3; p.aria = 0.8; p.scena = 1.0
+            p.dacShape = 3; p.baxTreble = 0.5
             p.why = "pop: DAC pulito, un po' di aria, niente colore in più"
         case 3:   // Metal
             p.dacFilter = 4; p.dacChar = 3; p.colore = 0; p.aria = 0.3; p.scena = 0.8
-            p.why = "metal: già denso e duro, DAC morbido, niente armoniche né nastro"
+            p.dacConv = 3; p.baxTreble = -0.5
+            p.why = "metal: già denso e duro, DAC morbido, alti appena più dolci, niente armoniche né nastro"
         case 4:   // Hip-hop / R&B
             p.dacFilter = 4; p.harmType = 1; p.harmAmount = 0.8; p.harmBand = 1; p.colore = 0.3; p.aria = 0.5
-            p.why = "hip-hop: bassi più pieni con armoniche pari solo sotto 250 Hz"
+            p.dacStage = 4; p.harmAmount = 0.5; p.pulLowF = 1; p.pulLowBoost = 2.0; p.pulLowAtten = 1.0
+            p.why = "hip-hop: bassi densi (trasformatore, Pultec a 30 Hz) e un po' di armoniche pari sotto 250 Hz"
         case 5:   // Elettronica
             p.dacFilter = 2; p.dacAfilter = 2; p.colore = 0; p.aria = 0.8; p.scena = 1.5
-            p.why = "elettronica: filtro lungo (alti precisi), scena larga, niente colore"
+            p.dacShape = 4; p.pulLowF = 1; p.pulLowBoost = 1.0; p.pulLowAtten = 0.5; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
+            p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), sub e aria col Pultec, scena larga"
         case 6:   // Jazz / Blues
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
             p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
-            p.why = "jazz: calore (valvola, armoniche pari), nastro 15 ips leggero, scena un po' più ampia"
+            p.dacShape = 3; p.pulLowF = 2; p.pulLowBoost = 1.0; p.pulLowAtten = 1.0; p.pulHighF = 4; p.pulHighBoost = 0.5
+            p.why = "jazz: calore (valvola, armoniche pari), contrabbasso pieno ma pulito (Pultec), nastro 15 ips leggero, scena un po' più ampia"
         case 7:   // Classica
             p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 1.5
-            p.why = "classica: filtro lungo, sala ampia, un velo di armoniche pari"
+            p.dacShape = 4; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
+            p.why = "classica: filtro lungo, sala ampia, aria sopra 16 kHz, un velo di armoniche pari"
         case 8:   // Acustica / Folk
             p.dacFilter = 6; p.dacStage = 2; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 1.2
-            p.why = "acustica: legno e corde (NOS, classe A), armoniche pari sui medi, nastro 30 ips"
+            p.dacShape = 3; p.pulHighF = 4; p.pulHighBoost = 1.0
+            p.why = "acustica: legno e corde (NOS, classe A), armoniche pari sui medi, un po' di aria, nastro 30 ips"
         case 9:   // Voce / Podcast
             p.dacOn = false; p.dacFilter = 0; p.dacAfilter = 0; p.timOn = false; p.colore = 0; p.aria = 0; p.scena = 0.3
             p.why = "parlato: niente colore, voce chiara"
         case 10:  // Cinema
             p.dacFilter = 2; p.colore = 0; p.aria = 0.5; p.scena = 1.8
-            p.why = "cinema: scena molto larga, filtro lungo"
+            p.dacStage = 4; p.dacShape = 3; p.pulLowF = 1; p.pulLowBoost = 1.5; p.pulLowAtten = 0.5
+            p.why = "cinema: scena molto larga, filtro lungo, bassi densi (trasformatore, Pultec)"
         default:
             p.why = "musica senza genere chiaro: DAC pulito e poco altro"
         }
@@ -90,6 +105,24 @@ final class Supervisor: NSObject, NSWindowDelegate {
     let hears = NSTextField(wrappingLabelWithString: "")
     let doing = NSTextField(wrappingLabelWithString: "")
     private let logView = NSTextView(frame: .zero)
+    private let reportView = NSTextView(frame: .zero)
+    private var reportText = NSAttributedString(string: "Il rapporto arriva dopo una decina di secondi di musica, col Supervisore acceso.")
+    /// 0.18.0 rapporto: righe (livello: 0 giusto, 1 da guardare, 2 esagera, -1 troppo poco, 9 informazione)
+    func showReport(_ items: [(Int, String, String)], overall: String) {
+        let out = NSMutableAttributedString()
+        func add(_ t: String, _ col: NSColor, _ bold: Bool = false) {
+            out.append(NSAttributedString(string: t, attributes: [.font: bold ? NSFont.boldSystemFont(ofSize: 11) : NSFont.systemFont(ofSize: 11), .foregroundColor: col]))
+        }
+        add("Nel complesso: " + overall + "\n\n", .labelColor, true)
+        for (lv, name, t) in items {
+            let (mark, col, word): (String, NSColor, String) = lv == 0 ? ("●", .systemGreen, "giusto") : lv == 1 ? ("▲", .systemOrange, "da guardare")
+                : lv == 2 ? ("■", .systemRed, "esagera") : lv == -1 ? ("○", .systemYellow, "troppo poco") : ("·", .secondaryLabelColor, "")
+            add(mark + " " + name + (word.isEmpty ? "" : " — " + word) + ": ", col, true)
+            add(t + "\n", .labelColor)
+        }
+        reportText = out
+        reportView.textStorage?.setAttributedString(out)
+    }
     private var lines: [String] = []
 
     func show(beside main: NSWindow) {
@@ -99,7 +132,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
     }
 
     private func build(beside main: NSWindow) {
-        let w: CGFloat = 430, h: CGFloat = 600
+        let w: CGFloat = 460, h: CGFloat = 790
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         p.title = "Supervisore"
         p.isReleasedWhenClosed = false
@@ -144,6 +177,23 @@ final class Supervisor: NSObject, NSWindowDelegate {
         place(hears, 16, top, w - 32, 34); top += 36
         doing.font = NSFont.systemFont(ofSize: 11); doing.textColor = .labelColor
         place(doing, 16, top, w - 32, 48); top += 52
+        // 0.18.0 rapporto: cosa ha acceso, da quanto, e il giudizio critico
+        let rt = NSTextField(labelWithString: "Rapporto e giudizio")
+        rt.font = NSFont.boldSystemFont(ofSize: 12)
+        place(rt, 16, top, 200, 18); top += 20
+        let rs = NSScrollView(frame: .zero)
+        rs.hasVerticalScroller = true; rs.drawsBackground = false; rs.borderType = .lineBorder
+        reportView.isEditable = false; reportView.drawsBackground = false
+        reportView.isVerticallyResizable = true; reportView.autoresizingMask = [.width]
+        reportView.textContainer?.widthTracksTextView = true
+        rs.documentView = reportView
+        place(rs, 16, top, w - 32, 220)
+        reportView.frame = NSRect(x: 0, y: 0, width: w - 36, height: 220)
+        reportView.textStorage?.setAttributedString(reportText)
+        top += 228
+        let lt = NSTextField(labelWithString: "Storia delle scelte")
+        lt.font = NSFont.boldSystemFont(ofSize: 11)
+        place(lt, 16, top, 200, 16); top += 18
         let sv = NSScrollView(frame: .zero)
         sv.hasVerticalScroller = true; sv.drawsBackground = false; sv.borderType = .lineBorder
         logView.isEditable = false; logView.drawsBackground = false
@@ -206,7 +256,8 @@ final class Supervisor: NSObject, NSWindowDelegate {
 extension AppController {
     static let supKeys = ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacType", "timOn", "timColore", "timAttacco", "timAria", "timScena",
                           "harmType", "harmAmount", "harmBand", "harmOrder", "tapeOn", "tapeDrive", "tapeSpeed",
-                          "pal0", "pal1", "pal2", "pal3", "pal4", "pal5", "aiTimbre", "advisorAuto", "advisorDSP", "advAll"]
+                          "pal0", "pal1", "pal2", "pal3", "pal4", "pal5", "aiTimbre", "advisorAuto", "advisorDSP", "advAll",
+                          "dacConv", "dacShape", "pulLowF", "pulLowBoost", "pulLowAtten", "pulHighF", "pulHighBoost", "pulHighBw", "pulHighAtten", "baxBass", "baxTreble"]
     /// funzioni DSP che il Supervisore non accende mai: comprimono o cambiano il volume
     static let supNoDSP: Set<String> = ["Compressore", "Livello intelligente", "Loudness", "Anti-distorsione", "Punch", "EQ dinamico", "De-esser"]
 
@@ -229,6 +280,7 @@ extension AppController {
         if k.hasPrefix("harm") { return "Armoniche" }
         if k.hasPrefix("tape") { return "Nastro" }
         if k.hasPrefix("pal") { return "Palette" }
+        if k.hasPrefix("pul") || k.hasPrefix("bax") { return "Analogico" }   // 0.18.0
         return nil
     }
     /// hai mosso tu un controllo della finestra DAC e Timbro: quello scenario e' tuo
@@ -254,6 +306,7 @@ extension AppController {
             flash("Supervisore acceso: ascolta e decide fra qualche secondo")
         } else {
             supRestore()
+            DACPanel.shared.setMarks([]); supSince = [:]; supDose = [:]
             sup.log("spento: tutto come prima")
             flash("Supervisore spento: tutto come prima")
         }
@@ -303,6 +356,8 @@ extension AppController {
         case "Nastro":
             if m == .off { DACPanel.shared.supSet(["tapeOn": false]) }
             if m == .fixed || m == .dose { DACPanel.shared.supSet(["tapeOn": true]) }
+        case "Analogico":   // 0.18.0
+            if m == .off { DACPanel.shared.supSet(["pulLowBoost": 0.0, "pulLowAtten": 0.0, "pulHighBoost": 0.0, "pulHighAtten": 0.0, "baxBass": 0.0, "baxTreble": 0.0]) }
         default: break
         }
         supRefreshButton()
@@ -328,7 +383,7 @@ extension AppController {
         let sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0
         if sc == supCand { supCandN += 1 } else { supCand = sc; supCandN = 1 }
         if supScene < 0 || (sc != supScene && supCandN >= 3) {
-            supScene = sc; supBackoff = 0
+            supScene = sc; supBackoff = 0; supDose = [:]   // 0.18.0 genere nuovo: si riparte dal piano
             sup.log("sento \(Advisor.sceneNames[sc]) → " + Supervisor.plan(sc).why)
         }
         // dinamica: se EQPec schiaccia, il Supervisore si ritira un passo alla volta
@@ -362,20 +417,36 @@ extension AppController {
         if mDac == .auto || mDac == .dose {
             flag("dacOn", mDac == .dose ? true : plan.dacOn)
             pick("dacFilter", plan.dacFilter); pick("dacAfilter", plan.dacAfilter); pick("dacStage", plan.dacStage); pick("dacChar", plan.dacChar)
+            pick("dacConv", plan.dacConv); pick("dacShape", plan.dacShape)   // 0.18.0
+        }
+        // 0.18.0 Analogico: Pultec e Baxandall, piccoli tocchi che salgono e scendono piano
+        let mAna = sup.mode("Analogico")
+        if mAna == .auto || mAna == .dose {
+            var p2 = plan
+            let empty = p2.pulLowBoost == 0 && p2.pulHighBoost == 0 && p2.baxBass == 0 && p2.baxTreble == 0
+            if mAna == .dose && empty { p2.pulHighF = 4; p2.pulHighBoost = 0.5; p2.pulHighBw = 6 }
+            let f = supDose["Analogico"] ?? 1
+            pick("pulLowF", p2.pulLowF); pick("pulHighF", p2.pulHighF)
+            ramp("pulLowBoost", p2.pulLowBoost * f, 0.25); ramp("pulLowAtten", p2.pulLowAtten * f, 0.25)
+            ramp("pulHighBoost", p2.pulHighBoost * f, 0.25); ramp("pulHighBw", p2.pulHighBw, 0.5)
+            ramp("baxBass", p2.baxBass * f, 0.25); ramp("baxTreble", p2.baxTreble * f, 0.25)
         }
         // Timbro (l'Attacco resta a zero: rendeva duri i colpi)
         let mTim = sup.mode("Timbro")
         if mTim == .auto || mTim == .dose {
             let dose = mTim == .dose && !plan.timOn
             flag("timOn", mTim == .dose ? true : plan.timOn)
-            ramp("timColore", dose ? 0.2 : plan.colore, 0.1); ramp("timAria", dose ? 0.3 : plan.aria, 0.1)
-            ramp("timScena", dose ? 0.8 : plan.scena, 0.1); ramp("timAttacco", 0, 0.1)
+            let f = supDose["Timbro"] ?? 1   // 0.18.0 il giudizio puo' chiedere meno
+            ramp("timColore", (dose ? 0.2 : plan.colore) * f, 0.1); ramp("timAria", (dose ? 0.3 : plan.aria) * f, 0.1)
+            let sc = dose ? 0.8 : plan.scena
+            ramp("timScena", sc > 1 ? 1 + (sc - 1) * f : sc, 0.1); ramp("timAttacco", 0, 0.1)
         }
         // Armoniche: per cambiare tipo prima scendono a zero
         let mHarm = sup.mode("Armoniche")
         if mHarm == .auto || mHarm == .dose {
             var type = plan.harmType, amt = plan.harmAmount, band = plan.harmBand
             if mHarm == .dose && type == 0 { type = 1; amt = 0.3; band = 0 }
+            amt *= supDose["Armoniche"] ?? 1
             let curType = d.integer(forKey: "harmType")
             if curType != 0 && curType != type {
                 ramp("harmAmount", 0, 0.1)
@@ -390,6 +461,7 @@ extension AppController {
         if mTape == .auto || mTape == .dose {
             var tOn = plan.tapeOn, drive = plan.tapeDrive, speed = plan.tapeSpeed
             if mTape == .dose && !tOn { tOn = true; drive = 0.4; speed = 1 }
+            drive *= supDose["Nastro"] ?? 1
             let isOn = d.bool(forKey: "tapeOn")
             if tOn {
                 if !isOn { set["tapeOn"] = true; set["tapeDrive"] = 0.2 }
@@ -420,6 +492,7 @@ extension AppController {
         sup.status(hears: "Sento: \(Advisor.sceneNames[supScene]) (\(r.why.isEmpty ? "dal suono" : r.why))" + dyn,
                    doing: parts.joined(separator: " · ").replacingOccurrences(of: ".", with: ","))
         supRefreshButton()
+        if supTicks % 20 == 0 { supJudge(r) }   // 0.18.0 rapporto e giudizio ogni 10 secondi
     }
 
     func supRefreshButton() {
@@ -429,5 +502,197 @@ extension AppController {
             supButton.attributedTitle = NSAttributedString(string: t, attributes: [.foregroundColor: sup.on ? Theme.accent : Theme.dim, .font: Theme.font(11, .regular), .paragraphStyle: ps])
             supButton.toolTip = t + " — clic per aprire il Supervisore"
         }
+    }
+}
+
+// ---------- 0.18.0 rapporto, segni «S» e giudizio critico ----------
+extension AppController {
+    static let supScenarioKeys: [String: [String]] = [
+        "DAC": ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacConv", "dacShape"],
+        "Timbro": ["timOn", "timColore", "timAria", "timScena", "timAttacco"],
+        "Armoniche": ["harmType", "harmAmount", "harmBand", "harmOrder"],
+        "Nastro": ["tapeOn", "tapeDrive", "tapeSpeed"],
+        "Palette": ["pal0", "pal1", "pal2", "pal3", "pal4", "pal5"],
+        "Analogico": ["pulLowF", "pulLowBoost", "pulLowAtten", "pulHighF", "pulHighBoost", "pulHighBw", "baxBass", "baxTreble"]]
+
+    /// i controlli che adesso guida il Supervisore (per i segni «S» nelle pagine)
+    func supControlledKeys() -> Set<String> {
+        guard sup.on else { return [] }
+        var s = Set<String>()
+        for (sc, keys) in Self.supScenarioKeys where sup.active(sc) { s.formUnion(keys) }
+        return s
+    }
+
+    /// e' acceso davvero? (per il rapporto)
+    func supModuleOn(_ s: String) -> Bool {
+        switch s {
+        case "DAC": return d.bool(forKey: "dacOn")
+        case "Timbro": return d.bool(forKey: "timOn") && (d.double(forKey: "timColore") + d.double(forKey: "timAria") + abs(d.double(forKey: "timScena") - 1)) > 0.05
+        case "Armoniche": return d.integer(forKey: "harmType") > 0 && d.double(forKey: "harmAmount") > 0.05
+        case "Nastro": return d.bool(forKey: "tapeOn")
+        case "Palette": return (0..<6).contains { abs(d.double(forKey: "pal\($0)")) > 0.05 }
+        case "Analogico": return ["pulLowBoost", "pulLowAtten", "pulHighBoost", "pulHighAtten"].contains { d.double(forKey: $0) > 0.05 } || abs(d.double(forKey: "baxBass")) > 0.05 || abs(d.double(forKey: "baxTreble")) > 0.05
+        case "Filtri": return advAuto && cur.advisor.contains { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
+        case "DSP": return advDSP && !advOwned.isEmpty
+        default: return false
+        }
+    }
+
+    func supAge(_ s: String) -> String {
+        guard let t = supSince[s] else { return "" }
+        let m = Int(Date().timeIntervalSince(t) / 60)
+        return m < 1 ? " (da meno di un minuto)" : m == 1 ? " (da 1 minuto)" : " (da \(m) minuti)"
+    }
+
+    /// ogni 10 secondi: misura, giudica, e se uno scenario suo esagera lo riduce
+    func supJudge(_ r: Advisor.Result) {
+        DACPanel.shared.setMarks(supControlledKeys())
+        // da quando e' acceso cosa
+        for s in Supervisor.scenarios {
+            if sup.active(s) && supModuleOn(s) { if supSince[s] == nil { supSince[s] = Date() } } else { supSince[s] = nil }
+        }
+        // misure sul suono vero: suoni aggiunti, equilibrio, dinamica
+        let n = 16384
+        let st = audio.recentStereo(n)
+        if supScratch == nil { supScratch = eqc_create(max(8000, audio.sampleRate)) }
+        var lag: Int32 = 0
+        let added = eqc_distortion_stereo(supScratch, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag)
+        var si = [Float](repeating: -160, count: 48), so = [Float](repeating: -160, count: 48)
+        let mi = zip(st.inL, st.inR).map { ($0 + $1) * 0.5 }, mo = zip(st.outL, st.outR).map { ($0 + $1) * 0.5 }
+        mi.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &si, 48, 20, 20000) }
+        mo.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &so, 48, 20, 20000) }
+        func band(_ lo: Double, _ hi: Double) -> Double {
+            var s = 0.0, c = 0.0
+            for i in 0..<48 {
+                let f = 20 * pow(1000.0, (Double(i) + 0.5) / 48)
+                if f >= lo && f < hi && si[i] > -90 { s += Double(so[i] - si[i]); c += 1 }
+            }
+            return c > 0 ? s / c : 0
+        }
+        let midD = band(250, 4000)
+        let bassNow = band(20, 250) - midD, trebNow = band(4000, 16000) - midD
+        supBass = supBass == nil ? bassNow : supBass! * 0.7 + bassNow * 0.3
+        supTreb = supTreb == nil ? trebNow : supTreb! * 0.7 + trebNow * 0.3
+        let lost = supRecentLoss()
+
+        // il DAC: si misura solo quando cambiano le sue impostazioni
+        let ds = DACPanel.shared.dacSetting()
+        let key = "\(ds.on) \(ds.filter) \(ds.converter) \(ds.amount) \(ds.world) \(ds.shape) \(ds.dither) \(ds.bits) \(ds.stage) \(ds.afilter) \(ds.character) \(Int(audio.sampleRate))"
+        if ds.on != 0 && key != dacReportKey && !dacReportBusy {
+            dacReportBusy = true
+            let fs = audio.sampleRate
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                var set = ds, rep = eqc_dac_report()
+                let ok = eqc_dac_analyze(fs, &set, &rep)
+                DispatchQueue.main.async { guard let self = self else { return }; self.dacReportBusy = false; if ok != 0 { self.dacReport = rep; self.dacReportKey = key } }
+            }
+        }
+
+        var items: [(Int, String, String)] = []
+        var verdict: [String: Int] = [:]
+        func say(_ s: String, _ lv: Int, _ t: String) {
+            let who = sup.active(s) ? "Supervisore" : "tuo"
+            items.append((lv, s, t + " [\(who)\(supAge(s))]")); verdict[s] = lv
+        }
+        let pc = { (v: Double) -> String in String(format: v < 0.1 ? "%.2f" : "%.1f", v).replacingOccurrences(of: ".", with: ",") + "%" }
+        // DAC
+        if supModuleOn("DAC") {
+            if dacReportKey == key {
+                let v = DACJudge.judge(dacReport, filter: Int(ds.filter), stage: Int(ds.stage))
+                let worst = v.max { $0.level < $1.level }
+                let lv = worst?.level ?? 0
+                say("DAC", lv, DACJudge.overall(dacReport, filter: Int(ds.filter), stage: Int(ds.stage), char: Int(ds.character)) + (lv > 0 ? " Da guardare: " + (worst?.text ?? "") : String(format: " THD %@, jitter %.0f ps.", DACJudge.pct(dacReport.thd_pct), dacReport.jt_ps)))
+            } else { say("DAC", 9, "lo sto misurando…") }
+        }
+        // Timbro
+        if supModuleOn("Timbro") {
+            let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena")
+            if c > 1.5 { say("Timbro", 2, String(format: "Colore %.1f: troppa seconda armonica, i medi si impastano.", c)) }
+            else if sc > 1.6 { say("Timbro", 2, String(format: "Scena %.1f: troppo larga, la voce si allontana e il centro si svuota.", sc)) }
+            else if a > 1.5 { say("Timbro", 1, String(format: "Aria %.1f: rischio fruscio sulle sibilanti.", a)) }
+            else if c + a + abs(sc - 1) < 0.4 { say("Timbro", -1, "quasi non si sente: va bene se vuoi il disco com'è.") }
+            else { say("Timbro", 0, String(format: "colore %.1f, aria %.1f, scena %.1f: un tocco, non si nota come effetto.", c, a, sc)) }
+        }
+        // Armoniche
+        if supModuleOn("Armoniche") {
+            let amt = d.double(forKey: "harmAmount"), t = ["", "pari", "dispari", "miste"][min(3, d.integer(forKey: "harmType"))]
+            let p = amt * 0.5
+            if amt > 1.2 { say("Armoniche", 2, "\(t) al \(pc(p)): si sentono come effetto, il suono si ispessisce.") }
+            else if amt < 0.3 { say("Armoniche", -1, "\(t) al \(pc(p)): sotto la soglia, non cambiano niente.") }
+            else { say("Armoniche", 0, "\(t) al \(pc(p)): calore senza sporco.") }
+        }
+        // Nastro
+        if supModuleOn("Nastro") {
+            let dr = d.double(forKey: "tapeDrive")
+            if lost >= 1.5 { say("Nastro", 2, String(format: "la dinamica scende di %.1f dB: comprime.", lost)) }
+            else if dr > 1.5 { say("Nastro", 2, String(format: "saturazione %.1f: troppo, i picchi si arrotondano.", dr)) }
+            else if dr < 0.3 { say("Nastro", -1, "saturazione minima: resta solo la curva del nastro.") }
+            else { say("Nastro", 0, String(format: "saturazione %.1f: rotondo, dinamica intatta.", dr)) }
+        }
+        // Palette
+        if supModuleOn("Palette") {
+            let v = (0..<6).map { d.double(forKey: "pal\($0)") }
+            let mx = v.map { abs($0) }.max() ?? 0, sum = v.map { abs($0) }.reduce(0, +)
+            let names = ["profondità", "corpo", "calore", "presenza", "definizione", "aria"]
+            let big = v.indices.max { abs(v[$0]) < abs(v[$1]) } ?? 0
+            if mx > 4 { say("Palette", 2, String(format: "%@ %+.1f dB: correzione forte, cambia il disco più del necessario.", names[big], v[big])) }
+            else if sum < 0.5 { say("Palette", -1, "quasi piatta: il disco è già equilibrato o ci pensano i filtri.") }
+            else { say("Palette", 0, String(format: "%@ %+.1f dB e piccoli ritocchi: corregge senza snaturare.", names[big], v[big])) }
+        }
+        // Analogico
+        if supModuleOn("Analogico") {
+            let lb = d.double(forKey: "pulLowBoost"), hb = d.double(forKey: "pulHighBoost"), bb = abs(d.double(forKey: "baxBass")), bt = abs(d.double(forKey: "baxTreble"))
+            if max(lb, hb) > 4 || max(bb, bt) > 3 { say("Analogico", 2, "Pultec o Baxandall spinti: diventano un effetto.") }
+            else if max(lb, hb, bb, bt) < 0.3 { say("Analogico", -1, "tocchi troppo piccoli per sentirli.") }
+            else { say("Analogico", 0, String(format: "Pultec bassi %.1f, alti %.1f: gobba e aria leggere.", lb, hb)) }
+        }
+        // Filtri del Consigliere
+        if supModuleOn("Filtri") {
+            let g = cur.advisor.filter { $0.enabled && $0.hasGain }.map { $0.gain }
+            let mx = g.map { abs($0) }.max() ?? 0
+            if mx > 4 { say("Filtri", 2, String(format: "un filtro sposta %.1f dB: troppo, controlla che il disco non sia già così di suo.", mx)) }
+            else if mx < 0.5 { say("Filtri", -1, "correzioni minime: il disco è già equilibrato.") }
+            else { say("Filtri", 0, "correzioni " + advTotal() + ".") }
+        }
+        // DSP
+        if supModuleOn("DSP") { say("DSP", 0, advOwned.sorted().joined(separator: ", ") + ": funzioni pulite, niente compressione.") }
+        if items.isEmpty { items.append((9, "Niente", "il Supervisore non ha acceso niente: il suono è quello che hai regolato tu.")) }
+
+        // insieme: suoni aggiunti, equilibrio, dinamica
+        var parts: [String] = []
+        var bad = 0
+        if added >= 0 {
+            if added < 0.1 { parts.append("pulito (suoni aggiunti \(pc(added)))") }
+            else if added < 1 { parts.append("colore leggero (suoni aggiunti \(pc(added)), non si sentono come sporco)") }
+            else { parts.append("troppe aggiunte (\(pc(added))): si sente sporco"); bad += 1 }
+        }
+        let b = supBass ?? 0, t = supTreb ?? 0
+        if b > 3 { parts.append(String(format: "bassi gonfi (%+.1f dB rispetto al disco)", b)); bad += 1 }
+        else if b < -3 { parts.append(String(format: "bassi magri (%+.1f dB)", b)); bad += 1 }
+        else if abs(b) >= 1 { parts.append(String(format: b > 0 ? "bassi più pieni (%+.1f dB)" : "bassi più asciutti (%+.1f dB)", b)) }
+        if t > 3 { parts.append(String(format: "alti troppo avanti (%+.1f dB), rischio fatica", t)); bad += 1 }
+        else if t < -3 { parts.append(String(format: "alti spenti (%+.1f dB)", t)); bad += 1 }
+        else if abs(t) >= 1 { parts.append(String(format: t > 0 ? "più aria (%+.1f dB)" : "alti più dolci (%+.1f dB)", t)) }
+        if lost >= 1.5 { parts.append(String(format: "dinamica giù di %.1f dB: comprime", lost)); bad += 1 } else { parts.append("dinamica intatta") }
+        let exaggerated = verdict.filter { $0.value == 2 }.count
+        let verdictAll = bad == 0 && exaggerated == 0 ? "va bene così." : exaggerated > 0 ? "c'è qualcosa che esagera, vedi sotto." : "da correggere."
+        let overall = commaNum(parts.joined(separator: ", ") + ": " + verdictAll)
+        sup.showReport(items.map { ($0.0, $0.1, commaNum($0.2)) }, overall: overall)
+
+        // si corregge da solo, solo dove decide lui
+        for (s, lv) in verdict where lv == 2 && sup.active(s) && ["Timbro", "Armoniche", "Nastro", "Analogico"].contains(s) {
+            let last = supCorrAt[s] ?? .distantPast
+            guard Date().timeIntervalSince(last) > 30 else { continue }
+            let nd = max(0.4, (supDose[s] ?? 1) * 0.75)
+            if nd < (supDose[s] ?? 1) - 0.01 { supDose[s] = nd; supCorrAt[s] = Date(); sup.log("\(s) esagera: lo riduco (\(Int(nd * 100))% del piano)") }
+        }
+    }
+
+    /// i numeri con la virgola (3.5 -> 3,5), il resto com'e'
+    func commaNum(_ s: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: "(\\d)\\.(\\d)") else { return s }
+        let a = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$1,$2")
+        guard let neg = try? NSRegularExpression(pattern: "-(\\d)") else { return a }
+        return neg.stringByReplacingMatches(in: a, range: NSRange(a.startIndex..., in: a), withTemplate: "−$1")
     }
 }

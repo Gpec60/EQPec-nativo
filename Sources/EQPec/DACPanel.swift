@@ -52,6 +52,39 @@ final class DACPanel: NSObject, NSWindowDelegate {
         ("FPGA, filtro lungo (tipo Hugo)", [2, 2, 0, 2, 0, 1, 2], [0.3, 1.5, 1.0, 2.5])]
 
     var onApply: (() -> Void)?
+    /// 0.18.0 frequenza attuale (per l'analizzatore) e segni «S» dove ha deciso il Supervisore
+    var rateProvider: (() -> Double)?
+    private(set) var meter: DACMeterView?
+    private var marks: [String: NSTextField] = [:]
+    private var tabOfKey: [String: NSView] = [:]
+    private var tabView: NSTabView?
+    private var supKeys: Set<String> = []
+    func setMarks(_ keys: Set<String>) {
+        guard keys != supKeys else { return }
+        supKeys = keys
+        for (k, l) in marks { l.isHidden = !keys.contains(k) }
+        for it in tabView?.tabViewItems ?? [] {
+            let base = (it.identifier as? String) ?? it.label
+            let has = keys.contains { tabOfKey[$0] === it.view }
+            it.label = has ? base + " ·S" : base
+        }
+    }
+    /// misura il DAC in sottofondo e mostra il risultato nella scheda Misura
+    func runMeter(_ done: ((eqc_dac_report) -> Void)? = nil) {
+        let s = dacSetting()
+        guard s.on != 0 else { meter?.off(); return }
+        let fs = rateProvider?() ?? 48000
+        meter?.busy()
+        let f = d.integer(forKey: "dacFilter"), st = d.integer(forKey: "dacStage"), ch = d.integer(forKey: "dacChar")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var set = s, r = eqc_dac_report()
+            let ok = eqc_dac_analyze(fs, &set, &r)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if ok != 0 { self.meter?.show(r, filter: f, stage: st, char: ch); done?(r) } else { self.meter?.off() }
+            }
+        }
+    }
     /// 0.17.0 hai mosso tu un controllo (chiave): il Supervisore lascia a te quello scenario
     var onUserTouch: ((String) -> Void)?
     /// 0.17.0 il Supervisore cambia dei valori: Bool = casella, Int = menu, Double = cursore
@@ -89,8 +122,8 @@ final class DACPanel: NSObject, NSWindowDelegate {
     private func num(_ k: String) -> Double { d.double(forKey: k) }
     private func int(_ k: String) -> Int32 { Int32(d.integer(forKey: k)) }
 
-    private func apply() {
-        guard let e = engine else { return }
+    /// 0.18.0 le impostazioni del DAC come le riceve il motore (anche per l'analizzatore)
+    func dacSetting() -> eqc_dac {
         var s = eqc_dac()
         s.on = d.bool(forKey: "dacOn") ? 1 : 0
         s.listen = Int32(listenSeg.selectedSegment < 0 ? 0 : listenSeg.selectedSegment)
@@ -102,6 +135,11 @@ final class DACPanel: NSObject, NSWindowDelegate {
         s.bits = Int32(b == 1 ? 16 : b == 2 ? 20 : b == 3 ? 24 : autoBits)
         s.stage = int("dacStage"); s.afilter = int("dacAfilter"); s.character = int("dacChar")
         let sh = d.integer(forKey: "dacShape"); s.shape = Int32(sh == 4 ? 5 : sh)   // la voce 4 del menu e' l'ordine 5
+        return s
+    }
+    private func apply() {
+        guard let e = engine else { return }
+        var s = dacSetting()
         eqc_set_dac(e, &s)
         var t = eqc_timbre()
         t.on = d.bool(forKey: "timOn") ? 1 : 0
@@ -188,9 +226,23 @@ final class DACPanel: NSObject, NSWindowDelegate {
             tv.addTabViewItem(it)
             return it.view ?? NSView()
         }
-        let tTim = tab("Timbro"), tHarm = tab("Armoniche"), tAna = tab("Analogico"), tPal = tab("Palette"), tDac = tab("DAC")
+        let tTim = tab("Timbro"), tHarm = tab("Armoniche"), tAna = tab("Analogico"), tPal = tab("Palette"), tDac = tab("DAC"), tMis = tab("Misura")
+        tabView = tv
         let H = tv.contentRect.height
         let W = tv.contentRect.width
+        // 0.18.0 scheda Misura: l'analizzatore del DAC
+        let mv = DACMeterView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        mv.measure = { [weak self] in self?.runMeter() }
+        tMis.addSubview(mv); meter = mv
+        // 0.18.0 segno «S» accanto ai controlli scelti dal Supervisore
+        func mark(_ key: String, _ into: NSView, _ x: CGFloat, _ top: CGFloat) {
+            let l = NSTextField(labelWithString: "S")
+            l.font = NSFont.boldSystemFont(ofSize: 9); l.textColor = .systemBlue; l.alignment = .center
+            l.toolTip = "Scelto dal Supervisore"
+            l.frame = NSRect(x: x, y: H - top - 14, width: 11, height: 14)
+            l.isHidden = !supKeys.contains(key)
+            into.addSubview(l); marks[key] = l; tabOfKey[key] = into
+        }
 
         // posizione dall'alto (le viste di AppKit contano dal basso)
         func place(_ v: NSView, _ into: NSView, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ height: CGFloat = 24) {
@@ -217,6 +269,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             b.target = self; b.action = #selector(popped(_:))
             place(b, into, 134, top, W - 146, 26)
             pops[key] = b
+            mark(key, into, 0, top + 2)
         }
         func check(_ t: String, _ key: String, _ into: NSView, _ x: CGFloat, _ top: CGFloat) {
             let b = NSButton(checkboxWithTitle: t, target: self, action: #selector(checked(_:)))
@@ -224,6 +277,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             b.identifier = NSUserInterfaceItemIdentifier(key)
             place(b, into, x, top, W - x - 12, 22)
             checks[key] = b
+            mark(key, into, max(0, x - 12), top + 1)
         }
         func slider(_ t: String, _ key: String, _ lo: Double, _ hi: Double, _ step: Double, _ fmt: String, _ into: NSView, _ top: CGFloat) {
             place(NSTextField(labelWithString: t), into, 12, top + 3, 120, 18)
@@ -235,6 +289,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             v.alignment = .right
             place(v, into, W - 62, top + 3, 50, 18)
             sliders[key] = (s, v, step, fmt)
+            mark(key, into, 0, top + 2)
         }
         func button(_ t: String, _ sel: Selector, _ into: NSView, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat) {
             let b = NSButton(title: t, target: self, action: sel)

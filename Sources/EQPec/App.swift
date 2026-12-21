@@ -178,6 +178,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let dspSummary = label("DSP: tutti spenti", 11, Theme.dim)
     // 0.17.0 Supervisore
     var supScene = -1, supCand = -1, supCandN = 0, supBackoff = 0, supBackoffAt = -1000, supTicks = 0
+    // 0.18.0 rapporto e giudizio del Supervisore
+    var supDose: [String: Double] = [:]          // quanto ridurre uno scenario che esagera (1 = come il piano)
+    var supSince: [String: Date] = [:]           // da quando il Supervisore ha acceso cosa
+    var supWhy: [String: String] = [:]           // perche'
+    var supBass: Double? = nil, supTreb: Double? = nil   // equilibrio misurato (dB rispetto al disco), mediato
+    var supCorrAt: [String: Date] = [:]
+    var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
+    var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
     lazy var supButton: NSButton = textButton("Supervisore: spento", Theme.dim, self, #selector(showSupervisor))
     let dspOffButton = NSButton(title: "Spegni tutte", target: nil, action: nil)
     var bandViews: [NSView] = []
@@ -265,6 +273,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applySetup()
         DACPanel.shared.onApply = { [weak self] in self?.refreshCurve() }
         DACPanel.shared.attach(audio.dsp)
+        DACPanel.shared.rateProvider = { [weak self] in self?.audio.sampleRate ?? 48000 }   // 0.18.0 analizzatore
         audio.onRestartNeeded = { [weak self] why in self?.scheduleRestart(why) }
         audio.onNote = { [weak self] t in self?.flash(t) }
         watcher = SystemWatcher(devicesChanged: { [weak self] in self?.devicesChanged() },
@@ -1106,7 +1115,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let line: String
         if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
         else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi il Consigliere per farlo lavorare" }
-        else { line = "accese dal Consigliere: " + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
+        else { line = (supDSPActive ? "S · accese dal Supervisore: " : "accese dal Consigliere: ") + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
         filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded), all: advAll)
     }
 
@@ -1964,7 +1973,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if levelTotal.stringValue != t { levelTotal.stringValue = t }
         }
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
-        for n in advOwned { ln[n] = "Consigliere" + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere: si vede
+        for n in advOwned { ln[n] = (supDSPActive ? "S · Supervisore" : "Consigliere") + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere (o dal Supervisore): si vede
         let protNow = eqc_protect_db(audio.dsp)
         ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto"
             : cur.dsp.ceilingAuto ? (protNow < -0.1 ? "automatico: adesso abbassa " + f(protNow) + " dB" : "automatico: adesso non serve abbassare")

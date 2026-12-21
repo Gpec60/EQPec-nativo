@@ -263,7 +263,7 @@ typedef struct {
     float imp[EQC_AN_IMP];                  // risposta all'impulso, picco al centro (ampiezza, picco = 1)
     float jt[EQC_AN_JT];                    // J-test: da fs/4 - 2 kHz a fs/4 + 2 kHz, dB rispetto alla portante
 } eqc_dac_report;
-int eqc_dac_analyze(eqc_engine *e, eqc_dac_report *r);
+int eqc_dac_analyze(double fs, const eqc_dac *d, eqc_dac_report *r);   /* d: le impostazioni del DAC (si usa una copia) */
 /* mappa della distorsione: come eqc_distortion, piu' spettro dell'uscita e del residuo (cio' che EQPec aggiunge), in dBFS */
 /* 0.16.6 come eqc_distortion e eqc_distortion_map, ma con i due canali: Scena, ampiezza e crossfeed non contano come suono aggiunto */
 double eqc_distortion_stereo(eqc_engine *scratch, eqc_engine *src, const float *inL, const float *inR, const float *outL, const float *outR, int n, int *lag_out);
