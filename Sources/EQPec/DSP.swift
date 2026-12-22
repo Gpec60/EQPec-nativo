@@ -674,7 +674,7 @@ final class DSPPanel: FlippedView {
         for (k, v) in notesV {
             let t = rows[k].title
             let base = Self.notes[t] ?? ""
-            if let ln = liveNote[t], rows[k].get(setup).0 { v.stringValue = ln + " · " + base; v.textColor = Theme.accent } else { v.stringValue = base; v.textColor = Theme.dim }
+            if let ln = liveNote[t], rows[k].get(setup).0 || t == "Loudness" { v.stringValue = ln + " · " + base; v.textColor = Theme.accent } else { v.stringValue = base; v.textColor = Theme.dim }
         }
         if graphSetup != setup { graphSetup = setup; updateGraphs() }
     }

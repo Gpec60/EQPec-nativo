@@ -665,7 +665,7 @@ extension AppController {
             let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena"), at = d.double(forKey: "timAttacco")
             // 0.20.0 le armoniche, il nastro, il colore e lo stadio a valvola aggiungono suono apposta: non e' colpa dell'Attacco.
             // Prima contavano anche loro, e con jazz o rock l'Attacco finiva quasi sempre spento.
-            var expected = c * 0.3
+            var expected = c * 0.3 + (cur.dsp.warmOn ? cur.dsp.warmDb * 0.15 : 0)
             if d.integer(forKey: "harmType") > 0 { expected += d.double(forKey: "harmAmount") * 0.5 }
             if d.bool(forKey: "tapeOn") { expected += d.double(forKey: "tapeDrive") * 0.4 }
             if d.bool(forKey: "dacOn") && d.integer(forKey: "dacStage") >= 3 { expected += 0.3 }

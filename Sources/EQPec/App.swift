@@ -1650,6 +1650,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // 0.16.3 loudness fisiologico: segue il volume del Mac (riferimento: 80%). Spegnibile dal menu Audio.
     var loudBass = 0.0, loudTreble = 0.0, advPreNow = 0.0
     var loudOn: Bool { UserDefaults.standard.bool(forKey: "loudOn164") }   // 0.16.4 spento di serie: si accende dal menu Audio
+    weak var loudItem: NSMenuItem? = nil
+    /// 0.20.0 «Spegni tutti» spegne anche il Loudness automatico del menu Audio
+    func loudAutoOff() {
+        guard loudOn else { return }
+        UserDefaults.standard.set(false, forKey: "loudOn164"); loudItem?.state = .off
+        tickLoudness()
+    }
     func tickLoudness() {
         var b = 0.0, t = 0.0
         if loudOn && powered && audio.running && volSlider.doubleValue > 0.01 {   // volume non ancora letto: niente loudness
@@ -1666,7 +1673,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     @objc func toggleLoudness(_ m: NSMenuItem) {
         UserDefaults.standard.set(!loudOn, forKey: "loudOn164"); m.state = loudOn ? .on : .off
-        tickLoudness()
+        tickLoudness(); applyDSP()
     }
 
     // 0.16.3 volume d'ingresso giusto: se il brano arriva sopra 0 dB (Musica in virgola mobile), si abbassa l'ingresso
@@ -2126,7 +2133,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loadIRIfNeeded()
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
-        let on = cur.dsp.onNames
+        let on = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : [])   // 0.20.0 si vede anche quello del menu Audio
         dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP (\(on.count)): " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
         dspSummary.textColor = on.isEmpty ? Theme.dim : on.count >= 6 ? Theme.amber : Theme.accent
@@ -2213,6 +2220,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if cur.dsp.linOn { live["Preciso"] = String(format: "+%.0f ms", Double(eqc_extra_latency(audio.dsp)) / max(8000, audio.sampleRate) * 1000) }
         if cur.dsp.limComp { live["Compensa livello"] = f(eqc_lim_makeup_db(audio.dsp)) + " dB" }
         var ln: [String: String] = [:]
+        if loudOn { ln["Loudness"] = "ACCESO quello automatico (menu Audio)" + (loudBass > 0.05 ? ": bassi " + f(loudBass) + ", alti " + f(loudTreble) + " dB" : ": fermo a questo volume") }   // 0.20.0
         if cur.dsp.dynOn {   // riduzione vera dell'EQ dinamico (la piu' forte dall'ultima lettura)
             let r = eqc_take_dyn_db(audio.dsp)
             ln["EQ dinamico"] = r < -0.05 ? "adesso abbassa " + f(r) + " dB" : "adesso fermo (sotto la soglia)"
@@ -2281,6 +2289,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc func dspAllOff() {
+        loudAutoOff()
         pushUndo()
         cur.dsp.allOff(); applyParam(); applyDSP(); refreshCurve(); saveState()
         flash("DSP: tutti spenti")
@@ -3601,8 +3610,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         ck.target = self; ck.state = d.bool(forKey: "clockLock") ? .on : .off
         ck.toolTip = "Il ponte EQPec segue l'orologio delle cuffie: macOS non deve più ricalcolare il segnale (bit perfect anche sull'orologio). Se non regge, EQPec torna da solo alla correzione di macOS."
         do {   // 0.16.3
-            let li = au.addItem(withTitle: "Loudness a volume basso (bassi e aria)", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
-            li.target = self; li.state = loudOn ? .on : .off
+            let li = au.addItem(withTitle: "Loudness automatico a volume basso", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
+            li.target = self; li.state = loudOn ? .on : .off; loudItem = li
             let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
