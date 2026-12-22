@@ -2681,7 +2681,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_graphic_q(audio.dsp, cur.bandQ); sliders.bandQ = cur.bandQ
         refreshCurve(); saveState()
         let q = cur.bandQ[i], name = Self.bandQChoices.first(where: { abs($0.1 - q) < 0.01 })?.0 ?? String(q)
-        flash((which.count > 1 ? "Gruppo (\(which.count) bande)" : "Banda \(SlidersView.freqLabel(i)) Hz") + ": Q " + name + " (rotella su = più stretta)")
+        flash((which.count > 1 ? "Gruppo (\(which.count) bande)" : "Banda \(SlidersView.freqLabel(i)) Hz") + ": Q " + name + " (due dita o rotella, verso l'alto = più stretta)")
     }
     @objc func drawToggled() {
         sliders.drawMode = drawCheck.state == .on
@@ -3883,7 +3883,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         let noneB = textButton("Nessuno", Theme.accent, self, #selector(groupPicked(_:))); noneB.tag = -1
         put(noneB, 226 + 4 * 70, 404, 66, 16); groupButtons.append(noneB)
-        let gh = label("sul grafico: trascina la curva · rotella = Q", 10, Theme.dim); put(gh, 580, 405, 220, 14)
+        let gh = label("grafico: trascina la curva · due dita = Q", 10, Theme.dim); gh.toolTip = "Con il puntatore sul grafico, scorri con due dita sul trackpad (o con la rotella del mouse) per cambiare il Q della banda. Oppure clicca il numero sotto un cursore e scegli il Q. Con le Bande Bark il Q è automatico."; put(gh, 580, 405, 220, 14)
         sliders.onSelect = { [weak self] s in self?.setBandSelection(s) }
         graph.onSelectRange = { [weak self] lo, hi in self?.graphRangePicked(lo, hi) }
         graph.onBandDrag = { [weak self] i, dlt, ph in self?.graphBandDrag(i, dlt, ph) }
