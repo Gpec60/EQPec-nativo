@@ -116,14 +116,14 @@ final class ColorPanel: FlippedView {
         let warn = NSTextField(wrappingLabelWithString: "Sono modelli «ispirati a»: distorsione, rumore, jitter e tipo di filtro seguono le misure pubblicate, ma non sono copie degli apparecchi. "
             + "Le differenze vere fra DAC sono piccole: le senti di più fra un R2R senza sovracampionamento, un Philips a 14 bit e il PS Audio; fra due delta-sigma moderni quasi per niente.")
         warn.font = Theme.font(11, .regular); warn.textColor = Theme.dim
-        put(warn, 4, 146, 756, 32)
+        put(warn, 4, 144, 756, 48)
         for (i, (t, tab)) in [("Misura questo DAC…", 5), ("Tutti i controlli del DAC…", 4)].enumerated() {
             let b = NSButton(title: t, target: self, action: #selector(open(_:))); b.tag = tab
-            b.bezelStyle = .rounded; b.font = Theme.font(12, .regular); put(b, CGFloat(i) * 200, 188, 192, 28)
+            b.bezelStyle = .rounded; b.font = Theme.font(12, .regular); put(b, CGFloat(i) * 200, 204, 192, 28)
         }
-        head("Colore", 240)
+        head("Colore", 256)
         for (i, (t, tab)) in rowTabs.enumerated() {
-            let y = 264 + CGFloat(i) * 32
+            let y = 280 + CGFloat(i) * 32
             put(label(t, 12, Theme.ink), 4, y + 4, 180, 17)
             let v = label("", 12, Theme.dim); v.lineBreakMode = .byTruncatingTail
             put(v, 190, y + 4, 460, 17); rows.append(v)

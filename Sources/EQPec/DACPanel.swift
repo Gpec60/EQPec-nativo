@@ -52,7 +52,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         ("FPGA, filtro lungo (tipo Hugo)", [2, 2, 0, 2, 0, 1, 2], [0.3, 1.5, 1.0, 2.5])]
 
     // ---- 0.21.0 DAC famosi ----
-    static let osTitles = ["Sovracampionamento: del modello", "×4", "×8", "×16"]
+    static let osTitles = ["Campioni: del modello", "Campioni ×4", "Campioni ×8", "Campioni ×16"]
     static var typeTitles: [String] { shared.types.map { $0.0 } + DACModel.all.map { $0.name } }
     /// il modello scelto (nil: personalizzato o tipo generico)
     var model: DACModel? {
@@ -431,7 +431,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         place(worldLabel, tDac, 12, 405, 110, 18)
         button("◀", #selector(prevWorld), tDac, 128, 400, 50)
         button("▶", #selector(nextWorld), tDac, 180, 400, 50)
-        note("Mondo = un altro esemplare dello stesso DAC (conta con Difetti x10 o più). Filtro digitale, carattere e stadio d'uscita sono quello che distingue davvero i DAC. Il Bypass salta tutto.", tDac, 436, 46)
+        note("Mondo = un altro esemplare dello stesso DAC (conta con Difetti x10 o più). Filtro digitale, carattere e stadio d'uscita sono quello che distingue davvero i DAC. Il Bypass salta tutto. Con un DAC famoso, la sua distorsione, il rumore e il jitter lavorano anche se qui non hanno un menu.", tDac, 436, 46)
         // 0.16.3 luci vive: livello (colori come il Mojo), bassi che pulsano, alti che brillano
         lights.toolTip = "Livello: il colore segue il volume della musica (rosso piano → arancio → giallo → verde → azzurro → blu → viola → bianco forte). Bassi: pulsa con grancassa e basso. Alti: brilla con piatti, voci e attacchi. Spente: DAC spento o musica ferma."
         place(lights, tDac, 12, 488, W - 24, 70)
