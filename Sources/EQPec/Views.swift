@@ -599,7 +599,15 @@ final class DialView: FlippedView {
             // 0.18.2 colori come sull'anello: ambra = quello che esce (come il pallino), blu = quello scelto (come l'indice)
             let outCol = Theme.dark ? Theme.amber : Theme.c(196, 110, 20)
             Theme.draw(txt(lv), at: NSPoint(x: c.x, y: c.y - 5), size: 20, color: outCol, weight: .regular)
-            Theme.draw("scelto " + txt(value), at: NSPoint(x: c.x, y: c.y + 14), size: 8.5, color: Theme.accent)
+            // 0.18.3 «scelto» leggibile: piu' grande, chiaro su una pastiglia scura con il bordo blu dell'indice
+            let st = "scelto " + txt(value)
+            let fnt = Theme.font(10.5, .semibold)
+            let tw = (st as NSString).size(withAttributes: [.font: fnt]).width
+            let pill = NSRect(x: c.x - tw / 2 - 6, y: c.y + 9, width: tw + 12, height: 16)
+            let pp = NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8)
+            NSColor(calibratedWhite: 0.08, alpha: 0.78).setFill(); pp.fill()
+            Theme.accent.withAlphaComponent(0.9).setStroke(); pp.lineWidth = 1; pp.stroke()
+            (st as NSString).draw(at: NSPoint(x: pill.minX + 6, y: pill.minY + 1.5), withAttributes: [.font: fnt, .foregroundColor: NSColor.white])
             _ = ink; _ = sub2
         } else {
             Theme.draw(txt(value), at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)

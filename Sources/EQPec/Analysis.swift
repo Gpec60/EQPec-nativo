@@ -170,13 +170,28 @@ final class AnalysisPanel: FlippedView {
         let bitBox = box { [weak self] _ in self?.onBitTest?() }
         bitButton.target = bitBox; bitButton.action = #selector(ActionBox.fire(_:))
         put(bitButton, 604, 440, 160, 24)
+        // 0.18.3 i test si possono chiudere (e riaprire): restano nascosti anche alla prossima apertura
+        testViews = [abxMode, abxText, hint, bitButton] + abxButtons
+        testToggle.isBordered = false
+        testToggle.target = self; testToggle.action = #selector(toggleTests)
+        put(testToggle, 690, 396, 74, 16)
+        setTests(hidden: UserDefaults.standard.bool(forKey: "hideTests"))
+    }
+    private var testViews: [NSView] = []
+    let testToggle = NSButton(title: "", target: nil, action: nil)
+    @objc private func toggleTests() { setTests(hidden: !(testViews.first?.isHidden ?? false)) }
+    func setTests(hidden: Bool) {
+        for v in testViews { v.isHidden = hidden }
+        UserDefaults.standard.set(hidden, forKey: "hideTests")
+        testToggle.attributedTitle = NSAttributedString(string: hidden ? "mostra ▸" : "chiudi ✕", attributes: [.foregroundColor: Theme.accent, .font: Theme.font(10, .regular)])
+        testToggle.toolTip = hidden ? "Mostra il test alla cieca e la prova bit perfect" : "Chiudi il test alla cieca e la prova bit perfect (li riapri da qui)"
     }
 
     func whatChanged() {
         spec.peakDb = []; map.relDb = []; map.needsDisplay = true
         spec.note = dacOnly ? "Solo il DAC · grigio: cosa entra nel DAC · blu: cosa ne esce" : "Le frequenze della musica · grigio: come entra in EQPec · blu: come esce verso le cuffie"
         map.note = dacOnly ? "Suoni nuovi aggiunti dal solo DAC (rumore, difetti, stadio d'uscita), frequenza per frequenza · verde: non si sentono · ambra: appena · rosso: si sentono"
-                           : "Suoni nuovi creati da EQPec, frequenza per frequenza (barra più alta = più vicini al volume della musica) · verde: non si sentono · ambra: appena · rosso: si sentono"
+                           : "Suoni nuovi creati da EQPec (barra più alta = più vicini alla musica) · verde: non si sentono · ambra: appena · rosso: si sentono"
         spec.needsDisplay = true
         onWhat?()
     }

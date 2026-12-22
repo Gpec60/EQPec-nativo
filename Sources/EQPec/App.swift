@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.18.2"
+let appVersion = "0.18.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -229,6 +229,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supWhy: [String: String] = [:]           // perche'
     var supBass: Double? = nil, supTreb: Double? = nil   // equilibrio misurato (dB rispetto al disco), mediato
     var supCorrAt: [String: Date] = [:]
+    // 0.18.3 decisioni per brano: chi decide, quando ha deciso
+    var supTrackKey = "\u{1}", supDecidedAt = Date(), supUncertain = false, supHow = ""
+    var advLockKey = "\u{1}", advLockTargets: [UserFilter]? = nil, advLockAt = Date.distantPast
+    var aiLockAt = Date()
+    // 0.18.3 Diario del suono
+    var diaryTicks = 0, diarySnaps: [(Date, Setup, [String: Any])] = [], diaryBackUntil: Date? = nil, diaryNow: (Setup, [String: Any])? = nil
+    var dspLockKey = "\u{1}", dspLockAt = Date(), dspLockWant: [String: Double]? = nil
     // 0.18.1 rialzi automatici: scala (1 = piena) che scende se la somma supera +6 dB o se il limitatore comprime
     var supBoostScale = 1.0
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
@@ -419,6 +426,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             showTab(6); analysisPanel.dynText.stringValue = "Dinamica: brano DR 15 → dopo EQPec DR 14 · quasi invariata (l'EQ sposta un po' i picchi)"
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             overlaps(window.contentView!, "analisi"); shot(window.contentView!, "analisi")
+            analysisPanel.setTests(hidden: true); RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
+            analysisPanel.setTests(hidden: false)
+            // 0.18.3 Diario del suono con dati finti
+            let t0 = Date().addingTimeInterval(-290)
+            for i in 0..<145 {
+                let t = t0.addingTimeInterval(Double(i) * 2)
+                let c = i < 40 ? 1 : i < 70 ? 3 : i < 75 ? 0 : i < 110 ? 2 : 1
+                DiaryWindow.shared.add(DiarySample(t: t, content: c, scene: c == 1 ? "Jazz / Blues" : "Voce / Podcast", sure: c == 1, inBass: -4 + sin(Double(i) / 9) * 3, inTreb: -9 + cos(Double(i) / 7) * 2, outBass: -1 + sin(Double(i) / 9) * 3, outTreb: -8 + cos(Double(i) / 7) * 2, added: -1))
+            }
+            DiaryWindow.shared.event("Filtri decisi per questo brano: Bassi · scaffale bassi 150 Hz +2,0 dB (più corpo)", who: "Consigliere")
+            DiaryWindow.shared.event("sento Voce / Podcast (c'è parlato) → parlato: niente colore, voce chiara", who: "Supervisore")
+            DiaryWindow.shared.event("Volume da solo: alza a −1,75 dB", who: "Volume da solo")
+            DiaryWindow.shared.show(beside: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            if let w = NSApp.windows.first(where: { $0.title == "Diario del suono" }) { overlaps(w.contentView!, "diario"); shot(w.contentView!, "diario") }
             showTab(0)
             // finestra DAC e Timbro, tutte le schede, con i segni S
             DACPanel.shared.show(beside: window)
@@ -1099,7 +1122,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Consigliere: ascolta ogni mezzo secondo (solo con la scheda Filtri aperta o con Automatico acceso).
     func tickAdvisor() {
         let visible = tabSeg.selectedSegment == 2 && window.isVisible
-        guard visible || advAuto || sup.on else { return }
+        // 0.18.3 ascolta sempre (serve anche al Diario del suono), ma agisce solo se c'e' qualcosa di acceso
         if audio.running && !bypass && powered {
             let x = audio.recentIn(Spectrum.n)
             advisor.feed(fft.bands(x, rate: audio.sampleRate, count: 160), dt: 0.5)
@@ -1113,9 +1136,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let r = advisor.analyse(advisorContext())
         if r.scene != advResult.scene && r.ready { Log.write("consigliere: \(r.scene) · \(r.why)") }
         advResult = r
+        guard visible || advAuto || sup.on || DACPanel.shared.aiOn else { return }
+        if diaryFrozen { return }   // 0.18.3 si sta ascoltando «com'era»: nessuno cambia niente
         aiTimbre(r)   // 0.16.0
         if advAuto && advMine && r.ready && r.confident && audio.running && !bypass {
-            var tg = r.targets   // 0.18.1 rialzi entro il tetto (±4 dB col Supervisore) e la somma entro +6 dB
+            // 0.18.3 i filtri si decidono all'inizio del brano (25 s) e poi restano: non inseguono musica/voce
+            if nowPlaying != advLockKey || advLockTargets == nil && advLockAt == .distantPast { advLockKey = nowPlaying; advLockTargets = nil; advLockAt = Date() }
+            if advLockTargets == nil && Date().timeIntervalSince(advLockAt) > 25 {
+                advLockTargets = r.targets
+                diaryEvent("Filtri decisi per " + (nowPlaying.isEmpty ? "questo audio (senza brano: restano fermi)" : "questo brano") + ": " + r.targets.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) }.map { advFilterLine($0) }.joined(separator: "; "), who: sup.active("Filtri") ? "Supervisore" : "Consigliere")
+            }
+            var tg = advLockTargets ?? r.targets   // 0.18.1 rialzi entro il tetto (±4 dB col Supervisore) e la somma entro +6 dB
             let cap = supFilterCap
             for i in tg.indices where tg[i].hasGain && tg[i].gain > cap { tg[i].gain = (cap * 2).rounded(.down) / 2 }
             let n = Advisor.step(cur.advisor, toward: tg, dt: 0.5)
@@ -1203,12 +1234,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// un passo piccolo verso le funzioni proposte; ritorna true se ha cambiato qualcosa
     func advisorDSPStep(_ r: Advisor.Result) -> Bool {
         var changed = false
+        // 0.18.3 anche le funzioni DSP si decidono all'inizio del brano (25 s) e poi restano
+        if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockWant = nil }
+        if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = r.dsp }
+        let want = dspLockWant ?? r.dsp
+        let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
             // 0.18.0 ne' il Consigliere ne' il Supervisore accendono da soli funzioni che comprimono o cambiano il volume
             // (prima, col volume del Mac basso, il Consigliere accendeva Loudness; con musica dura, EQ dinamico)
             let usable = (advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name)
-            let target = usable ? (r.dsp[name] ?? 0) : 0
+            let target = usable ? (want[name] ?? 0) : 0
             if advOwned.contains(name) {
                 if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)
                     advOwned.remove(name); advExcluded.insert(name); d.set(Array(advExcluded), forKey: "advExcluded"); changed = true; continue }
@@ -1216,13 +1252,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 if isSwitch {
                     if target > 0 { advOffTicks[name] = 0; continue }
                     advOffTicks[name, default: 0] += 1
-                    if advOffTicks[name, default: 0] >= 40 || !usable { advRelease(name); advOffTicks[name] = 0; changed = true; Log.write("consigliere DSP: spegne \(name)") }
+                    if advOffTicks[name, default: 0] >= 40 || !usable { advRelease(name); advOffTicks[name] = 0; changed = true; Log.write("consigliere DSP: spegne \(name)"); diaryEvent("DSP: spenta \(name)", who: who) }
                     continue
                 }
                 let v = cur.dsp[keyPath: val]
                 var nv = v + max(-step, min(step, target - v)); if abs(nv - target) < step * 0.5 { nv = target }
                 if abs(nv - v) > 1e-9 { cur.dsp[keyPath: val] = nv; changed = true }
-                if target <= 0 && nv <= 1e-6 { advRelease(name); changed = true; Log.write("consigliere DSP: spegne \(name)") }
+                if target <= 0 && nv <= 1e-6 { advRelease(name); changed = true; Log.write("consigliere DSP: spegne \(name)"); diaryEvent("DSP: spenta \(name)", who: who) }
             } else if target > 0 && !cur.dsp[keyPath: on] && !advExcluded.contains(name) {   // accesa da te o esclusa: non si tocca
                 if advBackup == nil { advBackup = cur.dsp }
                 advOwned.insert(name)
@@ -1233,6 +1269,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 if name == "Respiro" { cur.dsp.respAir = 0.5; cur.dsp.respBody = 0.5; cur.dsp.respWidth = 0.5; cur.dsp.respSpace = 0.5 }
                 advOffTicks[name] = 0
                 Log.write("consigliere DSP: accende \(name)" + (isSwitch ? "" : " (fino a \(target))")); changed = true
+                diaryEvent("DSP: accesa \(name)", who: who)
                 if name == "Anti-distorsione" { flash("Consigliere: accesa l'Anti-distorsione (il limitatore lavorava più di 3 dB)") }
             }
         }
@@ -1487,7 +1524,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard (DACPanel.shared.aiOn && !sup.on) || bySup, r.ready, r.confident, audio.running, !bypass, powered else { return }   // 0.18.1 un solo capo
         aiTicks += 1
         guard aiTicks % 10 == 0 else { return }   // ogni 5 secondi circa
-        if nowPlaying != aiTrack { aiTrack = nowPlaying; aiCand = [:] }   // brano nuovo: si riascolta, ma senza azzerare (niente salti)
+        if nowPlaying != aiTrack { aiTrack = nowPlaying; aiCand = [:]; aiLockAt = Date() }   // brano nuovo: si riascolta, ma senza azzerare (niente salti)
+        // 0.18.3 decide all'inizio del brano (25 s) e poi sta fermo: non insegue i passaggi musica/voce. Senza brano (video) idem.
+        let aiLocked = !aiGoal.isEmpty && Date().timeIntervalSince(aiLockAt) > 25
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
         // quanto hanno gia' corretto i filtri del Consigliere (posti: 1 bassi, 2 medi, 3 alti, 4 sibilanti)
         let a = cur.advisor
@@ -1513,7 +1552,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
-        if aiGoal.isEmpty || confirmed { aiGoal = want }
+        if aiGoal.isEmpty || (confirmed && !aiLocked) {
+            if !aiGoal.isEmpty && aiGoal != want { diaryEvent("Palette: nuova regolazione per questo brano", who: bySup ? "Supervisore" : "Consigliere") }
+            aiGoal = want
+        }
         if bySup { aiGoal = aiGoal.filter { $0.key.hasPrefix("pal") } }
         // passo piccolo verso l'obiettivo
         var step: [String: Double] = [:]
@@ -1816,7 +1858,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func anaAutoLevel() {
         let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardAna
         lastHardAna = hard
-        guard anaAuto, powered, !bypass, audio.running else { anaLimSec = 0; return }
+        guard anaAuto, powered, !bypass, audio.running, !diaryFrozen else { anaLimSec = 0; return }
         if limRed > 0.75 { anaLimSec += 0.5 } else { anaLimSec = max(0, anaLimSec - 0.25) }   // 0.16.3 prima 2,5 dB: il limitatore schiacciava 1-2 dB senza che il volume scendesse
         // 0.16.2 anche in su: EQPec non deve suonare piu' piano dell'originale (piu' piano sembra sempre peggio).
         // Sale di un quarto di dB alla volta finche' l'uscita arriva allo stesso volume dell'ingresso, se il limitatore e' tranquillo.
@@ -1825,6 +1867,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < 0 {
             cur.level = min(0, cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); saveState()
+            diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")
             if Int(cur.level * 4) % 4 == 0 { Log.write(String(format: "livello rialzato: %.1f dB (stesso volume dell'originale)", cur.level)) }
             return
         }
@@ -1833,6 +1876,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         cur.level = max(-12, cur.level - 0.5)
         eqc_set_level(audio.dsp, cur.level)
         dial.value = cur.level; dial.turned(-1)
+        diaryEvent(String(format: "Volume da solo: abbassa a %.1f dB (%@)", cur.level, newHard > 0 ? "picchi tagliati" : "limitatore"), who: "Volume da solo")
         saveState()
         anaLimSec = 0
         Log.write(String(format: "livello adattato: %.1f dB (%@)", cur.level, newHard > 0 ? "picchi tagliati" : "limitatore"))
@@ -2662,9 +2706,40 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             add("Duplica «\(n)»", #selector(duplicatePreset))
             add("Elimina «\(n)»…", #selector(deletePreset))
         }
+        // 0.18.3 preset per genere: tutto il suono (DAC, Timbro, Armoniche, Nastro, Analogico e filtri di partenza), la cuffia resta
+        m.addItem(.separator())
+        head("Generi (la cuffia resta)")
+        for k in [6, 7, 8, 1, 2, 3, 4, 5, 9, 10, 0] {
+            let it = NSMenuItem(title: k == 0 ? "Neutro" : Advisor.sceneNames[k], action: #selector(pickGenrePreset(_:)), keyEquivalent: "")
+            it.target = self; it.tag = k; it.toolTip = Supervisor.plan(k).why
+            if d.integer(forKey: "genrePreset") == k + 1 { it.state = .on }
+            m.addItem(it)
+        }
         m.addItem(.separator())
         head("Preset inclusi")
         for u in Presets.builtIn { add(u.deletingPathExtension().lastPathComponent, #selector(pickPreset(_:)), u) }
+    }
+
+    /// 0.18.3 preset per genere: lo stesso piano del Supervisore, ma fisso (scelto da te)
+    @objc func pickGenrePreset(_ it: NSMenuItem) {
+        let k = it.tag, p = Supervisor.plan(k)
+        pushUndo()
+        if sup.on { sup.setMaster(false); DACPanel.shared.setMarks([]); supRefreshButton() }   // e' una scelta tua: il Supervisore si spegne e non rimette niente
+        var v: [String: Any] = ["dacOn": p.dacOn, "dacFilter": p.dacFilter, "dacAfilter": p.dacAfilter, "dacStage": p.dacStage, "dacChar": p.dacChar,
+                                "dacConv": p.dacConv, "dacShape": p.dacShape,
+                                "timOn": p.timOn, "timColore": p.colore, "timAria": p.aria, "timScena": p.scena, "timAttacco": p.attacco,
+                                "harmType": p.harmType, "harmAmount": p.harmAmount, "harmBand": p.harmBand,
+                                "tapeOn": p.tapeOn, "tapeDrive": p.tapeDrive, "tapeSpeed": p.tapeSpeed,
+                                "pulLowF": p.pulLowF, "pulLowBoost": p.pulLowBoost, "pulLowAtten": p.pulLowAtten,
+                                "pulHighF": p.pulHighF, "pulHighBoost": p.pulHighBoost, "pulHighBw": p.pulHighBw,
+                                "baxBass": p.baxBass, "baxTreble": p.baxTreble]
+        if DACPanel.shared.aiOn { v["aiTimbre"] = false }
+        DACPanel.shared.supSet(v)
+        advisorPreset(k)
+        d.set(k + 1, forKey: "genrePreset")
+        rebuildPresetMenu()
+        flash("Preset " + (k == 0 ? "Neutro" : Advisor.sceneNames[k]) + ": " + p.why)
+        diaryEvent("Preset scelto da te: " + (k == 0 ? "Neutro" : Advisor.sceneNames[k]), who: "Tu")
     }
 
     func rebuildPresetMenu() {
@@ -3193,6 +3268,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tickCount2 += 1
         anaAutoLevel()   // 0.15.0
         tickDR()         // 0.16.3
+        diaryTick()      // 0.18.3
         tickLoudness()   // 0.16.3
         tickInputTrim()  // 0.16.3
         tickAlbumMemory() // 0.16.3
@@ -3486,6 +3562,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         au.addItem(withTitle: "Bypass", action: #selector(toggleBypass), keyEquivalent: "b").target = self
         au.addItem(withTitle: "DAC e Timbro…", action: #selector(showDAC), keyEquivalent: "d").target = self
         au.addItem(withTitle: "Supervisore…", action: #selector(showSupervisor), keyEquivalent: "").target = self   // 0.17.0
+        au.addItem(withTitle: "Diario del suono…", action: #selector(showDiary), keyEquivalent: "").target = self   // 0.18.3
         do {   // 0.16.3
             let li = au.addItem(withTitle: "Loudness a volume basso (bassi e aria)", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
             li.target = self; li.state = loudOn ? .on : .off
@@ -3781,6 +3858,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.onClearAdvisor = { [weak self] in self?.advisorClear() }
         filtersPanel.onAuto = { [weak self] on in self?.advisorSetAuto(on) }
         supSetup(); supRefreshButton()   // 0.17.0
+        diarySetup()   // 0.18.3
         filtersPanel.onVoice = { [weak self] on in self?.advisorSetVoice(on) }
         filtersPanel.onScene = { [weak self] k in self?.advisorScene(k) }
         filtersPanel.onPreset = { [weak self] k in self?.advisorPreset(k) }

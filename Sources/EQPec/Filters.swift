@@ -109,6 +109,10 @@ final class Advisor {
         var dsp: [String: Double] = [:]   // 0.13.0 funzioni DSP proposte (nome -> quantita'), solo valori piccoli e sicuri
         var balanced = false
         var dev: [String: Double] = [:]   // 0.16.0 scarti dal tipico della scena (dB): bass, pres, sib, air
+        // 0.18.3 quanto e' sicura la stima
+        var fromTag = false        // genere dal brano di Musica (genere, titolo) o scelto da te: sicuro
+        var speech = 0.0           // 0..1 quanto c'e' parlato (anche con musica sotto)
+        var sceneAge = 0.0         // da quanti secondi la stima dal suono non cambia
     }
     struct Context {
         var genre = ""
@@ -149,7 +153,8 @@ final class Advisor {
 
     private(set) var soundScene: Int?
     private var cand = -1, candTime = 0.0
-    func reset() { rel = [:]; heard = 0; midPeak = -120; dips = []; voiceRun = 0; voice = false; soundScene = nil; cand = -1; candTime = 0 }
+    private(set) var speechScore = 0.0, sceneAge = 0.0   // 0.18.3
+    func reset() { rel = [:]; heard = 0; midPeak = -120; dips = []; voiceRun = 0; voice = false; soundScene = nil; cand = -1; candTime = 0; speechScore = 0; sceneAge = 0 }
     /// cambi pausa <-> suono negli ultimi 30 s
     private var dipChanges: Int { zip(dips, dips.dropFirst()).filter { $0 != $1 }.count }
 
@@ -176,6 +181,10 @@ final class Advisor {
         let voiceCand = (rel["bass"] ?? 14) < 6 && (rel["sib"] ?? -12) < -16 && (rel["pres"] ?? -7) > -12 && dipChanges >= 8
         voiceRun = voiceCand ? min(30, voiceRun + dt) : max(0, voiceRun - 2 * dt)
         if voiceRun >= 12 { voice = true } else if voiceRun <= 4 { voice = false }
+        // 0.18.3 parlato anche con musica sotto (dialoghi di un video): pause frequenti nei medi e voce presente; media lenta
+        let loose = dipChanges >= 6 && (rel["pres"] ?? -7) > -13 ? 1.0 : 0.0
+        speechScore += (max(loose, voice ? 1 : 0) - speechScore) * min(1, dt / 20)
+        sceneAge += dt
         // stima del genere dal suono (senza tag): cambia solo se la nuova stima resta uguale per 6 s
         let bs = rel["bass"] ?? 14, ps = rel["pres"] ?? -7, sb = rel["sib"] ?? -12, ar = rel["air"] ?? -20
         let est: Int
@@ -187,8 +196,8 @@ final class Advisor {
         else { est = 2 }                                        // il resto: pop (valori leggeri)
         if heard < 6 { return }
         if est == soundScene { candTime = 0 }
-        else if est == cand { candTime += dt; if candTime >= 6 || soundScene == nil { soundScene = est; candTime = 0 } }
-        else { cand = est; candTime = dt; if soundScene == nil && heard >= 8 { soundScene = est } }
+        else if est == cand { candTime += dt; if candTime >= 6 || soundScene == nil { soundScene = est; candTime = 0; sceneAge = 0 } }
+        else { cand = est; candTime = dt; if soundScene == nil && heard >= 8 { soundScene = est; sceneAge = 0 } }
     }
 
     /// classica riconosciuta dal titolo o dall'artista (quando il brano non ha genere)
@@ -309,6 +318,7 @@ final class Advisor {
         r.confident = c.choice > 0 || known != nil || (heard >= 10 && (soundScene != nil || voice))
         r.scene = Self.sceneNames[sc]
         r.why = src
+        r.fromTag = c.choice > 0 || known != nil; r.speech = speechScore; r.sceneAge = sceneAge   // 0.18.3
         if !r.confident { r.why += " · sto ancora ascoltando, non cambio niente" }
         var t = Self.sceneTargets(sc)
         var notes: [String] = []

@@ -153,7 +153,11 @@ final class Supervisor: NSObject, NSWindowDelegate {
         master.target = self; master.action = #selector(masterClicked)
         master.state = on ? .on : .off
         master.font = NSFont.boldSystemFont(ofSize: 13)
-        place(master, 16, 14, w - 32, 22)
+        place(master, 16, 14, w - 200, 22)
+        let diaryB = NSButton(title: "Diario del suono", target: self, action: #selector(diaryClicked))   // 0.18.3
+        diaryB.bezelStyle = .rounded; diaryB.controlSize = .small
+        diaryB.toolTip = "Cosa entrava, cosa usciva e cosa ha cambiato EQPec da solo negli ultimi 5 minuti"
+        place(diaryB, w - 176, 12, 160, 24)
         let intro = NSTextField(wrappingLabelWithString: "Ascolta il brano, riconosce il genere da solo e regola gli scenari che gli lasci. Non comprime, non tocca il volume, cambia piano. Spento, torna tutto come prima.")
         intro.font = NSFont.systemFont(ofSize: 11); intro.textColor = .secondaryLabelColor
         place(intro, 16, 40, w - 32, 44)
@@ -218,6 +222,8 @@ final class Supervisor: NSObject, NSWindowDelegate {
         window = p
     }
 
+    var onDiary: (() -> Void)?
+    @objc private func diaryClicked() { onDiary?() }
     @objc private func masterClicked() {
         let v = master.state == .on
         d.set(v, forKey: "supOn")
@@ -249,7 +255,9 @@ final class Supervisor: NSObject, NSWindowDelegate {
         if hears.stringValue != h { hears.stringValue = h }
         if doing.stringValue != g { doing.stringValue = g }
     }
+    var onLog: ((String) -> Void)?   // 0.18.3 anche nel Diario del suono
     func log(_ s: String) {
+        onLog?(s)
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         lines.insert(f.string(from: Date()) + "  " + s, at: 0)
         if lines.count > 60 { lines.removeLast() }
@@ -386,11 +394,23 @@ extension AppController {
         guard audio.running, powered, !bypass else { sup.status(hears: bypass ? "Bypass: fermo" : "Fermo: niente musica", doing: ""); return }
         guard r.ready, r.confident else { sup.status(hears: "In ascolto… (" + (r.why.isEmpty ? "riconosco il genere" : r.why) + ")", doing: ""); return }
         // genere: cambia solo se la stima resta uguale per 15 s
-        let sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0
+        // 0.18.3 quale piano. Col genere del brano di Musica: quello, deciso una volta per brano.
+        // Senza genere sicuro (browser, video, brano senza genere): neutro, o Voce se c'e' parlato; un genere dal suono solo se stabile a lungo e senza voci.
+        let key = nowPlaying
+        if key != supTrackKey { supTrackKey = key; supScene = -1; supCand = -1; supCandN = 0; supDecidedAt = Date() }
+        var sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0
+        supUncertain = false
+        if r.fromTag { supHow = r.why }
+        else if r.speech > 0.5 { sc = Advisor.voiceScene; supHow = "c'è parlato (anche con musica sotto): niente colore, voce chiara" }
+        else if !key.isEmpty && r.sceneAge >= 90 && r.speech < 0.2 { supHow = "stima dal suono, stabile da \(Int(r.sceneAge)) s" }
+        else { sc = 0; supUncertain = true; supHow = key.isEmpty ? "stima incerta (audio non da Musica): regolazione neutra e ferma" : "stima incerta: regolazione neutra" }
         if sc == supCand { supCandN += 1 } else { supCand = sc; supCandN = 1 }
-        if supScene < 0 || (sc != supScene && supCandN >= 3) {
+        // all'inizio (30 s) si assesta; poi col brano resta fermo, senza brano cambia solo se la nuova stima dura 3 minuti
+        let early = Date().timeIntervalSince(supDecidedAt) < 30
+        let need = early ? 3 : (key.isEmpty ? 36 : Int.max)
+        if supScene < 0 || (sc != supScene && supCandN >= need) {
             supScene = sc; supBackoff = 0; supDose = [:]   // 0.18.0 genere nuovo: si riparte dal piano
-            sup.log("sento \(Advisor.sceneNames[sc]) → " + Supervisor.plan(sc).why)
+            sup.log("sento \(Advisor.sceneNames[sc]) (\(supHow)) → " + Supervisor.plan(sc).why)
         }
         // dinamica: se EQPec schiaccia, il Supervisore si ritira un passo alla volta
         let lost = supRecentLoss()
@@ -501,7 +521,7 @@ extension AppController {
         if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? "Filtri: nessuno serve" : "Filtri: " + l.joined(separator: "; ")) }
         if advDSP && !advOwned.isEmpty { parts.append("DSP: " + advOwned.sorted().joined(separator: ", ")) }
         let dyn = drIn > 0 ? String(format: " · dinamica: %@", lost >= 2.0 ? String(format: "scende %.1f dB", lost) : "intatta") : ""
-        sup.status(hears: "Sento: \(Advisor.sceneNames[supScene]) (\(r.why.isEmpty ? "dal suono" : r.why))" + dyn,
+        sup.status(hears: (supUncertain ? "Stima incerta → " : "Sento: ") + "\(Advisor.sceneNames[supScene]) (\(supHow))" + dyn,
                    doing: parts.joined(separator: " · ").replacingOccurrences(of: ".", with: ","))
         supRefreshButton()
         if supTicks % 20 == 0 { supJudge(r) }   // 0.18.0 rapporto e giudizio ogni 10 secondi
