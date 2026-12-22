@@ -2122,6 +2122,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_dsp(audio.dsp, &dd)
         let bf = DSPData.bandFreqs(cur.dsp.barkOn)
         qPopup.isEnabled = !cur.dsp.barkOn   // 0.14.7: con le bande Bark la Q la decide la scala (larghezza di ogni banda)
+        do {   // 0.20.0 con Bark il menu diceva «Q 1.0 · largo», ma il Q e' automatico
+            let auto = "Q automatico (Bark)", has = qPopup.itemTitles.contains(auto)
+            if cur.dsp.barkOn { if !has { qPopup.addItem(withTitle: auto) }; qPopup.selectItem(withTitle: auto) }
+            else if has { qPopup.removeItem(withTitle: auto); qPopup.selectItem(at: max(0, min(Self.qChoices.count - 1, cur.qIndex))) }
+        }
         qPopup.toolTip = cur.dsp.barkOn ? "Con le Bande Bark (scheda DSP) la Q segue la larghezza di ogni banda: per sceglierla spegni Bark" : nil
         if Presets.bandFreqs != bf {   // scala delle bande cambiata: etichette nuove
             Presets.bandFreqs = bf
@@ -2226,13 +2231,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ln["EQ dinamico"] = r < -0.05 ? "adesso abbassa " + f(r) + " dB" : "adesso fermo (sotto la soglia)"
         }
         let hr = eqc_headroom_db(audio.dsp)
-        do {   // livello totale davvero applicato
-            func f1(_ v: Double) -> String { (abs(v) < 0.05 ? "0" : String(format: "%+.1f", v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
-            var t = "in uscita " + f1(cur.level + lastPre + hr) + " dB"
-            if abs(lastPre) >= 0.05 { t += " · cuffia " + f1(lastPre) }
-            if hr < -0.05 { t += " · tetto " + f1(hr) }
-            if levelTotal.stringValue != t { levelTotal.stringValue = t }
-        }
+        showLevelTotal()
         if cur.dsp.slOn && !slNote.isEmpty { ln["Suona come"] = slNote }
         for n in advOwned { ln[n] = (supDSPActive ? "S · Supervisore" : "C · Consigliere") + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere (o dal Supervisore): si vede
         var own: [String: String] = [:]; for n in advOwned { own[n] = supDSPActive ? "S" : "C" }   // 0.18.1
@@ -3225,6 +3224,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         p.lights.set(level: llL, bass: llB, treble: llT, on: true)
     }
 
+    /// 0.20.0 la riga sotto la manopola: sempre lo stesso numero della manopola, con tutto quello che lo compone
+    func showLevelTotal() {
+        let hr = eqc_headroom_db(audio.dsp), pr = eqc_protect_db(audio.dsp)
+        func f1(_ v: Double) -> String { (abs(v) < 0.05 ? "0" : String(format: "%+.1f", v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+        var t = "in uscita " + f1(dial.live ?? (cur.level + lastPre + hr)) + " dB"
+        if abs(lastPre) >= 0.05 { t += " · cuffia " + f1(lastPre) }
+        if hr < -0.05 { t += " · tetto " + f1(hr) }
+        let rest = pr - limRed
+        if dial.live != nil && rest < -0.05 { t += " · picchi " + f1(rest) }
+        if levelTotal.stringValue != t {
+            levelTotal.stringValue = t
+            levelTotal.toolTip = t + ". Scelto da te: " + f1(cur.level) + " dB. «Picchi»: quanto abbassano in questo momento anti-distorsione e limitatore."
+        }
+    }
     func fastTick() {
         tickLights()
         guard audio.running, window.isVisible, window.occlusionState.contains(.visible) else {
@@ -3237,6 +3250,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if powered && !bypass {
             let live = cur.level + lastPre + eqc_headroom_db(audio.dsp) + eqc_protect_db(audio.dsp) - limRed
             dial.live = dial.live.map { $0 + (live - $0) * 0.3 } ?? live
+            showLevelTotal()
         } else if dial.live != nil { dial.live = nil }
         let iP = Double(max(pk[0], pk[1])), oP = Double(max(pk[2], pk[3]))
         inHold = max(iP, inHold * 0.995); outHold2 = max(oP, outHold2 * 0.995)
