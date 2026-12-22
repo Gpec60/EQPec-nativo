@@ -233,6 +233,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supTrackKey = "\u{1}", supDecidedAt = Date(), supUncertain = false, supHow = ""
     var advLockKey = "\u{1}", advLockTargets: [UserFilter]? = nil, advLockAt = Date.distantPast
     var aiLockAt = Date()
+    var supDisc: (Double, Double)? = nil   // 0.20.0 bassi e alti del disco rispetto al tipico del genere
     let clockLabel = label("", 9, Theme.inkDim)
     // 0.18.3 Diario del suono
     var diaryTicks = 0, diarySnaps: [(Date, Setup, [String: Any])] = [], diaryBackUntil: Date? = nil, diaryNow: (Setup, [String: Any])? = nil

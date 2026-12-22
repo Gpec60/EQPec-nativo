@@ -401,7 +401,7 @@ extension AppController {
         // 0.18.3 quale piano. Col genere del brano di Musica: quello, deciso una volta per brano.
         // Senza genere sicuro (browser, video, brano senza genere): neutro, o Voce se c'e' parlato; un genere dal suono solo se stabile a lungo e senza voci.
         let key = nowPlaying
-        if key != supTrackKey { supTrackKey = key; supScene = -1; supCand = -1; supCandN = 0; supDecidedAt = Date() }
+        if key != supTrackKey { supTrackKey = key; supDisc = nil; supScene = -1; supCand = -1; supCandN = 0; supDecidedAt = Date() }
         var sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0
         supUncertain = false
         if r.fromTag { supHow = r.why }
@@ -456,6 +456,13 @@ extension AppController {
         let mAna = sup.mode("Analogico")
         if mAna == .auto || mAna == .dose {
             var p2 = plan
+            // 0.20.0 non solo il genere: anche il disco. Deciso nei primi 30 s, poi fermo; dosi piccole perche' correggono gia' Filtri e Palette
+            if Date().timeIntervalSince(supDecidedAt) < 35 || supDisc == nil { supDisc = (r.dev["bass"] ?? 0, r.dev["air"] ?? 0) }
+            if supScene > 0, supScene != Advisor.voiceScene, let q = supDisc {
+                func dose(_ v: Double, _ mx: Double) -> Double { (min(mx, max(0, (abs(v) - 1.5) * 0.35)) * 4).rounded() / 4 }   // sotto 1,5 dB di scarto: niente
+                if q.0 < 0 { let k = dose(q.0, 1.5); p2.pulLowBoost += k; p2.pulLowAtten += k * 0.5 } else { p2.baxBass -= dose(q.0, 1.5) }
+                if q.1 < 0 { p2.pulHighBoost += dose(q.1, 1.5) } else { p2.baxTreble -= dose(q.1, 1.5) }
+            }
             let empty = p2.pulLowBoost == 0 && p2.pulHighBoost == 0 && p2.baxBass == 0 && p2.baxTreble == 0
             if mAna == .dose && empty { p2.pulHighF = 4; p2.pulHighBoost = 0.5; p2.pulHighBw = 6 }
             let f = supDose["Analogico"] ?? 1
