@@ -481,7 +481,7 @@ final class SlidersView: FlippedView {
 }
 
 /// Manopola Livello (dB). Trascina su/giu', rotella, doppio clic = 0.
-final class DialView: FlippedView {
+final class DialView: FlippedView, NSTextFieldDelegate {
     var value: Double = 0 { didSet { needsDisplay = true } }
     /// 0.16.0 livello vero in uscita (si muove con tetto, anti-distorsione e limitatore): pallino ambra sull'anello
     var live: Double? = nil { didSet { if let a = live, let b = drawnLive, abs(a - b) < 0.02 { return }; needsDisplay = true } }
@@ -532,17 +532,17 @@ final class DialView: FlippedView {
         let side: CGFloat = 2 * (r + 16)
         if knob == nil || knobR != r { knob = DialView.metal(r); knobR = r }
         knob?.draw(in: NSRect(x: c.x - side / 2, y: c.y - side / 2, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        let ledBlue = NSColor(calibratedRed: 0.20, green: 0.62, blue: 1.0, alpha: 1)
-        let ledAmber = NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.12, alpha: 1)
+        let ledBlue = NSColor(calibratedRed: 0.42, green: 0.68, blue: 0.92, alpha: 1)
+        let ledAmber = NSColor(calibratedRed: 0.86, green: 0.62, blue: 0.30, alpha: 1)
         func dot(_ ang: Double, _ rad: CGFloat, _ size: CGFloat, _ col: NSColor) {
             let p = pt(ang, rad)
             NSGraphicsContext.saveGraphicsState()
-            let sh = NSShadow(); sh.shadowColor = col; sh.shadowBlurRadius = 9; sh.shadowOffset = .zero; sh.set()
+            let sh = NSShadow(); sh.shadowColor = col.withAlphaComponent(0.4); sh.shadowBlurRadius = 4; sh.shadowOffset = .zero; sh.set()
             let o = NSBezierPath(ovalIn: NSRect(x: p.x - size, y: p.y - size, width: 2 * size, height: 2 * size))
             col.setFill(); o.fill(); o.fill()
             NSGraphicsContext.restoreGraphicsState()
             let h = size * 0.42
-            NSColor.white.withAlphaComponent(0.75).setFill()
+            NSColor.white.withAlphaComponent(0.35).setFill()
             NSBezierPath(ovalIn: NSRect(x: p.x - size * 0.25 - h, y: p.y - size * 0.3 - h, width: 2 * h, height: 2 * h)).fill()
         }
         // blu: il livello scelto, sulla manopola. Ambra: quello che esce davvero, sul bordo
@@ -557,10 +557,10 @@ final class DialView: FlippedView {
             func arrow(_ a0: Double, _ a1: Double, _ headAt: Double, _ dirSign: Double, _ lit: Double) {
                 guard lit > 0.01 else { return }   // 0.20.1 spente non si vedono: il metallo resta pulito
                 // 0.18.1 LED blu vero: piu' spessa, colore pieno, alone forte (anche sul metallo chiaro)
-                let led = NSColor(calibratedRed: 0.18, green: 0.55, blue: 1.0, alpha: 1)
+                let led = NSColor(calibratedRed: 0.42, green: 0.68, blue: 0.92, alpha: 1)
                 let col = lit > 0.01 ? led.withAlphaComponent(CGFloat(0.35 + 0.65 * lit)) : (Theme.dark ? Theme.c(70, 74, 82) : Theme.c(170, 166, 158)).withAlphaComponent(0.4)
                 NSGraphicsContext.saveGraphicsState()
-                if lit > 0.01 { let sh = NSShadow(); sh.shadowColor = led.withAlphaComponent(CGFloat(lit)); sh.shadowBlurRadius = 10; sh.shadowOffset = .zero; sh.set() }
+                if lit > 0.01 { let sh = NSShadow(); sh.shadowColor = led.withAlphaComponent(CGFloat(lit) * 0.4); sh.shadowBlurRadius = 4; sh.shadowOffset = .zero; sh.set() }
                 let arc = NSBezierPath()
                 arc.appendArc(withCenter: c, radius: R, startAngle: CGFloat(a0), endAngle: CGFloat(a1))
                 arc.lineWidth = 4; arc.lineCapStyle = .round
@@ -579,13 +579,42 @@ final class DialView: FlippedView {
         Theme.draw(t0 + " dB", at: NSPoint(x: c.x, y: c.y + r + 17), size: 15, color: ledBlue, weight: .medium)
     }
     private var knob: NSImage? = nil, knobR: CGFloat = 0
+    // 0.20.1 clic sul numero sotto la manopola: si scrivono i dB (Invio conferma, Esc annulla)
+    private var numberDrag = false, field: NSTextField? = nil
+    private var numberRect: NSRect {
+        let r: CGFloat = min(bounds.width, bounds.height) / 2 - 27
+        return NSRect(x: bounds.midX - 32, y: bounds.midY + r + 6, width: 64, height: 21)
+    }
+    private func editNumber() {
+        guard field == nil else { return }
+        let f = NSTextField(frame: numberRect)
+        f.stringValue = String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+        f.font = Theme.font(13, .medium); f.alignment = .center; f.focusRingType = .none
+        f.delegate = self
+        addSubview(f); field = f
+        window?.makeFirstResponder(f); f.currentEditor()?.selectAll(nil)
+    }
+    func controlTextDidEndEditing(_ n: Notification) {
+        guard let f = field else { return }
+        field = nil
+        let t = f.stringValue.lowercased().replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: "db", with: "").replacingOccurrences(of: " ", with: "")
+        f.removeFromSuperview()
+        if let v = Double(t), v.isFinite { set(v) }
+        needsDisplay = true
+    }
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
+        guard s == #selector(NSResponder.cancelOperation(_:)), let f = field else { return false }
+        field = nil; f.abortEditing(); f.removeFromSuperview(); needsDisplay = true
+        return true
+    }
     private static func metal(_ r: CGFloat) -> NSImage {
         let side: CGFloat = 2 * (r + 16)
         return NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
             let c = NSPoint(x: side / 2, y: side / 2)
             func circle(_ rad: CGFloat, _ dy: CGFloat = 0) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: c.x - rad, y: c.y - rad + dy, width: 2 * rad, height: 2 * rad)) }
             func at(_ a: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(a)), y: c.y + rad * CGFloat(sin(a))) }
-            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v), green: CGFloat(v), blue: CGFloat(min(1, v * 1.02)), alpha: 1) }
+            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v * 0.72), green: CGFloat(v * 0.95), blue: CGFloat(min(1, v * 1.30)), alpha: 1) }   // metallo blu satinato, contrasto basso: non deve abbagliare
             func shade(_ rad: CGFloat, _ top: Double, _ bottom: Double) {
                 NSGraphicsContext.saveGraphicsState()
                 circle(rad).addClip()
@@ -593,27 +622,27 @@ final class DialView: FlippedView {
                 NSGraphicsContext.restoreGraphicsState()
             }
             for i in 0..<14 { NSColor.black.withAlphaComponent(0.055).setFill(); circle(r + 9 - CGFloat(i) * 0.7, 5).fill() }   // ombra
-            shade(r, 0.81, 0.18)
+            shade(r, 0.38, 0.10)
             for i in 0..<120 {   // zigrinatura del bordo
                 let a = Double(i) * Double.pi / 60
-                let v = 0.16 + 0.5 * (0.5 + 0.5 * cos(a + 2.007))
+                let v = 0.10 + 0.16 * (0.5 + 0.5 * cos(a + 2.007))
                 let p = NSBezierPath(); p.move(to: at(a, r - 5)); p.line(to: at(a, r - 0.6)); p.lineWidth = 1.1
                 gray(v).setStroke(); p.stroke()
             }
-            shade(r - 6, 0.96, 0.34)   // smusso
+            shade(r - 6, 0.50, 0.16)   // smusso
             let f = r - 7.8
             for i in 0..<180 {   // faccia tornita: la luce cambia girando
                 let deg = Double(i) * 2
                 let u: Double = (deg + 60) * Double.pi / 180
-                let v1: Double = 0.17 * cos(2 * u), v2: Double = 0.09 * cos(4 * u + 0.6), v3: Double = 0.04 * cos(6 * u + 1.9)
+                let v1: Double = 0.045 * cos(2 * u), v2: Double = 0.02 * cos(4 * u + 0.6)
                 let w = NSBezierPath(); w.move(to: c)
                 w.appendArc(withCenter: c, radius: f, startAngle: CGFloat(deg), endAngle: CGFloat(deg + 3)); w.close()
-                gray(0.60 + v1 + v2 + v3).setFill(); w.fill()
+                gray(0.30 + v1 + v2).setFill(); w.fill()
             }
             var seed: UInt32 = 12345
             for k in 1..<60 {   // solchi del tornio
                 seed = seed &* 1664525 &+ 1013904223
-                let al = 0.02 + 0.07 * CGFloat(seed >> 24) / 255
+                let al = 0.01 + 0.035 * CGFloat(seed >> 24) / 255
                 (seed & 1 == 0 ? NSColor.white : NSColor.black).withAlphaComponent(al).setStroke()
                 let ring = circle(f * CGFloat(k) / 60); ring.lineWidth = 0.5; ring.stroke()
             }
@@ -625,10 +654,15 @@ final class DialView: FlippedView {
         if nv != value { value = nv; onChange?(nv) }
     }
     override func mouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        numberDrag = numberRect.contains(p)
+        if numberDrag { editNumber(); return }
+        window?.makeFirstResponder(nil)   // chiude il numero, se lo stavi scrivendo
         if e.clickCount == 2 { set(0); return }
         startY = e.locationInWindow.y; startV = value
     }
     override func mouseDragged(with e: NSEvent) {
+        if numberDrag { return }
         let k = e.modifierFlags.contains(.option) ? 0.02 : 0.1
         set(startV + Double(e.locationInWindow.y - startY) * k)
     }

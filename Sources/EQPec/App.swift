@@ -1910,8 +1910,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // Sale di un quarto di dB alla volta finche' l'uscita arriva allo stesso volume dell'ingresso, se il limitatore e' tranquillo.
         if newHard == 0 && anaLimSec == 0 && limRed < 0.1 { anaQuietSec += 0.5 } else { anaQuietSec = 0 }
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
-        if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < 0 {
-            cur.level = min(0, cur.level + 0.25)
+        if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
+            cur.level = min(0, d.double(forKey: "userLevel"), cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")
             if Int(cur.level * 4) % 4 == 0 { Log.write(String(format: "livello rialzato: %.1f dB (stesso volume dell'originale)", cur.level)) }
@@ -3989,11 +3989,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dial.onChange = { [weak self] val in
             guard let self = self else { return }
             self.cur.level = val
+            self.d.set(val, forKey: "userLevel")   // 0.20.1 «Volume giusto da solo» non risale oltre quello che hai scelto tu
             eqc_set_level(self.audio.dsp, val)
             self.saveState()
         }
         put(dial, 846, 120, 200, 156)
-        dial.toolTip = "Indice blu: il Livello che scegli tu. Pallino e arco ambra: il livello che esce davvero (profilo cuffia, tetto, anti-distorsione, limitatore): si muove con la musica."
+        dial.toolTip = "Puntino blu: il Livello che scegli tu. Clicca il numero per scriverlo. Puntino ambra: il livello che esce davvero (profilo cuffia, tetto, anti-distorsione, limitatore): si muove con la musica."
         put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 274, 60, 18)
         levelTotal.toolTip = "Guadagno davvero applicato: manopola Livello + preamp della cuffia (e di Suona come) + abbassamento del Tetto volume"
         put(levelTotal, 830, 291, 240, 14)
