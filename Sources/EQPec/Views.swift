@@ -593,25 +593,27 @@ final class DialView: FlippedView {
             let s = abs(v) < 0.05 ? "0.0" : String(format: "%.1f", v).replacingOccurrences(of: "-", with: "−")
             return (v > 0.05 ? "+" + s : s).replacingOccurrences(of: ".", with: ",")
         }
-        let ink = Theme.dark ? Theme.c(235, 237, 240) : Theme.c(40, 38, 34)
-        let sub2 = Theme.dark ? Theme.c(170, 174, 182) : Theme.c(110, 106, 98)
+        // 0.20.0 un piccolo display scuro con cifre a LED: ambra = quello che esce (come il pallino), blu = quello scelto (come l'indice)
+        let ledBlue = NSColor(calibratedRed: 0.30, green: 0.72, blue: 1.0, alpha: 1)
+        let ledAmber = NSColor(calibratedRed: 1.0, green: 0.69, blue: 0.25, alpha: 1)
+        let box = NSRect(x: c.x - 31, y: c.y - 21, width: 62, height: 42)
+        let bp = NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7)
+        NSColor(calibratedRed: 0.03, green: 0.05, blue: 0.09, alpha: 0.94).setFill(); bp.fill()
+        NSColor(calibratedWhite: 0, alpha: 0.55).setStroke(); bp.lineWidth = 1; bp.stroke()
+        func led(_ t: String, _ cy: CGFloat, _ size: CGFloat, _ col: NSColor) {
+            let at: [NSAttributedString.Key: Any] = [.font: Theme.font(size, .semibold), .foregroundColor: col]
+            let sz = (t as NSString).size(withAttributes: at)
+            NSGraphicsContext.saveGraphicsState()
+            let sh = NSShadow(); sh.shadowColor = col.withAlphaComponent(0.8); sh.shadowBlurRadius = 5; sh.shadowOffset = .zero; sh.set()
+            (t as NSString).draw(at: NSPoint(x: c.x - sz.width / 2, y: cy - sz.height / 2), withAttributes: at)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         if let lv = live, abs(lv - value) >= 0.05 {
-            // 0.18.2 colori come sull'anello: ambra = quello che esce (come il pallino), blu = quello scelto (come l'indice)
-            let outCol = Theme.dark ? Theme.amber : Theme.c(196, 110, 20)
-            Theme.draw(txt(lv), at: NSPoint(x: c.x, y: c.y - 5), size: 20, color: outCol, weight: .regular)
-            // 0.18.3 «scelto» leggibile: piu' grande, chiaro su una pastiglia scura con il bordo blu dell'indice
-            let st = "scelto " + txt(value)
-            let fnt = Theme.font(10.5, .semibold)
-            let tw = (st as NSString).size(withAttributes: [.font: fnt]).width
-            let pill = NSRect(x: c.x - tw / 2 - 6, y: c.y + 9, width: tw + 12, height: 16)
-            let pp = NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8)
-            NSColor(calibratedWhite: 0.08, alpha: 0.78).setFill(); pp.fill()
-            Theme.accent.withAlphaComponent(0.9).setStroke(); pp.lineWidth = 1; pp.stroke()
-            (st as NSString).draw(at: NSPoint(x: pill.minX + 6, y: pill.minY + 1.5), withAttributes: [.font: fnt, .foregroundColor: NSColor.white])
-            _ = ink; _ = sub2
+            led(txt(lv), c.y - 7, 19, ledAmber)
+            led("scelto " + txt(value), c.y + 11, 9, ledBlue)
         } else {
-            Theme.draw(txt(value), at: NSPoint(x: c.x, y: c.y - 3), size: 20, color: ink, weight: .light)
-            Theme.draw("dB", at: NSPoint(x: c.x, y: c.y + 15), size: 9, color: sub2)
+            led(txt(value), c.y - 6, 20, ledBlue)
+            led("dB", c.y + 11, 9, ledBlue)
         }
     }
     private func set(_ v: Double) {

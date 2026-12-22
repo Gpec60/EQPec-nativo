@@ -58,11 +58,13 @@ final class Supervisor: NSObject, NSWindowDelegate {
             p.dacFilter = 4; p.dacChar = 2; p.harmType = 2; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.8; p.tapeSpeed = 0; p.colore = 0.3; p.aria = 0.5; p.scena = 1.0
             p.dacStage = 1; p.dacShape = 2; p.pulLowF = 2; p.pulLowBoost = 1.5; p.pulLowAtten = 1.0
-            p.why = "rock: attacchi netti (fase minima, op-amp, presenza), un filo di grinta sui medi, nastro leggero, gobba Pultec a 60 Hz"
+            p.attacco = 0.3
+            p.why = "rock: attacchi netti (fase minima, op-amp, presenza, Attacco), un filo di grinta sui medi, nastro leggero, gobba Pultec a 60 Hz"
         case 2:   // Pop
             p.colore = 0.3; p.aria = 0.8; p.scena = 1.0
             p.dacShape = 3; p.baxTreble = 0.5
-            p.why = "pop: DAC pulito, un po' di aria, niente colore in più"
+            p.attacco = 0.3
+            p.why = "pop: DAC pulito, un po' di aria, un filo di calore e di attacco"
         case 3:   // Metal
             p.dacFilter = 4; p.dacChar = 3; p.colore = 0; p.aria = 0.3; p.scena = 0.8
             p.dacConv = 3; p.baxTreble = -0.5
@@ -70,11 +72,13 @@ final class Supervisor: NSObject, NSWindowDelegate {
         case 4:   // Hip-hop / R&B
             p.dacFilter = 4; p.harmType = 1; p.harmAmount = 0.8; p.harmBand = 1; p.colore = 0.3; p.aria = 0.5
             p.dacStage = 4; p.harmAmount = 0.5; p.pulLowF = 1; p.pulLowBoost = 2.0; p.pulLowAtten = 1.0
-            p.why = "hip-hop: bassi densi (trasformatore, Pultec a 30 Hz) e un po' di armoniche pari sotto 250 Hz"
+            p.attacco = 0.3
+            p.why = "hip-hop: bassi densi (trasformatore, Pultec a 30 Hz), cassa più netta (Attacco) e un po' di armoniche pari sotto 250 Hz"
         case 5:   // Elettronica
             p.dacFilter = 2; p.dacAfilter = 2; p.colore = 0; p.aria = 0.8; p.scena = 1.5
             p.dacShape = 4; p.pulLowF = 1; p.pulLowBoost = 1.0; p.pulLowAtten = 0.5; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
-            p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), sub e aria col Pultec, scena larga"
+            p.attacco = 0.3
+            p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), colpi netti (Attacco), sub e aria col Pultec, scena larga"
         case 6:   // Jazz / Blues
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
             p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
@@ -659,7 +663,13 @@ extension AppController {
         // Timbro
         if supModuleOn("Timbro") {
             let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena"), at = d.double(forKey: "timAttacco")
-            if at > 0.05 && added > 0.3 && !supRamping.contains("Timbro") {   // 0.18.2 l'Attacco non deve sporcare i colpi
+            // 0.20.0 le armoniche, il nastro, il colore e lo stadio a valvola aggiungono suono apposta: non e' colpa dell'Attacco.
+            // Prima contavano anche loro, e con jazz o rock l'Attacco finiva quasi sempre spento.
+            var expected = c * 0.3
+            if d.integer(forKey: "harmType") > 0 { expected += d.double(forKey: "harmAmount") * 0.5 }
+            if d.bool(forKey: "tapeOn") { expected += d.double(forKey: "tapeDrive") * 0.4 }
+            if d.bool(forKey: "dacOn") && d.integer(forKey: "dacStage") >= 3 { expected += 0.3 }
+            if at > 0.05 && added > expected + 0.3 && !supRamping.contains("Timbro") {   // 0.18.2 l'Attacco non deve sporcare i colpi
                 say("Timbro", 2, commaNum(String(format: "Attacco %.1f e suoni aggiunti al %.2f%%: i colpi si sporcano.", at, added)) + (sup.active("Timbro") ? " Lo abbasso." : ""))
                 if sup.active("Timbro"), Date().timeIntervalSince(supCorrAt["Attacco"] ?? .distantPast) > 30 {
                     let nd = (supDose["Attacco"] ?? 1) * 0.7
@@ -712,7 +722,8 @@ extension AppController {
             let worst = act.filter { $0.hasGain }.max { abs($0.gain) < abs($1.gain) }
             let mx = abs(worst?.gain ?? 0)
             let list = act.map { advFilterLine($0) }.joined(separator: "; ")
-            if let w = worst, mx > supFilterCap + 0.05 { say("Filtri", 2, advFilterLine(w) + ": troppo, il disco forse è così di suo." + (sup.active("Filtri") ? " Lo riporto entro " + commaNum(String(format: "%.1f", supFilterCap)) + " dB." : "") + " Tutti: " + list + ".") }
+            if let w = worst, mx > 6, mx <= supFilterCap + 0.05 { say("Filtri", 1, "correzione forte, " + advFilterLine(w) + ". Tutti: " + list + ".") }
+            else if let w = worst, mx > supFilterCap + 0.05 { say("Filtri", 2, advFilterLine(w) + ": troppo, il disco forse è così di suo." + (sup.active("Filtri") ? " Lo riporto entro " + commaNum(String(format: "%.1f", supFilterCap)) + " dB." : "") + " Tutti: " + list + ".") }
             else if mx < 0.5 { say("Filtri", -1, "correzioni minime: il disco è già equilibrato. " + list) }
             else { say("Filtri", 0, list + ".") }
         }

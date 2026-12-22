@@ -27,7 +27,7 @@ final class DiaryView: NSView {
         func x(_ t: Date) -> CGFloat { L + CGFloat(1 - min(span, max(0, now.timeIntervalSince(t))) / span) * W }
         let att: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
         // righe: entra (contenuto), equilibrio bassi, equilibrio alti, cambi
-        let rows: [(String, CGFloat, CGFloat)] = [("entra", 8, 22), ("bassi", 38, 60), ("alti", 106, 60), ("EQPec", 174, 24)]
+        let rows: [(String, CGFloat, CGFloat)] = [("Suona", 8, 22), ("Bassi", 38, 60), ("Alti", 106, 60), ("Cambi", 174, 24)]
         for (n, y, h) in rows {
             (n as NSString).draw(at: NSPoint(x: 6, y: y + h / 2 - 7), withAttributes: att)
             NSColor.white.withAlphaComponent(0.05).setFill(); NSRect(x: L, y: y, width: W, height: h).fill()
@@ -66,6 +66,17 @@ final class DiaryView: NSView {
         for (y0, h) in [(CGFloat(38), CGFloat(60)), (106, 60)] {
             NSColor.white.withAlphaComponent(0.12).setFill(); NSRect(x: L, y: y0 + h / 2, width: W, height: 1).fill()
         }
+        // 0.20.0 l'area fra le due linee e' quello che aggiunge o toglie EQPec
+        func gap(_ y0: CGFloat, _ h: CGFloat, _ a: (DiarySample) -> Double, _ b: (DiarySample) -> Double) {
+            let v = samples.filter { $0.content != 0 }
+            guard v.count > 1 else { return }
+            func yy(_ q: Double) -> CGFloat { y0 + h / 2 - CGFloat(max(-12, min(12, q))) / 12 * (h / 2 - 2) }
+            let p = NSBezierPath(); p.move(to: NSPoint(x: x(v[0].t), y: yy(a(v[0]))))
+            for s in v.dropFirst() { p.line(to: NSPoint(x: x(s.t), y: yy(a(s)))) }
+            for s in v.reversed() { p.line(to: NSPoint(x: x(s.t), y: yy(b(s)))) }
+            p.close(); NSColor.systemBlue.withAlphaComponent(0.16).setFill(); p.fill()
+        }
+        gap(38, 60, { $0.inBass }, { $0.outBass }); gap(106, 60, { $0.inTreb }, { $0.outTreb })
         lane(38, 60, { $0.inBass }, NSColor.systemGray, dash: true); lane(38, 60, { $0.outBass }, NSColor.systemBlue, dash: false)
         lane(106, 60, { $0.inTreb }, NSColor.systemGray, dash: true); lane(106, 60, { $0.outTreb }, NSColor.systemBlue, dash: false)
         // cambi fatti da EQPec da solo: un segno per ciascuno
@@ -97,42 +108,50 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
     func event(_ text: String, who: String) {
         events.append(DiaryEvent(t: Date(), text: text, who: who))
         if events.count > 120 { events.removeFirst(events.count - 120) }
-        if window?.isVisible == true { refreshList(); view.events = events }
+        if window?.isVisible == true { refreshList(); view.events = events; refreshSummary() }
     }
     func show(beside main: NSWindow) {
         if let w = window, w.isVisible, w.isKeyWindow { w.orderOut(nil); return }
         if window == nil { build(beside: main) }
-        view.samples = samples; view.events = events; refreshList()
+        view.samples = samples; view.events = events; refreshList(); refreshSummary()
         window?.makeKeyAndOrderFront(nil)
     }
     func backState(_ on: Bool) { back.title = on ? "Torna ad adesso" : "Com'era 10 secondi fa" }
 
     private func build(beside main: NSWindow) {
-        let w: CGFloat = 760, h: CGFloat = 470
+        let w: CGFloat = 760, h: CGFloat = 530
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         p.title = "Diario del suono"
         p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.delegate = self
-        p.minSize = NSSize(width: 600, height: 380)
+        p.minSize = NSSize(width: 700, height: 450)
         guard let c = p.contentView else { return }
-        let intro = NSTextField(wrappingLabelWithString: "Ultimi 5 minuti. In alto cosa entrava (blu musica, verde parlato, azzurro parlato con musica, grigio silenzio; «?» = genere incerto). Bassi e alti rispetto ai medi: grigio tratteggiato come entrava, blu come usciva. In basso i cambi fatti da EQPec da solo (viola Supervisore, giallo Consigliere, arancio Volume da solo).")
-        intro.font = NSFont.systemFont(ofSize: 11); intro.textColor = .secondaryLabelColor
-        intro.frame = NSRect(x: 12, y: h - 54, width: w - 24, height: 46); intro.autoresizingMask = [.width, .minYMargin]
-        c.addSubview(intro)
-        view.frame = NSRect(x: 12, y: h - 280, width: w - 24, height: 220); view.autoresizingMask = [.width, .minYMargin]
+        // 0.20.0 prima la risposta, in parole; poi come si legge
+        summary.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        summary.maximumNumberOfLines = 3
+        summary.frame = NSRect(x: 12, y: h - 64, width: w - 24, height: 54); summary.autoresizingMask = [.width, .minYMargin]
+        c.addSubview(summary)
+        let how = NSTextField(wrappingLabelWithString: "Come si legge: il tempo va da sinistra (5 minuti fa) a destra (adesso). "
+            + "Suona: blu musica, verde voce, azzurro voce con musica, grigio silenzio. "
+            + "Bassi e Alti: la linea tratteggiata è il disco, la blu è dopo EQPec; l'area fra le due è quello che cambia EQPec. "
+            + "Cambi: ogni pallino è una cosa che EQPec ha cambiato da solo, spiegata nell'elenco sotto.")
+        how.font = NSFont.systemFont(ofSize: 11); how.textColor = .secondaryLabelColor
+        how.frame = NSRect(x: 12, y: h - 112, width: w - 24, height: 46); how.autoresizingMask = [.width, .minYMargin]
+        c.addSubview(how)
+        view.frame = NSRect(x: 12, y: h - 340, width: w - 24, height: 220); view.autoresizingMask = [.width, .minYMargin]
         c.addSubview(view)
         back.bezelStyle = .rounded; back.target = self; back.action = #selector(backClicked)
         back.toolTip = "Per 15 secondi rimette le regolazioni che c'erano 10 secondi fa (gli automatismi si fermano), così senti se il cambio era di EQPec o del brano. Un altro clic torna ad adesso."
-        back.frame = NSRect(x: 12, y: h - 314, width: 200, height: 28); back.autoresizingMask = [.minYMargin]
+        back.frame = NSRect(x: 12, y: h - 374, width: 200, height: 28); back.autoresizingMask = [.minYMargin]
         c.addSubview(back)
         let lt = NSTextField(labelWithString: "Cosa ha cambiato EQPec da solo (il più recente in alto)")
         lt.font = NSFont.boldSystemFont(ofSize: 11)
-        lt.frame = NSRect(x: 224, y: h - 308, width: 400, height: 18); lt.autoresizingMask = [.minYMargin]
+        lt.frame = NSRect(x: 224, y: h - 368, width: 400, height: 18); lt.autoresizingMask = [.minYMargin]
         c.addSubview(lt)
-        let sv = NSScrollView(frame: NSRect(x: 12, y: 10, width: w - 24, height: h - 330))
+        let sv = NSScrollView(frame: NSRect(x: 12, y: 10, width: w - 24, height: h - 390))
         sv.hasVerticalScroller = true; sv.drawsBackground = false; sv.borderType = .lineBorder; sv.autoresizingMask = [.width, .height]
         list.isEditable = false; list.drawsBackground = false; list.font = NSFont.systemFont(ofSize: 11)
         list.isVerticallyResizable = true; list.autoresizingMask = [.width]; list.textContainer?.widthTracksTextView = true
-        list.frame = NSRect(x: 0, y: 0, width: w - 28, height: h - 330)
+        list.frame = NSRect(x: 0, y: 0, width: w - 28, height: h - 390)
         sv.documentView = list
         c.addSubview(sv)
         let f = main.frame
@@ -141,7 +160,27 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self = self, self.window?.isVisible == true else { return }
             self.view.samples = self.samples
+            self.refreshSummary()
         }
+        refreshSummary()
+    }
+    private let summary = NSTextField(wrappingLabelWithString: "")
+    /// la risposta in parole: cosa suona, cosa fa EQPec al suono, e se il suono e' cambiato per colpa sua o del brano
+    private func refreshSummary() {
+        guard let last = samples.last(where: { $0.content != 0 }) else { summary.stringValue = "Fai partire la musica: qui scrivo cosa entra, cosa esce e cosa cambia EQPec."; return }
+        let rec = samples.filter { $0.content != 0 }.suffix(10)
+        let n = Double(max(1, rec.count))
+        let db = rec.map { $0.outBass - $0.inBass }.reduce(0, +) / n, dt = rec.map { $0.outTreb - $0.inTreb }.reduce(0, +) / n
+        func say(_ v: Double, _ what: String, _ up: String, _ down: String) -> String {
+            if abs(v) < 1 { return what + " quasi come nel disco" }
+            return what + " " + (v > 0 ? up : down) + String(format: " (%+.0f dB)", v).replacingOccurrences(of: "-", with: "−")
+        }
+        let what = last.content == 2 ? "una voce" : last.content == 3 ? "una voce con musica sotto" : last.sure ? "musica (" + last.scene + ")" : "musica, genere incerto"
+        var t = "Adesso suona " + what + ". Dopo EQPec: " + say(db, "bassi", "più forti", "più leggeri") + ", " + say(dt, "alti", "più presenti", "più morbidi") + ".\n"
+        let mine = events.filter { $0.who != "Tu" && Date().timeIntervalSince($0.t) < 60 }
+        if let e = mine.last { t += "Nell'ultimo minuto EQPec ha cambiato qualcosa da solo (" + e.who + "): se senti una differenza, può essere lui." }
+        else { t += "Nell'ultimo minuto EQPec non ha cambiato niente: se senti una differenza, viene dal brano." }
+        if summary.stringValue != t { summary.stringValue = t }
     }
     @objc private func backClicked() { onBack?() }
     private func refreshList() {
