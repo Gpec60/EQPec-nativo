@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.21.0"
+let appVersion = "0.21.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1543,6 +1543,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if dsp.bplusOn { causes.append("Bassi+") }
         if dsp.punchOn { causes.append("Punch") }
         if cur.limType == 3 || cur.limType == 4 { causes.append(cur.limType == 3 ? "limitatore Valvolare" : "limitatore Nastro") }
+        causes += DACPanel.shared.activeNames()   // 0.21.1 anche Timbro, armoniche, nastro e DAC: prima diceva «nessuna causa» con le armoniche accese
         if !powered { lines.append("EQPec è spento: nessuna aggiunta."); comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return }
         if bypass {
             lines.append(added < 0.3 ? "EQPec in Bypass: nessuna aggiunta (\(pct)%). Se senti distorsione, è nel brano o dopo EQPec."
@@ -1550,7 +1551,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if m < 0 { lines.append("Misura in attesa: serve musica (adesso c'è silenzio).") }
             comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return
         }
-        lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Possibili cause: " + causes.joined(separator: ", ") + "."))
+        lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Da dove viene: " + causes.joined(separator: ", ") + "."))
         let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
                       (dsp.compOn, "Compressore"), (dsp.agcOn, "Livello intelligente"), (dsp.balOn, "Bilanciamento"), (dsp.voiceOn, "Voce"),
                       (dsp.msOn, "Mid/Side"), (dsp.respOn, "Respiro"), (dsp.dessOn, "De-esser"), (dsp.excOn, "Brillantezza"), (dsp.delayL > 0 || dsp.delayR > 0 || dsp.swapLR, "casse vere")].filter { $0.0 }.map { $0.1 }

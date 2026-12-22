@@ -663,6 +663,11 @@ final class DSPPanel: FlippedView {
                 }
             }
             sliders[i]?.doubleValue = v
+            if let s = sliders[i] {   // 0.21.1 funzione spenta: cursore grigio, non sembra piu' accesa (le righe senza titolo seguono la loro funzione)
+                var k = i
+                while k > 0 && rows[k].title.isEmpty { k -= 1 }
+                s.trackFillColor = rows[k].get(setup).0 ? nil : NSColor.gray.withAlphaComponent(0.5)
+            }
             popups[i]?.selectItem(at: max(0, Int(v)))
             if case .slider(_, _, let fmt) = r.kind { values[i].stringValue = fmt(v) }
             if let t = live[r.title], on { values[i].stringValue = t; values[i].textColor = Theme.accent } else { values[i].textColor = Theme.dim }
@@ -670,7 +675,7 @@ final class DSPPanel: FlippedView {
         }
         irLabel?.stringValue = irName.isEmpty ? "nessun file" : irName
         let n = setup.onNames.count
-        countLabel?.stringValue = n == 0 ? "Tutte le funzioni sono spente: suono originale."
+        countLabel?.stringValue = n == 0 ? "Qui è tutto spento. Tono, DAC e colore lavorano nelle altre schede: il riassunto è in Ascolto."
             : "\(n) funzion\(n == 1 ? "e accesa" : "i accese")" + (n >= 6 ? " · tante insieme si sommano e possono pompare il suono: prova a spegnerne qualcuna" : "")
         countLabel?.textColor = n >= 6 ? Theme.amber : Theme.dim
         for (k, v) in notesV {

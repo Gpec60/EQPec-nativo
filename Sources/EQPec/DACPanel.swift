@@ -216,6 +216,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         if d.bool(forKey: "tapeOn") { r.append("Nastro") }
         if d.bool(forKey: "dacOn") {
             let st = d.integer(forKey: "dacStage")
+            if let m = model, max(m.set.h2, m.set.h3) >= 0.002 { r.append("DAC " + m.name) }
             if st > 0 { r.append("stadio d'uscita " + ["", "op-amp", "transistor", "valvola", "trasformatore"][min(4, st)]) }
             if d.integer(forKey: "dacAmount") >= 2 { r.append("difetti del DAC") }
         }
@@ -327,6 +328,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             place(NSTextField(labelWithString: t), into, 12, top + 3, 120, 18)
             let s = NSSlider(value: d.double(forKey: key), minValue: lo, maxValue: hi, target: self, action: #selector(slid(_:)))
             s.isContinuous = true
+            if lo < 0 { s.trackFillColor = NSColor.gray.withAlphaComponent(0.35) }   // 0.21.1 zero al centro: niente blu fino a meta' (sembrava acceso)
             s.identifier = NSUserInterfaceItemIdentifier(key)
             place(s, into, 134, top, W - 200, 24)
             let v = NSTextField(labelWithString: String(format: fmt, s.doubleValue))
