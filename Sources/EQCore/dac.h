@@ -18,10 +18,10 @@
 namespace eqdac {
 
 const int kMaxP = 1024;               // ritardo massimo (campioni alla frequenza d'ingresso)
-const int kMaxOsr = 8;
+const int kMaxOsr = 16;
 const double kHr = 0.70794578;        // -3 dB di margine interno (come i DAC con headroom digitale)
 const int kRingUp = 2048;             // > kMaxP + 1
-const int kRingDn = 1024;             // > 80 * kMaxOsr + 1 (decimatore breve)
+const int kRingDn = 2048;             // > 80 * kMaxOsr + 1 (decimatore breve)
 
 struct Cfg {
     int on, listen, osr, P, Pd, D, filter, shape, dither, conv, bits, sh, half, stage;
@@ -31,6 +31,7 @@ struct Cfg {
     int nch; double chq[2][5];        // carattere
     double ab[3][5];                  // b0 b1 b2 a1 a2
     double noise;                     // rumore del convertitore (LSB)
+    bool curve; double outN;          // 0.21.0 armoniche su misura; rumore in uscita (ampiezza della somma di due casuali)
     double jitR, jitP, jitW;          // 0.18.0 jitter dell'orologio: casuale (s rms), periodico (s di picco), pulsazione periodica per campione sovracampionato
     double fo;                        // frequenza sovracampionata
     double top;                       // 2^bits - 1
@@ -149,7 +150,8 @@ inline void rbjBq(double *k, int type, double fs, double f0, double gdb, double 
     k[0] = b0 / a0; k[1] = b1 / a0; k[2] = b2 / a0; k[3] = a1 / a0; k[4] = a2 / a0;
 }
 
-inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amount, int world, int shape, int dither, int bits, int stage, int afilter = 0, int character = 0) {
+inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amount, int world, int shape, int dither, int bits, int stage, int afilter = 0, int character = 0,
+                 int os = 0, double h2 = 0, double h3 = 0, double noiseDb = 0, double jitPs = 0) {
     Cfg *c = new Cfg();
     // carattere (stile selettore dell'Hugo): piccole differenze sugli alti, dopo il ritorno alla frequenza d'ingresso
     c->nch = 0;
@@ -170,21 +172,29 @@ inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amo
         case 3: c->a2 = 0.007; c->a3 = -0.0007; fhf = 30000; break;      // valvola: 2a dominante, alti appena tondi
         case 4: c->b3 = -0.025; c->a2 = 0.001; fhf = 25000; break;       // trasformatore: i bassi si "addensano", alti dolci
     }
-    if (linOnly) c->a2 = c->a3 = c->b3 = 0;
+    c->curve = h2 > 0 || h3 > 0;
+    if (c->curve) {   // x + a2 x^2 + a3 x^3: a fondo scala la 2a vale a2/2 e la 3a a3/4
+        c->a2 = 2 * std::min(5.0, std::max(0.0, h2)) / 100; c->a3 = -4 * std::min(5.0, std::max(0.0, h3)) / 100;
+    }
+    c->outN = noiseDb < 0 ? std::pow(10.0, std::max(-200.0, noiseDb) / 20) * 0.70710678 * 2.4494897 : 0.0;
+    if (linOnly) { c->a2 = c->a3 = c->b3 = 0; c->outN = 0; }
     c->kLow = 1.0 - std::exp(-2 * M_PI * 150.0 / fs);
     c->kHf = 1.0 - std::exp(-2 * M_PI * std::min(fhf, 0.45 * fs) / fs);
     c->kDc = 1.0 - std::exp(-2 * M_PI * 3.0 / fs);   // 0.16.1 3 Hz, come il condensatore di uscita di un DAC vero: si assesta in fretta
     // filtro analogico d'uscita: lavora sul segnale sovracampionato, come il filtro vero dopo il convertitore
     c->af = std::max(0, std::min(3, afilter)); c->naf = 0; c->afg = 1;
+    {   // 0.21.0 il NOS si calcola sempre a x8 (ogni campione tenuto fermo), gli altri come si sceglie
+        int x = filter == 6 ? 8 : os >= 16 ? 16 : os >= 8 ? 8 : os >= 4 ? 4 : os >= 2 ? 2 : 8;
+        c->osr = std::max(2, fs <= 50000 ? x : fs <= 100000 ? x / 2 : x / 4);
+    }
     {
-        const double fo = fs * (fs <= 50000 ? 8 : fs <= 100000 ? 4 : 2);
+        const double fo = fs * c->osr;
         if (c->af == 1) { lpBiquad(c->ab[0], fo, 40000 * 1.2736, 0.5773); c->naf = 1; }                        // Bessel 2o ordine: dolce, attacchi intatti
         else if (c->af == 2) { lpFirst(c->ab[0], fo, 30000); lpBiquad(c->ab[1], fo, 30000, 1.0); c->naf = 2; } // Butterworth 3o: piatto, poi giu'
         else if (c->af == 3) { lpBiquad(c->ab[0], fo, 0.5286 * 24000, 0.7845); lpBiquad(c->ab[1], fo, 0.9932 * 24000, 3.559); c->naf = 2; }   // Cebysev 4o, 1 dB di ondulazione
     }   // solo per la continua della 2a armonica: sotto l'udibile, fase intatta
-    c->bits = bits >= 24 ? 24 : bits >= 20 ? 20 : 16;
+    c->bits = bits >= 24 ? 24 : bits >= 20 ? 20 : bits == 14 ? 14 : 16;
     c->on = on; c->listen = listen; c->filter = filter; c->conv = conv; c->shape = shape; c->dither = dither;
-    c->osr = fs <= 50000 ? 8 : fs <= 100000 ? 4 : 2;
     // 0 breve, 1 WTA 2048, 2 WTA 8192, 3 sinc 8192, 4 fase minima (2048), 5 lento, 6 NOS (nessun sovracampionamento)
     c->P = filter == 0 ? 80 : filter == 1 || filter == 4 ? 256 : filter == 5 ? 32 : filter == 6 ? 2 : kMaxP;
     const int N = c->P * c->osr, mid = N / 2;
@@ -249,10 +259,10 @@ inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amo
     const double unit = std::ldexp(1.0, lowN);
     for (double &x : el) x = unit * (1.0 + std::max(-0.5, std::min(0.5, g.gauss() * su / 64.0)));
     c->cum[0] = 0; for (int i = 0; i < 30; i++) c->cum[i + 1] = c->cum[i] + el[i % 15];
-    c->noise = amount > 0 ? 0.3 * std::ldexp(1.0, B - 16) : 0.0;
+    c->noise = 0.3 * std::min(1.0, amount) * std::ldexp(1.0, B - 16);
     // 0.18.0 jitter: Ideale nessuno; Tipico 50 ps casuali + 20 ps periodici (sotto l'udibile, come un buon DAC); x10, x100, x300 di piu'
     c->fo = fs * c->osr;
-    c->jitR = 50e-12 * amount; c->jitP = 20e-12 * amount;
+    c->jitR = 50e-12 * amount + 0.05e-12 * std::max(0.0, jitPs); c->jitP = 20e-12 * amount + 0.5e-12 * std::max(0.0, jitPs);
     c->jitW = 2 * M_PI * (300.0 + 170.0 * (world % 10)) / c->fo;
     return c;
 }
@@ -368,11 +378,12 @@ struct Dac {
                 if (p == 0) out = dotx(c.dn.data(), st.dnH[ch] + di + kRingDn - Nd, Nd + 1);
                 di = (di + 1) & (kRingDn - 1);
             }
-            if (c.stage) {   // stadio analogico d'uscita
+            if (c.stage || c.curve) {   // stadio analogico d'uscita
                 double v = out + c.a2 * out * out + c.a3 * out * out * out;
                 if (c.b3 != 0) { st.sLow[ch] += (out - st.sLow[ch]) * c.kLow; const double l = st.sLow[ch]; v += c.b3 * l * l * l; }
                 st.sDc[ch] += (v - st.sDc[ch]) * c.kDc; out = v - st.sDc[ch];   // via la continua della 2a armonica
             }
+            if (c.outN > 0) out += (st.rng.uni() - st.rng.uni()) * c.outN;
             for (int k = 0; k < c.nch; k++) {   // carattere
                 const double *b = c.chq[k]; double *z = st.zc[ch][k];
                 const double yv = b[0] * out + z[0]; z[0] = b[1] * out - b[3] * yv + z[1]; z[1] = b[2] * out - b[4] * yv; out = yv;

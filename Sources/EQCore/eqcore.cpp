@@ -684,10 +684,17 @@ int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     return 0;
 }
 
+// solo la parte lineare del DAC (stesso filtro, niente difetti ne' armoniche): riferimento delle misure e forma nel grafico
+static eqc_dac dac_linear(eqc_dac d) {
+    if (d.h2 > 0 || d.h3 > 0) d.stage = std::max(1, d.stage);   // il taglio della continua resta anche nel riferimento
+    d.amount = 0; d.dither = 0; d.stage = d.stage > 0 ? d.stage + 10 : 0; d.h2 = d.h3 = d.noise_db = d.jit_ps = 0;
+    return d;
+}
 static void publish_dac(eqc_engine *e) {
     const eqc_dac &d = e->dacSet;
     e->dac.publish(eqdac::make(e->fs, d.on ? 1 : 0, std::max(0, std::min(2, d.listen)), std::max(0, std::min(6, d.filter)),
-                               std::max(0, std::min(3, d.converter)), d.amount, d.world, std::max(0, std::min(5, d.shape)), d.dither ? 1 : 0, d.bits, d.stage, d.afilter, d.character));
+                               std::max(0, std::min(3, d.converter)), d.amount, d.world, std::max(0, std::min(5, d.shape)), d.dither ? 1 : 0, d.bits, d.stage, d.afilter, d.character,
+                               d.os, d.h2, d.h3, d.noise_db, d.jit_ps));
 }
 void eqc_set_dac(eqc_engine *e, const eqc_dac *d) { if (e && d) { e->dacSet = *d; publish_dac(e); } }
 static void publish_tim(eqc_engine *e) { const eqc_timbre &t = e->timSet; e->tim.publish(eqtim::make(e->fs, t.on, t.colore, t.attacco, t.aria, t.scena)); }
@@ -1495,7 +1502,7 @@ static double dist_core(eqc_engine *sc, eqc_engine *src, const float *in, const 
     // 0.14.9: anche il riferimento passa nel DAC, con lo stesso filtro ma convertitore ideale e senza stadio d'uscita:
     // il filtro del DAC (NOS, lento, fase minima) e' lineare e non e' distorsione; restano i difetti e le armoniche vere
     if (src->dacSet.on) {
-        eqc_dac dd = src->dacSet; dd.listen = 0; dd.amount = 0; dd.stage = dd.stage > 0 ? dd.stage + 10 : 0; dd.dither = 0;
+        eqc_dac dd = dac_linear(src->dacSet); dd.listen = 0;
         sc->dacSet = dd; publish_dac(sc);
     } else if (sc->dacSet.on) { sc->dacSet.on = 0; publish_dac(sc); }
     // 0.15.0 anche le parti lineari di Timbro (Scena) e Analogico (Pultec, Baxandall, nastro quasi pulito) vanno nel riferimento:
@@ -1561,7 +1568,7 @@ int eqc_dac_response(eqc_engine *e, const double *freqs, double *out_db, int n) 
     for (int k = 0; k < n; k++) out_db[k] = 0;
     if (!e || !e->dacSet.on || e->dacSet.listen != 0) return 0;
     {   // gia' calcolata con le stesse regolazioni e le stesse frequenze?
-        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0;
+        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0; k.jit_ps = 0; k.noise_db = 0;
         if (std::memcmp(&k, &e->respKey, sizeof k) == 0 && (int)e->respF.size() == n && std::equal(freqs, freqs + n, e->respF.begin())) {
             for (int i = 0; i < n; i++) out_db[i] = e->respV[i];
             return 1;
@@ -1571,7 +1578,7 @@ int eqc_dac_response(eqc_engine *e, const double *freqs, double *out_db, int n) 
     eqc_engine *sc = eqc_create(e->fs);
     if (!sc) return 0;
     eqc_set_limiter(sc, EQC_LIM_OFF, 0);
-    eqc_dac d = e->dacSet; d.amount = 0; d.dither = 0; d.stage = d.stage > 0 ? d.stage + 10 : 0;
+    eqc_dac d = dac_linear(e->dacSet);
     eqc_set_dac(sc, &d);
     // l'impulso arriva dopo che il DAC e' entrato del tutto (la sua dissolvenza d'ingresso falserebbe la misura)
     const int N = 16384, T = 32768, at = 12000;
@@ -1602,7 +1609,7 @@ int eqc_color_response(eqc_engine *e, const double *freqs, double *out_db, int n
     for (int i = 0; i < 6; i++) if (a.on && a.palette[i] != 0) anaOn = true;
     if (!dacOn && !anaOn) return 0;
     {   // gia' calcolata con le stesse regolazioni?
-        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0;
+        eqc_dac k = e->dacSet; k.world = 0; k.amount = 0; k.dither = 0; k.bits = 0; k.shape = 0; k.jit_ps = 0; k.noise_db = 0;
         if (!dacOn) k = eqc_dac{};
         if (std::memcmp(&k, &e->colKeyD, sizeof k) == 0 && std::memcmp(&a, &e->colKeyA, sizeof a) == 0 && (int)e->colF.size() == n && std::equal(freqs, freqs + n, e->colF.begin())) {
             for (int i = 0; i < n; i++) out_db[i] = e->colV[i];
@@ -1613,7 +1620,7 @@ int eqc_color_response(eqc_engine *e, const double *freqs, double *out_db, int n
     eqc_engine *sc = eqc_create(e->fs);
     if (!sc) return 0;
     eqc_set_limiter(sc, EQC_LIM_OFF, 0);
-    if (dacOn) { eqc_dac d = e->dacSet; d.amount = 0; d.dither = 0; d.stage = d.stage > 0 ? d.stage + 10 : 0; eqc_set_dac(sc, &d); }
+    if (dacOn) { eqc_dac d = dac_linear(e->dacSet); eqc_set_dac(sc, &d); }
     if (anaOn) eqc_set_analog(sc, &a);
     const int N = 16384, T = 32768, at = 12000;
     const float amp = 0.01f;   // impulso piccolo: il nastro resta nella sua zona lineare
@@ -1856,7 +1863,8 @@ struct AnRun {
     std::vector<double> run(const std::vector<double> &x, int n) const {
         std::unique_ptr<eqdac::Dac> d(new eqdac::Dac());
         d->publish(eqdac::make(fs, 1, 0, std::max(0, std::min(6, set.filter)), std::max(0, std::min(3, set.converter)), set.amount, set.world,
-                               std::max(0, std::min(5, set.shape)), set.dither ? 1 : 0, set.bits, set.stage, set.afilter, set.character));
+                               std::max(0, std::min(5, set.shape)), set.dither ? 1 : 0, set.bits, set.stage, set.afilter, set.character,
+                               set.os, set.h2, set.h3, set.noise_db, set.jit_ps));
         std::vector<double> y(x.size());
         for (size_t i = 0; i < x.size(); i++) { double f[2] = {x[i], x[i]}; d->tick(f, fs); y[i] = f[0]; }
         return std::vector<double>(y.end() - n, y.end());
@@ -2023,4 +2031,54 @@ int eqc_dac_analyze(double fsIn, const eqc_dac *dIn, eqc_dac_report *r) {
         }
     }
     return 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// 0.21.0 DAC famosi. Architettura e numeri da misure pubblicate; dove manca la divisione fra armoniche pari e dispari e' una stima.
+// Il filtro e' quello del nostro DAC virtuale piu' vicino al tipo dichiarato o misurato, non il filtro originale.
+int eqc_dac_models(const eqc_dac_model **list) {
+#define M(flt, conv, amt, shp, dth, bit, af, osr, H2, H3, NDB, JIT) {1, 0, flt, conv, amt, 1, shp, dth, bit, 0, af, 0, osr, H2, H3, NDB, JIT}
+    static const eqc_dac_model m[] = {
+        {"Philips CD100 / CD104 (TDA1540, 14 bit)", "I primi Philips: 14 bit con sovracampionamento ×4 e noise shaping, filtro analogico dolce.",
+         "Hi-Fi News (Beogram CD X con la stessa scheda del CD104; Meridian MCD su base CD100)", M(0, 1, 0, 1, 0, 14, 1, 4, 0.0016, 0.0015, -104, 430), 0.0022, 104},
+        {"Philips CD960 (TDA1541A, 16 bit)", "Il multibit classico: 16 bit, filtro SAA7220 ×4. Pulito in alto, meno preciso nei suoni debolissimi.",
+         "Hi-Fi News, prova del CD960", M(0, 1, 0.25, 0, 0, 16, 1, 4, 0.0002, 0.0002, -109.9, 160), 0.00039, 109.9},
+        {"Philips CD380 (TDA1543, economico)", "Il fratello economico del 1541: più distorsione e molto più jitter.",
+         "Hi-Fi News, prova del CD380", M(0, 1, 1, 0, 0, 16, 1, 4, 0.0045, 0.0030, -99, 1450), 0.0055, 99},
+        {"Sony CDP-101 (1982)", "Il primo lettore CD: 16 bit, niente sovracampionamento, filtro analogico ripidissimo (qui: fase minima).",
+         "Dati del costruttore", M(4, 1, 1, 0, 0, 16, 0, 2, 0.0025, 0.0030, -95, 400), 0.004, 95},
+        {"Denafrips Ares II / Pontus II (R2R, NOS)", "Scala di resistenze senza sovracampionamento: alti che calano appena, nessuna eco del filtro.",
+         "Architettura dal costruttore; distorsione e rumore sono una stima", M(6, 1, 0.25, 0, 0, 24, 1, 0, 0.0020, 0.0010, -115, 20), 0, 0},
+        {"Denafrips Terminator Plus (R2R, NOS)", "Come sopra, con molto meno rumore.",
+         "GoldenSound (rumore); distorsione stimata", M(6, 1, 0, 0, 0, 24, 1, 0, 0.0008, 0.0005, -123, 5), 0, 123},
+        {"Holo Audio May (R2R, NOS)", "R2R con seconda scala di compensazione: suono NOS con numeri da primato.",
+         "Dati del costruttore; prova Stereophile", M(6, 1, 0, 0, 0, 24, 1, 0, 0.00012, 0.00010, -130, 2), 0.00017, 130},
+        {"MSB Discrete DAC (R2R)", "R2R con filtro digitale molto lungo a fase lineare e jitter bassissimo.",
+         "Hi-Fi News, prova del Discrete DAC", M(2, 1, 0, 0, 0, 24, 0, 8, 0.0011, 0.0009, -114.1, 6), 0.0014, 114.1},
+        {"Chord DAVE", "FPGA con filtro WTA lunghissimo (164.000 coefficienti; qui 8192) e noise shaping spinto. Quasi solo 3ª armonica, a −120 dB.",
+         "Stereophile (armoniche); costruttore (rumore)", M(2, 2, 0, 5, 0, 24, 0, 16, 0.00001, 0.0001, -127.5, 0), 0.0001, 127.5},
+        {"Chord Hugo 2", "Stessa idea del DAVE con filtro più corto (49.152 coefficienti; qui 8192).",
+         "Hi-Fi News, prova dell'Hugo 2", M(2, 2, 0, 5, 0, 24, 0, 16, 0.00010, 0.00005, -116.1, 0), 0, 116.1},
+        {"Chord Mojo 2", "Il piccolo Chord: filtro ancora più corto (qui 2048), quasi solo 2ª armonica.",
+         "Headphones.com (THD+N); Hi-Fi News (rumore)", M(1, 2, 0, 3, 0, 24, 0, 16, 0.00010, 0.00002, -114, 0), 0, 114},
+        {"McIntosh DS200", "Filtro lungo a fase minima: niente eco prima dei colpi. 2ª armonica a −110 dB, 3ª a −120.",
+         "Stereophile (armoniche e filtro); rumore stimato dalla risoluzione di 19 bit", M(4, 2, 0, 3, 0, 24, 2, 8, 0.0003, 0.0001, -114, 100), 0.0003, 0},
+        {"PS Audio DirectStream MK2", "Tutto convertito in DSD su FPGA, uscita a trasformatore: più armoniche di tutti i moderni, alti appena giù.",
+         "Hi-Fi News, prova del DirectStream DAC 2; rumore stimato", M(0, 2, 0, 3, 0, 24, 1, 16, 0.0250, 0.0125, -105, 50), 0.028, 0},
+        {"HiFi Rose RD160 (AKM)", "Chip AK4499 in due pezzi: rumore bassissimo, un filo di armoniche a fondo scala.",
+         "Hi-Fi News, prova dell'RD160", M(0, 2, 0, 3, 0, 24, 2, 16, 0.0022, 0.0012, -120.3, 10), 0.0025, 120.3},
+        {"Eversolo DMP-A8 (AKM)", "Delta-sigma moderno: praticamente trasparente.",
+         "Hi-Fi News, prova del DMP-A8", M(0, 2, 0, 3, 0, 24, 2, 16, 0.00002, 0.00002, -115.8, 10), 0.00003, 115.8},
+        {"Topping D90SE (ESS)", "Uno dei più puliti mai misurati: distorsione sotto −130 dB.",
+         "Archimago, misure del D90SE", M(0, 2, 0, 3, 0, 24, 2, 16, 0.00002, 0.00002, -122, 5), 0, 122},
+        {"Geshelli J2 (AKM)", "Artigianale americano, pulito e semplice.",
+         "Dati del costruttore; divisione delle armoniche stimata", M(0, 2, 0, 3, 0, 24, 2, 8, 0.00020, 0.00015, -121, 10), 0, 121},
+        {"dCS Bartók APEX (Ring DAC)", "Convertitore ad anello: gli errori si trasformano in rumore invece che in distorsione.",
+         "Hi-Fi News, prova del Bartók APEX", M(1, 3, 0, 5, 0, 24, 2, 16, 0.00004, 0.00003, -117.5, 7), 0.00005, 117.5},
+        {"iFi nano iDSD Black Label (Burr-Brown)", "Il tuo piccolo iFi: chip Burr-Brown, filtro a fase minima.",
+         "Dati del costruttore (limiti massimi, non valori tipici)", M(4, 2, 0, 3, 0, 24, 1, 8, 0.0040, 0.0025, -109, 50), 0.005, 109},
+    };
+#undef M
+    if (list) *list = m;
+    return (int)(sizeof m / sizeof m[0]);
 }

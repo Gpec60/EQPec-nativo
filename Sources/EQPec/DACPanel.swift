@@ -21,7 +21,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     private let amounts: [Double] = [0, 1, 10, 100, 300]
     private var autoBits = 24
 
-    private let dacKeys: Set<String> = ["dacFilter", "dacConv", "dacAmount", "dacShape", "dacStage", "dacAfilter", "dacDither", "dacChar"]
+    private let dacKeys: Set<String> = ["dacFilter", "dacConv", "dacAmount", "dacShape", "dacStage", "dacAfilter", "dacDither", "dacChar", "dacBits"]
     private let aiLabel = NSTextField(wrappingLabelWithString: "")
     let lights = LiveLights(frame: .zero)   // 0.16.3
     /// la finestra e' aperta sulla scheda DAC? (le luci si aggiornano solo allora)
@@ -50,6 +50,41 @@ final class DACPanel: NSObject, NSWindowDelegate {
         ("1 bit (DSD)", [5, 2, 0, 2, 1, 4, 1], [0.5, 0.0, 1.5, 1.5]),
         ("FPGA, filtro corto (tipo Mojo)", [1, 2, 0, 2, 0, 2, 2], [0.5, 1.5, 1.0, 2.0]),
         ("FPGA, filtro lungo (tipo Hugo)", [2, 2, 0, 2, 0, 1, 2], [0.3, 1.5, 1.0, 2.5])]
+
+    // ---- 0.21.0 DAC famosi ----
+    static let osTitles = ["Sovracampionamento: del modello", "×4", "×8", "×16"]
+    static var typeTitles: [String] { shared.types.map { $0.0 } + DACModel.all.map { $0.name } }
+    /// il modello scelto (nil: personalizzato o tipo generico)
+    var model: DACModel? {
+        let i = d.integer(forKey: "dacType") - types.count
+        return i >= 0 && i < DACModel.all.count ? DACModel.all[i] : nil
+    }
+    /// il modello da cui si e' partiti, se poi e' stato modificato a mano
+    var baseModel: DACModel? {
+        let i = d.integer(forKey: "dacBase") - 1
+        return i >= 0 && i < DACModel.all.count ? DACModel.all[i] : nil
+    }
+    var title: String {
+        if let m = model { return m.name }
+        let i = d.integer(forKey: "dacType")
+        return i > 0 && i < types.count ? types[i].0 : baseModel != nil ? baseModel!.name + ", modificato" : "personalizzato o scelto dal Supervisore"
+    }
+    func choose(_ i: Int) { onUserTouch?("dacType"); pickType(i); pops["dacType"]?.selectItem(at: i) }
+    func chooseOs(_ i: Int) { onUserTouch?("dacOs"); d.set(i, forKey: "dacOs"); pops["dacOs"]?.selectItem(at: i); apply() }
+    func chooseOn(_ on: Bool) { onUserTouch?("dacOn"); d.set(on, forKey: "dacOn"); checks["dacOn"]?.state = on ? .on : .off; apply() }
+    /// 0.21.0 Scena dalla scheda Spazio
+    func chooseScene(_ v: Double) {
+        onUserTouch?("timScena"); setSlider("timScena", v)
+        if !d.bool(forKey: "timOn") { d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on }
+        apply()
+    }
+    /// apre la finestra direttamente su una scheda
+    func open(tab: Int, beside main: NSWindow) {
+        if window == nil { build(beside: main) }
+        if let tv = tabView, tab >= 0, tab < tv.numberOfTabViewItems { tv.selectTabViewItem(at: tab) }
+        window?.makeKeyAndOrderFront(nil)
+        if tab == 5 { runMeter() }
+    }
 
     var onApply: (() -> Void)?
     /// 0.18.0 frequenza attuale (per l'analizzatore) e segni «S» dove ha deciso il Supervisore
@@ -94,7 +129,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
             else if let i = x as? Int { d.set(i, forKey: k); pops[k]?.selectItem(at: i) }
             else if let f = x as? Double { setSlider(k, f) }
         }
-        if v.keys.contains(where: { dacKeys.contains($0) }) { resetType() }
+        if v.keys.contains(where: { dacKeys.contains($0) }) { resetType(); d.set(0, forKey: "dacBase") }
         apply()
     }
     /// 0.17.0 rimette i controlli come dicono le impostazioni salvate (dopo il ritorno a come prima)
@@ -135,6 +170,14 @@ final class DACPanel: NSObject, NSWindowDelegate {
         s.bits = Int32(b == 1 ? 16 : b == 2 ? 20 : b == 3 ? 24 : autoBits)
         s.stage = int("dacStage"); s.afilter = int("dacAfilter"); s.character = int("dacChar")
         let sh = d.integer(forKey: "dacShape"); s.shape = Int32(sh == 4 ? 5 : sh)   // la voce 4 del menu e' l'ordine 5
+        if b == 4 { s.bits = 14 }
+        if let m = model {   // 0.21.0 modello scelto: i suoi numeri, senza ritocchi
+            let on = s.on, li = s.listen
+            s = m.set; s.on = on; s.listen = li
+        } else if let m = baseModel {   // modificato a mano: restano le sue armoniche, il rumore e il jitter
+            s.os = m.set.os; s.h2 = m.set.h2; s.h3 = m.set.h3; s.noise_db = m.set.noise_db; s.jit_ps = m.set.jit_ps
+        }
+        let o = d.integer(forKey: "dacOs"); if o > 0 && s.filter != 6 { s.os = o == 1 ? 4 : o == 2 ? 8 : 16 }
         return s
     }
     private func apply() {
@@ -367,7 +410,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         // --- DAC ---
         title("DAC virtuale", tDac, 6)
         check("DAC acceso", "dacOn", tDac, 12, 28)
-        pop("Tipo di DAC", "dacType", types.map { $0.0 }, tDac, 54)
+        pop("Tipo di DAC", "dacType", Self.typeTitles, tDac, 54)
         place(NSTextField(labelWithString: "Ascolto"), tDac, 12, 89, 120, 18)
         listenSeg.selectedSegment = 0
         listenSeg.target = self; listenSeg.action = #selector(listenPicked)
@@ -380,7 +423,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         pop("Convertitore", "dacConv", ["Binario", "Segmentato", "Segmentato + DWA", "Segmentato + casuale"], tDac, 236)
         pop("Difetti", "dacAmount", ["Ideale", "Tipico", "x10", "x100 (scadente)", "x300 (rotto)"], tDac, 266)
         pop("Noise shaping", "dacShape", ["Spento", "Ordine 1", "Ordine 2", "Ordine 3", "Ordine 5 (stile pulse array)"], tDac, 296)
-        pop("Bit", "dacBits", ["Automatico (dal brano)", "16 bit", "20 bit", "24 bit"], tDac, 326)
+        pop("Bit", "dacBits", ["Automatico (dal brano)", "16 bit", "20 bit", "24 bit", "14 bit (primi Philips)"], tDac, 326)
         srcLabel.font = NSFont.systemFont(ofSize: 11)
         srcLabel.textColor = .secondaryLabelColor
         place(srcLabel, tDac, 134, 354, W - 146, 16)
@@ -459,7 +502,23 @@ final class DACPanel: NSObject, NSWindowDelegate {
 
     private func pickType(_ i: Int) {
         d.set(i, forKey: "dacType")
-        guard i > 0 && i < types.count else { return }
+        if i >= types.count, i - types.count < DACModel.all.count {   // 0.21.0 DAC famoso: i menu mostrano le scelte piu' vicine; il Timbro resta com'e'
+            let m = DACModel.all[i - types.count].set
+            d.set(i - types.count + 1, forKey: "dacBase"); d.set(0, forKey: "dacOs"); pops["dacOs"]?.selectItem(at: 0)
+            let am: Int = m.amount > 0 ? 1 : 0, shp: Int = m.shape == 5 ? 4 : Int(m.shape)
+            var bi = 3
+            if m.bits == 14 { bi = 4 } else if m.bits == 16 { bi = 1 }
+            let v: [(String, Int)] = [("dacFilter", Int(m.filter)), ("dacConv", Int(m.converter)), ("dacAmount", am), ("dacShape", shp),
+                                      ("dacStage", 0), ("dacAfilter", Int(m.afilter)), ("dacChar", 0), ("dacBits", bi)]
+            for (k, x) in v { d.set(x, forKey: k); pops[k]?.selectItem(at: x) }
+            d.set(m.dither != 0, forKey: "dacDither"); checks["dacDither"]?.state = m.dither != 0 ? .on : .off
+            d.set(true, forKey: "dacOn"); checks["dacOn"]?.state = .on
+            apply()
+            return
+        }
+        d.set(0, forKey: "dacBase")
+        guard i > 0 && i < types.count else { apply(); return }
+        d.set(0, forKey: "dacBits"); pops["dacBits"]?.selectItem(at: 0)
         let (_, a, t) = types[i]
         let keys = ["dacFilter", "dacConv", "dacAmount", "dacShape"]
         for k in 0..<4 { d.set(a[k], forKey: keys[k]); pops[keys[k]]?.selectItem(at: a[k]) }

@@ -28,13 +28,13 @@ final class Supervisor: NSObject, NSWindowDelegate {
     static let scenarios = ["Filtri", "DSP", "DAC", "Timbro", "Armoniche", "Palette", "Nastro", "Analogico"]
     static let modeNames = ["Spento fisso", "Decide lui", "Acceso, dosa lui", "Acceso fisso"]
     static let scenarioNotes = ["Filtri": "i 5 filtri del Consigliere (bassi, medi, alti, sibilanti)",
-                                "DSP": "le funzioni DSP pulite (mai compressore, loudness, livello automatico)",
+                                "DSP": "solo quelle senza doppioni (mai compressore, loudness, livello automatico)",
                                 "DAC": "filtri, convertitore, noise shaping, stadio d'uscita, carattere",
                                 "Timbro": "colore, aria e scena",
                                 "Armoniche": "pari o dispari, quante e dove",
-                                "Palette": "i 6 controlli larghi, corregge il disco",
+                                "Palette": "i 6 controlli larghi: solo con «Acceso, dosa lui»",
                                 "Nastro": "saturazione dolce del nastro",
-                                "Analogico": "Pultec e Baxandall, piccoli tocchi"]
+                                "Analogico": "Pultec e Baxandall: solo con «Acceso, dosa lui»"]
     static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "funzioni pulite, mai compressione", "DAC": "tutto il DAC",
                                 "Timbro": "colore, aria, scena", "Armoniche": "pari o dispari, quante", "Palette": "6 controlli larghi",
                                 "Nastro": "saturazione dolce", "Analogico": "Pultec e Baxandall"]
@@ -59,50 +59,50 @@ final class Supervisor: NSObject, NSWindowDelegate {
             p.tapeOn = true; p.tapeDrive = 0.8; p.tapeSpeed = 0; p.colore = 0.3; p.aria = 0.5; p.scena = 1.0
             p.dacStage = 1; p.dacShape = 2; p.pulLowF = 2; p.pulLowBoost = 1.5; p.pulLowAtten = 1.0
             p.attacco = 0.3
-            p.why = "rock: attacchi netti (fase minima, op-amp, presenza, Attacco), un filo di grinta sui medi, nastro leggero, gobba Pultec a 60 Hz"
+            p.why = "rock: attacchi netti (fase minima, op-amp, presenza, Attacco), un filo di grinta sui medi, nastro leggero"
         case 2:   // Pop
             p.colore = 0.3; p.aria = 0.8; p.scena = 1.0
             p.dacShape = 3; p.baxTreble = 0.5
             p.attacco = 0.3
-            p.why = "pop: DAC pulito, un po' di aria, un filo di calore e di attacco"
+            p.why = "pop: DAC pulito, un filo di attacco"
         case 3:   // Metal
             p.dacFilter = 4; p.dacChar = 3; p.colore = 0; p.aria = 0.3; p.scena = 0.8
             p.dacConv = 3; p.baxTreble = -0.5
-            p.why = "metal: già denso e duro, DAC morbido, alti appena più dolci, niente armoniche né nastro"
+            p.why = "metal: già denso e duro, DAC morbido, niente armoniche né nastro"
         case 4:   // Hip-hop / R&B
             p.dacFilter = 4; p.harmType = 1; p.harmAmount = 0.8; p.harmBand = 1; p.colore = 0.3; p.aria = 0.5
             p.dacStage = 4; p.harmAmount = 0.5; p.pulLowF = 1; p.pulLowBoost = 2.0; p.pulLowAtten = 1.0
             p.attacco = 0.3
-            p.why = "hip-hop: bassi densi (trasformatore, Pultec a 30 Hz), cassa più netta (Attacco) e un po' di armoniche pari sotto 250 Hz"
+            p.why = "hip-hop: bassi densi (trasformatore), cassa più netta (Attacco) e un po' di armoniche pari sotto 250 Hz"
         case 5:   // Elettronica
             p.dacFilter = 2; p.dacAfilter = 2; p.colore = 0; p.aria = 0.8; p.scena = 1.5
             p.dacShape = 4; p.pulLowF = 1; p.pulLowBoost = 1.0; p.pulLowAtten = 0.5; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
             p.attacco = 0.3
-            p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), colpi netti (Attacco), sub e aria col Pultec, scena larga"
+            p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), colpi netti (Attacco), scena larga"
         case 6:   // Jazz / Blues
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
             p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
             p.dacShape = 3; p.pulLowF = 2; p.pulLowBoost = 1.0; p.pulLowAtten = 1.0; p.pulHighF = 4; p.pulHighBoost = 0.5
             p.attacco = 0.4
-            p.why = "jazz: calore (valvola, armoniche pari), contrabbasso pieno ma pulito (Pultec), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, scena un po' più ampia"
+            p.why = "jazz: calore (valvola, armoniche pari), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, scena un po' più ampia"
         case 7:   // Classica
             p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 1.5
             p.dacShape = 4; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
             p.attacco = 0.3
-            p.why = "classica: filtro lungo, sala ampia, aria sopra 16 kHz, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
+            p.why = "classica: filtro lungo, sala ampia, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
         case 8:   // Acustica / Folk
             p.dacFilter = 6; p.dacStage = 2; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 1.2
             p.dacShape = 3; p.pulHighF = 4; p.pulHighBoost = 1.0
             p.attacco = 0.5
-            p.why = "acustica: legno contro legno (NOS, classe A, Attacco), armoniche pari sui medi, un po' di aria, nastro 30 ips"
+            p.why = "acustica: legno contro legno (NOS, classe A, Attacco), armoniche pari sui medi, nastro 30 ips"
         case 9:   // Voce / Podcast
             p.dacOn = false; p.dacFilter = 0; p.dacAfilter = 0; p.timOn = false; p.colore = 0; p.aria = 0; p.scena = 0.3
             p.why = "parlato: niente colore, voce chiara"
         case 10:  // Cinema
             p.dacFilter = 2; p.colore = 0; p.aria = 0.5; p.scena = 1.8
             p.dacStage = 4; p.dacShape = 3; p.pulLowF = 1; p.pulLowBoost = 1.5; p.pulLowAtten = 0.5
-            p.why = "cinema: scena molto larga, filtro lungo, bassi densi (trasformatore, Pultec)"
+            p.why = "cinema: scena molto larga, filtro lungo, bassi densi (trasformatore)"
         default:
             p.why = "musica senza genere chiaro: DAC pulito e poco altro"
         }
@@ -272,15 +272,19 @@ final class Supervisor: NSObject, NSWindowDelegate {
 
 // ---------- il lavoro, dentro EQPec ----------
 extension AppController {
-    static let supKeys = ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacType", "timOn", "timColore", "timAttacco", "timAria", "timScena",
+    static let supKeys = ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacType", "dacBase", "dacOs", "dacBits", "timOn", "timColore", "timAttacco", "timAria", "timScena",
                           "harmType", "harmAmount", "harmBand", "harmOrder", "tapeOn", "tapeDrive", "tapeSpeed",
                           "pal0", "pal1", "pal2", "pal3", "pal4", "pal5", "aiTimbre", "advisorAuto", "advisorDSP", "advAll",
                           "dacConv", "dacShape", "pulLowF", "pulLowBoost", "pulLowAtten", "pulHighF", "pulHighBoost", "pulHighBw", "pulHighAtten", "baxBass", "baxTreble"]
     /// funzioni DSP che il Supervisore non accende mai: comprimono o cambiano il volume
+    /// 0.21.0 un solo comando per compito: bassi, alti e presenza ai Filtri; armoniche al generatore e al nastro; attacchi all'Attacco; spazio alla Scena.
+    /// I doppioni (Palette, Pultec, Baxandall, Colore, Aria e alcune funzioni DSP) il Supervisore li usa solo se li metti su «Acceso, dosa lui».
+    var supSingle: Bool { d.object(forKey: "supSingle") as? Bool ?? true }
+    static let supDoubles: Set<String> = ["Calore", "Bassi", "Acuti", "Presenza", "Brillantezza", "Bassi+", "Respiro"]
     static let supNoDSP: Set<String> = ["Compressore", "Livello intelligente", "Loudness", "Anti-distorsione", "Punch", "EQ dinamico", "De-esser"]
 
     var sup: Supervisor { Supervisor.shared }
-    var supPaletteActive: Bool { sup.active("Palette") }
+    var supPaletteActive: Bool { sup.active("Palette") && !(supSingle && sup.mode("Palette") == .auto) }
     var supDSPActive: Bool { sup.active("DSP") }
 
     func supSetup() {
@@ -456,9 +460,11 @@ extension AppController {
         let mAna = sup.mode("Analogico")
         if mAna == .auto || mAna == .dose {
             var p2 = plan
+            let solo = supSingle && mAna == .auto   // 0.21.0 il tono lo correggono i Filtri
+            if solo { p2.pulLowBoost = 0; p2.pulLowAtten = 0; p2.pulHighBoost = 0; p2.baxBass = 0; p2.baxTreble = 0 }
             // 0.20.0 non solo il genere: anche il disco. Deciso nei primi 30 s, poi fermo; dosi piccole perche' correggono gia' Filtri e Palette
             if Date().timeIntervalSince(supDecidedAt) < 35 || supDisc == nil { supDisc = (r.dev["bass"] ?? 0, r.dev["air"] ?? 0) }
-            if supScene > 0, supScene != Advisor.voiceScene, let q = supDisc {
+            if !solo, supScene > 0, supScene != Advisor.voiceScene, let q = supDisc {
                 func dose(_ v: Double, _ mx: Double) -> Double { (min(mx, max(0, (abs(v) - 1.5) * 0.35)) * 4).rounded() / 4 }   // sotto 1,5 dB di scarto: niente
                 if q.0 < 0 { let k = dose(q.0, 1.5); p2.pulLowBoost += k; p2.pulLowAtten += k * 0.5 } else { p2.baxBass -= dose(q.0, 1.5) }
                 if q.1 < 0 { p2.pulHighBoost += dose(q.1, 1.5) } else { p2.baxTreble -= dose(q.1, 1.5) }
@@ -477,12 +483,15 @@ extension AppController {
             let dose = mTim == .dose && !plan.timOn
             flag("timOn", mTim == .dose ? true : plan.timOn)
             let f = supDose["Timbro"] ?? 1   // 0.18.0 il giudizio puo' chiedere meno
-            ramp("timColore", (dose ? 0.2 : plan.colore) * f, 0.1); ramp("timAria", (dose ? 0.3 : plan.aria) * f, 0.1)
+            let one = supSingle && !dose   // 0.21.0 le armoniche le fa il generatore, l'aria i Filtri
+            ramp("timColore", dose ? 0.2 * f : one ? 0 : plan.colore * f, 0.1); ramp("timAria", dose ? 0.3 * f : one ? 0 : plan.aria * f, 0.1)
             let sc = dose ? 0.8 : plan.scena
             // 0.18.2 Attacco solo dove il piano lo vuole; il giudizio puo' abbassarlo (e sotto la meta' lo spegne)
             let fa = supDose["Attacco"] ?? 1
             ramp("timScena", sc > 1 ? 1 + (sc - 1) * f : sc, 0.1); ramp("timAttacco", fa < 0.5 ? 0 : plan.attacco * fa, 0.05)
         }
+        // 0.21.0 Palette: un doppione dei Filtri, torna piano a zero
+        if supSingle && sup.mode("Palette") == .auto { for i in 0..<6 { ramp("pal\(i)", 0, 0.5) } }
         // Armoniche: per cambiare tipo prima scendono a zero
         let mHarm = sup.mode("Armoniche")
         if mHarm == .auto || mHarm == .dose {

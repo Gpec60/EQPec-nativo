@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.20.1"
+let appVersion = "0.21.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -175,7 +175,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let dspPanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 490))
     let dspScroll = NSScrollView()
-    let tabSeg = NSSegmentedControl(labels: ["Bande", "DSP", "Filtri", "Impianto", "Confronto", "Solo", "Analisi"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabSeg = NSSegmentedControl(labels: tabGroups.map { $0.title }, trackingMode: .selectOne, target: nil, action: nil)
+    let subSeg = NSSegmentedControl(labels: ["Bande", "Filtri"], trackingMode: .selectOne, target: nil, action: nil)   // 0.21.0 pagine dentro la scheda
+    var curTab = 7
+    let homePanel = HomePanel(frame: NSRect(x: 0, y: 0, width: 768, height: 230)), colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    let spacePanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // solo i gruppi Cuffia e Spazio
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let miniDSP = GroupMini("DSP"), miniFilt = GroupMini("Filtri"), miniSys = GroupMini("Impianto")
     let advisor = Advisor()
@@ -235,6 +239,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var aiLockAt = Date()
     var supDisc: (Double, Double)? = nil   // 0.20.0 bassi e alti del disco rispetto al tipico del genere
     let clockLabel = label("", 9, Theme.inkDim)
+    var layoutTicks = 0
+    let sceneSlider = NSSlider(value: 0, minValue: 0, maxValue: 4, target: nil, action: nil), sceneValue = label("", 11, Theme.dim)
     // 0.18.3 Diario del suono
     var diaryTicks = 0, diarySnaps: [(Date, Setup, [String: Any])] = [], diaryBackUntil: Date? = nil, diaryNow: (Setup, [String: Any])? = nil
     var dspLockKey = "\u{1}", dspLockAt = Date(), dspLockWant: [String: Double]? = nil, dspLockPrev: [String: Double]? = nil
@@ -433,7 +439,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
             analysisPanel.setTests(hidden: false)
             // 0.20.0 tutte le schede: niente deve coprire altro (i -1/+1 dB restavano visibili fuori dalle Bande)
-            for k in 0..<7 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            for k in 0..<10 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
             showTab(6)
             // 0.18.3 Diario del suono con dati finti
             let t0 = Date().addingTimeInterval(-290)
@@ -1150,7 +1156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     /// Consigliere: ascolta ogni mezzo secondo (solo con la scheda Filtri aperta o con Automatico acceso).
     func tickAdvisor() {
-        let visible = tabSeg.selectedSegment == 2 && window.isVisible
+        let visible = curTab == 2 && window.isVisible
         // 0.18.3 ascolta sempre (serve anche al Diario del suono), ma agisce solo se c'e' qualcosa di acceso
         if audio.running && !bypass && powered {
             let x = audio.recentIn(Spectrum.n)
@@ -1267,7 +1273,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockPrev = dspLockWant ?? dspLockPrev; dspLockWant = nil }
         var fresh = r.dsp
         // 0.20.0 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
-        if supDSPActive, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
+        if supDSPActive, !supSingle, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
         if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = fresh }
         let want = dspLockWant ?? dspLockPrev ?? fresh   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
         let who = supDSPActive ? "Supervisore" : "Consigliere"
@@ -1275,7 +1281,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let isSwitch = val == \DSPSetup.advNone
             // 0.18.0 ne' il Consigliere ne' il Supervisore accendono da soli funzioni che comprimono o cambiano il volume
             // (prima, col volume del Mac basso, il Consigliere accendeva Loudness; con musica dura, EQ dinamico)
-            let usable = (advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name)
+            let usable = (advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name) && !(supDSPActive && supSingle && Self.supDoubles.contains(name))
             let target = usable ? (want[name] ?? 0) : 0
             if advOwned.contains(name) {
                 if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)
@@ -1420,6 +1426,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// un preset (o Reset, o la memoria dell'uscita) ha messo un setup nuovo: il Consigliere si spegne se il preset ha i suoi filtri
     func advisorAfterNewSetup(name: String, reset: Bool) -> String {
         advForgetDSP()
+        // 0.21.0 col Supervisore che guida i Filtri, o col Consigliere acceso su un preset: i filtri automatici vecchi salvati nel preset non contano
+        // (un passa-alto a 65 Hz rimasto in un preset tagliava i bassi, e il Consigliere si spegneva senza farlo notare)
+        if sup.active("Filtri") || (advAuto && !reset) {
+            if !advAuto { advAuto = true; d.set(true, forKey: "advisorAuto") }
+            let old = cur.advisor.contains { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
+            cur.advisor = Advisor.slots(); cur.advFrom = "Consigliere"
+            advLockTargets = nil; advLockAt = Date()   // riascolta il brano e decide di nuovo
+            Log.write("nuovo setup: filtri automatici da zero" + (old ? " (scartati quelli salvati nel preset)" : ""))
+            return ""
+        }
         if !cur.advisor.isEmpty && !reset && (cur.advFrom.isEmpty || cur.advFrom == "Consigliere") {
             cur.advFrom = name.isEmpty ? "preset" : "preset «\(name)»"
         }
@@ -2142,6 +2158,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             sliders.needsDisplay = true
         }
         if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
+        if spacePanel.setup != cur.dsp { spacePanel.setup = cur.dsp }
+        spacePanel.refresh()
         if spkPanel.setup != cur.dsp { spkPanel.setup = cur.dsp }
         loadIRIfNeeded()
         dspPanel.irName = cur.dsp.convFile
@@ -2350,7 +2368,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func showTab(_ k: Int) {
-        tabSeg.selectedSegment = k
+        curTab = k; syncTabs(k)
         for v in bandViews { v.isHidden = k != 0 }
         if k == 0 {
             for v in sliderOnly { v.isHidden = bandMode != 0 }
@@ -2358,7 +2376,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             modeSeg.selectedSegment = bandMode
             refreshBandsNote()
         }
-        graph.isHidden = k != 0
+        graph.isHidden = k != 0 && k != 7
+        homePanel.isHidden = k != 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -2368,9 +2387,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         soloPanel.isHidden = k != 5
         analysisPanel.isHidden = k != 6
         if k == 4 { cmp.reset() }
-        d.set(k, forKey: "tab4")
+        d.set(k, forKey: "tab5")
+        layoutTick()
     }
-    @objc func tabPicked(_ s: NSSegmentedControl) { showTab(s.selectedSegment) }
+    @objc func tabPicked(_ s: NSSegmentedControl) {
+        let g = tabGroups[max(0, min(tabGroups.count - 1, s.selectedSegment))]
+        let last = d.object(forKey: "tabLast\(s.selectedSegment)") as? Int   // si torna alla pagina usata l'ultima volta
+        showTab(g.pages.contains { $0.1 == last } ? last! : g.pages[0].1)
+    }
     // ---- 0.13.4 modo Punti ----
     @objc func bandModePicked(_ s: NSSegmentedControl) { bandMode = s.selectedSegment; showTab(0) }
     /// una riga che dice se l'altro modo sta cambiando qualcosa (si sommano)
@@ -3283,10 +3307,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             for i in 0..<bands.count { spec[i] = max(bands[i], spec[i] - 1.2) }   // discesa morbida
         }
         graph.spectrum = spec
-        if tabSeg.selectedSegment == 4 { tickCompare() }
-        if tabSeg.selectedSegment == 6 { tickAnalysis() }
-        if tabSeg.selectedSegment == 5 { soloPanel.view.spectrum = spec } else if !soloPanel.view.spectrum.isEmpty { soloPanel.view.spectrum = [] }
-        if tabSeg.selectedSegment == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
+        if curTab == 4 { tickCompare() }
+        if curTab == 6 { tickAnalysis() }
+        if curTab == 5 { soloPanel.view.spectrum = spec } else if !soloPanel.view.spectrum.isEmpty { soloPanel.view.spectrum = [] }
+        if curTab == 2 { filtersPanel.graph.spectrum = spec } else if !filtersPanel.graph.spectrum.isEmpty { filtersPanel.graph.spectrum = [] }
         let l = eqc_take_limiter_db(audio.dsp)
         advLimHold = max(advLimHold, -l)
         if l < -3, Date().timeIntervalSince(lastLimLog) > 5 { lastLimLog = Date(); Log.write(String(format: "limitatore: %.1f dB (Livello %.1f, soglia %.1f)", l, cur.level, cur.limThr)) }
@@ -3330,6 +3354,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tickCount2 += 1
         anaAutoLevel()   // 0.15.0
         tickDR()         // 0.16.3
+        layoutTicks += 1; if layoutTicks % 2 == 0 { layoutTick() }   // 0.21.0
         diaryTick()      // 0.18.3
         let ck = !audio.running || !d.bool(forKey: "clockLock") ? "" : audio.clock.locked ? "● orologio agganciato" : audio.clockLocked ? "orologio: aggancio…" : "orologio: di macOS"
         if clockLabel.stringValue != ck { clockLabel.stringValue = ck; clockLabel.textColor = ck.hasPrefix("●") ? Theme.green : Theme.inkDim; clockLabel.toolTip = commaNum(audio.clock.status) }
@@ -3802,11 +3827,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        for (i, w) in [44, 34, 38, 54, 64, 36, 50].enumerated() { tabSeg.setWidth(CGFloat(w), forSegment: i) }   // 0.15.0 + Analisi
-        put(tabSeg, 32, 102, 352, 22)
+        for (i, g) in tabGroups.enumerated() { tabSeg.setWidth(g.width, forSegment: i) }
+        put(tabSeg, 32, 102, 402, 22)
+        subSeg.target = self; subSeg.action = #selector(subPicked(_:))
+        subSeg.controlSize = .small; subSeg.font = Theme.font(11, .regular)
+        put(subSeg, 438, 102, 190, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
-            put(m, 392 + CGFloat(i) * 80, 102, 76, 22)
+            put(m, 392 + CGFloat(i) * 80, 102, 76, 22); m.isHidden = true   // 0.21.0 al loro posto c'e' il secondo menu
         }
         put(trackLabel, 634, 105, 94, 18)   // 0.18.1 piu' stretta: c'e' il pulsante dall'inizio del disco
         for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
@@ -3917,6 +3945,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dspPanel.onLoadIR = { [weak self] in self?.chooseIR() }
         dspPanel.onAllOff = { [weak self] in self?.dspAllOff() }
         dspPanel.build()
+        spacePanel.only = ["Casse e cuffie", "Spazio"]
+        spacePanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
+        spacePanel.build()
+        do {   // Scena (stereo piu' largo e profondo): era solo nella finestra DAC e Timbro
+            let y = (spacePanel.subviews.map { $0.frame.maxY }.max() ?? 300) + 18
+            let t = label("Scena", 12, Theme.ink); t.frame = NSRect(x: 0, y: y, width: 60, height: 18); spacePanel.addSubview(t)
+            sceneSlider.minValue = 0; sceneSlider.maxValue = 4; sceneSlider.controlSize = .small
+            sceneSlider.target = self; sceneSlider.action = #selector(sceneSlid(_:))
+            sceneSlider.frame = NSRect(x: 138, y: y - 1, width: 180, height: 20); spacePanel.addSubview(sceneSlider)
+            sceneValue.frame = NSRect(x: 324, y: y, width: 40, height: 16); spacePanel.addSubview(sceneValue)
+            let h = label("stereo più largo e profondo · 0 = spenta, 1 = appena, 4 = molto", 10, Theme.dim); h.frame = NSRect(x: 76, y: y + 20, width: 400, height: 14); spacePanel.addSubview(h)
+        }
+        put(spacePanel, 32, 138, 768, 480)
+        homePanel.build(); put(homePanel, 32, 410, 768, 230)
+        homePanel.onSup = { [weak self] in self?.showSupervisor() }; homePanel.onDiary = { [weak self] in self?.showDiary() }
+        homePanel.onBypass = { [weak self] in self?.toggleBypass(); self?.layoutTick() }; homePanel.onDAC = { [weak self] in self?.showTab(8) }
+        colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
+        colorPanel.onOpen = { [weak self] t in guard let self = self else { return }; DACPanel.shared.open(tab: t, beside: self.window) }
         dspScroll.documentView = dspPanel
         dspScroll.hasVerticalScroller = true
         dspScroll.drawsBackground = false
@@ -3943,7 +3989,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         filtersPanel.build()
         put(filtersPanel, 32, 138, 768, 480)
         // 0.11.0: c'e' la scheda Filtri prima di Impianto (la scheda salvata prima: 2 era Impianto)
-        let savedTab = d.object(forKey: "tab4") != nil ? d.integer(forKey: "tab4") : { let t = d.integer(forKey: "tab"); return t == 2 ? 3 : t }()
+        let savedTab = d.object(forKey: "tab5") as? Int ?? 7   // 0.21.0 la prima volta si apre su Ascolto
         comparePanel.build()
         comparePanel.onDiag = { [weak self] on in
             guard let self = self else { return }
@@ -3982,7 +4028,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.flash(on ? "Livello adattato da solo: se il limitatore schiaccia o l'uscita taglia, EQPec abbassa il Livello" : "Livello: lo decidi tu")
         }
         put(analysisPanel, 32, 138, 768, 480)
-        showTab(max(0, min(6, savedTab)))
+        showTab(max(0, min(9, savedTab)))
 
         // livello
         section("Livello", 830, 110)

@@ -557,6 +557,8 @@ final class DSPPanel: FlippedView {
     private static var gFreqs: [Double] { Axis.points(40) }
 
     static let rowH: CGFloat = 23
+    /// 0.21.0 mostra solo questi gruppi (nil: tutti)
+    var only: Set<String>?
     var live: [String: String] = [:]    // valori che i moduli automatici cambiano da soli
     func build() {
         subviews.forEach { $0.removeFromSuperview() }
@@ -570,7 +572,7 @@ final class DSPPanel: FlippedView {
         // Tono, Casse e cuffie, Dinamica, Spazio, Colore, Automatici, Studio, Convoluzione
         let place = [0, 1, 0, 1, 1, 1, 0, 1, 1]
         for (gi, (title, rs)) in groups.enumerated() {
-            col = place[gi]
+            if let o = only { guard o.contains(title) else { continue }; col = title == "Spazio" ? 1 : 0 } else { col = place[gi] }
             let x0 = CGFloat(col) * (colW + 24)
             let t = label("", 10, Theme.dim)
             t.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
@@ -638,7 +640,7 @@ final class DSPPanel: FlippedView {
         let off = NSButton(title: "Spegni tutti", target: self, action: #selector(allOff))
         off.isBordered = false
         off.attributedTitle = NSAttributedString(string: "Spegni tutti", attributes: [.foregroundColor: Theme.accent, .font: Theme.font(11, .regular)])
-        off.frame = NSRect(x: bounds.width - 90, y: 2, width: 90, height: 18); addSubview(off)
+        off.frame = NSRect(x: bounds.width - 90, y: 2, width: 90, height: 18); if only == nil { addSubview(off) } else { cl.isHidden = true }
         setFrameSize(NSSize(width: bounds.width, height: max(y[0], y[1]) + 8))
         refresh()
     }

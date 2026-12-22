@@ -198,7 +198,19 @@ typedef struct {
     int stage;       // stadio d'uscita: 0 nessuno, 1 op-amp, 2 transistor classe A, 3 valvola, 4 trasformatore
     int afilter;     // filtro analogico d'uscita: 0 nessuno, 1 Bessel, 2 Butterworth, 3 Cebysev
     int character;   // 0.16.0 carattere (stile selettore dell'Hugo): 0 neutro, 1 caldo, 2 incisivo, 3 morbido
+    // 0.21.0 numeri misurati (DAC famosi); tutti 0 = come prima
+    int os;          // sovracampionamento a 44,1/48 kHz: 0 automatico (x8), 2, 4, 8, 16. A frequenze piu' alte si dimezza
+    double h2, h3;   // 2a e 3a armonica a fondo scala, in % (se > 0 sostituiscono quelle dello stadio d'uscita)
+    double noise_db; // rumore in uscita, dB rispetto a un seno a fondo scala (0 = nessuno in piu')
+    double jit_ps;   // jitter correlato, ps picco-picco
 } eqc_dac;
+/* 0.21.0 DAC famosi: modelli ispirati ai numeri pubblicati. Non sono copie degli apparecchi. */
+typedef struct {
+    const char *name, *note, *source;   // note: cosa lo distingue; source: da dove vengono i numeri
+    eqc_dac set;
+    double thd_pct, sn_db;              // valori di riferimento (0 = non trovato: la taratura e' una stima)
+} eqc_dac_model;
+int eqc_dac_models(const eqc_dac_model **list);   // ritorna quanti sono
 void eqc_set_dac(eqc_engine *e, const eqc_dac *d);
 /* 0.14.0 Timbro (dal Miglioratore): prima del limitatore, solo sul ramo con EQPec. Quantita' 0..4. Thread interfaccia. */
 typedef struct { int on; double colore, attacco, aria, scena; } eqc_timbre;
