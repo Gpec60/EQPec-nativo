@@ -20,6 +20,7 @@ namespace eqdac {
 const int kMaxP = 1024;               // ritardo massimo (campioni alla frequenza d'ingresso)
 const int kMaxOsr = 16;
 const double kHr = 0.70794578;        // -3 dB di margine interno (come i DAC con headroom digitale)
+const int kM2 = 24;                   // secondo passo: 24 campioni a x2 (12 d'ingresso)
 const int kRingUp = 2048;             // > kMaxP + 1
 const int kRingDn = 2048;             // > 80 * kMaxOsr + 1 (decimatore breve)
 
@@ -36,6 +37,9 @@ struct Cfg {
     double fo;                        // frequenza sovracampionata
     double top;                       // 2^bits - 1
     std::vector<float> up;            // osr fasi x (P+1)
+    // 0.21.0 filtri lunghi in due passi: prima x2 col filtro lungo (meta' dei campioni sono gia' esatti), poi x2 -> osr con uno corto.
+    // Stessa risposta e stesso ritardo, circa un settimo dei conti
+    int two, P1; float g0; std::vector<float> h1, h2;   // h1: P1+1 coefficienti; h2: osr/2 fasi x (kM2+1)
     std::vector<float> dn;            // Pd*osr+1 coefficienti (decimatore Kaiser breve)
     double lowA[1024], lowB[1024];    // bit bassi (bits-4), in due meta'
     double high[16];                  // 4 bit alti, scala binaria
@@ -238,6 +242,34 @@ inline Cfg *make(double fs, int on, int listen, int filter, int conv, double amo
             int k = p + j * c->osr;
             if (k <= N) c->up[(size_t)p * (c->P + 1) + (c->P - j)] = (float)(h[k] * c->osr);
         }
+    c->two = (filter >= 1 && filter <= 3 && c->osr >= 4) ? 1 : 0; c->P1 = 0; c->g0 = 1;
+    if (c->two) {
+        const int P1 = c->P - kM2 / 2, N1 = P1 * 2, m1 = P1, R = c->osr / 2;   // stesso ritardo del filtro in un passo solo
+        c->P1 = P1;
+        std::vector<double> a(N1 + 1); double s1 = 0;
+        for (int k = 0; k <= N1; k++) {
+            const double x = (k - m1) / 2.0, r = (double)k / N1;
+            double v = k == m1 ? 1.0 : std::sin(M_PI * x) / (M_PI * x);
+            if (filter != 3) {
+                const double al = 0.35, l = al / 2;
+                if (r < l) v *= 0.5 * (1 + std::cos(2 * M_PI / al * (r - l)));
+                else if (r > 1 - l) v *= 0.5 * (1 + std::cos(2 * M_PI / al * (r - 1 + l)));
+            }
+            a[k] = v; if (k & 1) s1 += v;
+        }
+        c->g0 = 1.f;   // i campioni originali passano esatti; quelli in mezzo hanno guadagno 1
+        c->h1.assign(P1 + 1, 0.f);
+        for (int j = 0; j <= P1; j++) if (1 + 2 * j <= N1) c->h1[P1 - j] = (float)(a[1 + 2 * j] / s1);
+        const int N2 = kM2 * R, m2 = N2 / 2; double s2 = 0;
+        std::vector<double> b(N2 + 1);
+        for (int k = 0; k <= N2; k++) {
+            const double x = (double)(k - m2) / R, q = 2.0 * k / N2 - 1;
+            b[k] = (k == m2 ? 1.0 : std::sin(M_PI * x) / (M_PI * x)) * bessel0(13.0 * std::sqrt(std::max(0.0, 1 - q * q))) / bessel0(13.0);
+            s2 += b[k];
+        }
+        c->h2.assign((size_t)R * (kM2 + 1), 0.f);
+        for (int p = 0; p < R; p++) for (int j = 0; j <= kM2; j++) { const int k = p + j * R; if (k <= N2) c->h2[(size_t)p * (kM2 + 1) + (kM2 - j)] = (float)(b[k] * R / s2); }
+    }
     // il convertitore
     amount = std::max(0.0, std::min(300.0, amount));
     const double su = 3e-3 * amount;
@@ -271,6 +303,7 @@ struct State {
     float upH[2][2 * kRingUp];        // ogni campione scritto due volte: la finestra e' sempre contigua
     float dnH[2][2 * kRingDn];
     float dly[2][kRingUp];
+    float midH[2][128]; int mi;       // 0.21.0 segnale a x2 fra i due passi (64 campioni, scritti due volte)
     int ui, di, li;
     double e1[2], e2[2], eh[2][5];    // errori del noise shaping (eh: ordini 3 e 5)
     double zc[2][2][2];               // carattere
@@ -283,6 +316,7 @@ struct State {
     double fade, wDac, wDir, wDif;
     void clear() {
         std::memset(upH, 0, sizeof(upH)); std::memset(dnH, 0, sizeof(dnH)); std::memset(dly, 0, sizeof(dly));
+        std::memset(midH, 0, sizeof(midH)); mi = 0;
         ui = di = li = 0; e1[0] = e1[1] = e2[0] = e2[1] = 0; std::memset(eh, 0, sizeof(eh)); std::memset(zc, 0, sizeof(zc)); sLow[0] = sLow[1] = sHf[0] = sHf[1] = sDc[0] = sDc[1] = 0; std::memset(za, 0, sizeof(za)); jPrev[0] = jPrev[1] = 0; jPh = 0; ptr[0] = ptr[1] = 0; rng.s = 0x123456789ABCDEFULL;
         fill = 0; fade = 0; wDac = 1; wDir = 0; wDif = 0;
     }
@@ -338,8 +372,22 @@ struct Dac {
             const float *hist = st.upH[ch] + uw + kRingUp - P;     // P+1 campioni, dal piu' vecchio
             double out = 0;
             int di = st.di;
+            const int half = osr >> 1;
+            const float *mh = nullptr;
+            if (c.two) {
+                const int P1 = c.P1; float *m = st.midH[ch];
+                const float *h = st.upH[ch] + uw + kRingUp - P1;
+                const int a0 = st.mi, a1 = (st.mi + 1) & 63;
+                m[a0] = m[a0 + 64] = c.g0 * h[P1 - P1 / 2];
+                m[a1] = m[a1 + 64] = dotx(c.h1.data(), h, P1 + 1);
+            }
             for (int p = 0; p < osr; p++) {
-                double v = dotx(c.up.data() + (size_t)p * (P + 1), hist, P + 1);
+                double v;
+                if (c.two) {
+                    const int q = p >= half ? 1 : 0;
+                    if (p == 0 || p == half) mh = st.midH[ch] + ((st.mi + q) & 63) + 64 - kM2;
+                    v = dot(c.h2.data() + (size_t)(p - q * half) * (kM2 + 1), mh, kM2 + 1);
+                } else v = dotx(c.up.data() + (size_t)p * (P + 1), hist, P + 1);
                 double u = (v * kHr * 0.5 + 0.5) * c.top;   // 3 dB di margine: i picchi fra i campioni non si tagliano
                 if (c.shape == 1) u -= st.e1[ch]; else if (c.shape == 2) u -= 2 * st.e1[ch] - st.e2[ch];
                 else if (c.shape >= 3) {   // NTF = (1 - z^-1)^n: il rumore va sempre piu' in alto, fuori dall'udibile
@@ -394,6 +442,7 @@ struct Dac {
             y = std::max(-1.0, std::min(1.0, y));
             xs[ch] = in + (y - in) * st.fade;
         }
+        st.mi = (st.mi + 2) & 63;
         st.ui = (uw + 1) & (kRingUp - 1);
         st.li = (lw + 1) & (kRingUp - 1);
         st.di = (st.di + osr) & (kRingDn - 1);
