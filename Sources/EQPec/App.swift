@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.20.0"
+let appVersion = "0.20.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -215,7 +215,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var lastPre = 0.0
     var tickCount2 = 0
     var paramProbe: OpaquePointer?
-    let levelTotal = label("", 10, Theme.dim, align: .center)
+    let levelTotal = label("", 10, Theme.amber, align: .center)
     let spkPanel = SpeakersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var dspGesture = false
     var undoStack: [Setup] = [], redoStack: [Setup] = []
@@ -237,7 +237,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let clockLabel = label("", 9, Theme.inkDim)
     // 0.18.3 Diario del suono
     var diaryTicks = 0, diarySnaps: [(Date, Setup, [String: Any])] = [], diaryBackUntil: Date? = nil, diaryNow: (Setup, [String: Any])? = nil
-    var dspLockKey = "\u{1}", dspLockAt = Date(), dspLockWant: [String: Double]? = nil
+    var dspLockKey = "\u{1}", dspLockAt = Date(), dspLockWant: [String: Double]? = nil, dspLockPrev: [String: Double]? = nil
     // 0.18.1 rialzi automatici: scala (1 = piena) che scende se la somma supera +6 dB o se il limitatore comprime
     var supBoostScale = 1.0
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
@@ -1264,12 +1264,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func advisorDSPStep(_ r: Advisor.Result) -> Bool {
         var changed = false
         // 0.18.3 anche le funzioni DSP si decidono all'inizio del brano (25 s) e poi restano
-        if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockWant = nil }
+        if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockPrev = dspLockWant ?? dspLockPrev; dspLockWant = nil }
         var fresh = r.dsp
         // 0.20.0 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
         if supDSPActive, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
         if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = fresh }
-        let want = dspLockWant ?? fresh
+        let want = dspLockWant ?? dspLockPrev ?? fresh   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
         let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
@@ -1550,7 +1550,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // - corregge solo quello che i filtri del Consigliere NON hanno gia' corretto (prima correggevano tutti e due: effetto doppio);
     // - decide per brano: un obiettivo nuovo vale solo se resta uguale in due misure di fila (niente su e giu');
     // - si muove piano, mezzo dB ogni 5 secondi, e con limiti moderati.
-    var aiGoal: [String: Double] = [:], aiCand: [String: Double] = [:], aiTrack = ""
+    var aiGoal: [String: Double] = [:], aiCand: [String: Double] = [:], aiTrack = "", aiSaid = "\u{1}"
     func aiTimbre(_ r: Advisor.Result) {
         let bySup = supPaletteActive   // 0.17.0 col Supervisore: solo la Palette (il Timbro lo guida lui)
         guard (DACPanel.shared.aiOn && !sup.on) || bySup, r.ready, r.confident, audio.running, !bypass, powered else { return }   // 0.18.1 un solo capo
@@ -1585,10 +1585,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
         if aiGoal.isEmpty || (confirmed && !aiLocked) {
-            if !aiGoal.isEmpty && aiGoal != want { diaryEvent("Palette: nuova regolazione per questo brano", who: bySup ? "Supervisore" : "Consigliere") }
             aiGoal = want
         }
         if bySup { aiGoal = aiGoal.filter { $0.key.hasPrefix("pal") } }
+        if aiLocked && aiSaid != aiTrack {   // 0.20.1 nel diario una volta sola per brano, a decisione presa, e con i numeri
+            aiSaid = aiTrack
+            let parts: [String] = [("pal1", "bassi"), ("pal3", "medi"), ("pal4", "sibilanti"), ("pal5", "aria")].compactMap { (k: String, n: String) -> String? in
+                guard let v = aiGoal[k], abs(v) >= 0.25 else { return nil }
+                return n + String(format: " %+.1f dB", v).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
+            }
+            diaryEvent("Palette decisa per questo brano: " + (parts.isEmpty ? "nessun ritocco" : parts.joined(separator: ", ")), who: bySup ? "Supervisore" : "Consigliere")
+        }
         // passo piccolo verso l'obiettivo
         var step: [String: Double] = [:]
         for (k, v) in aiGoal {
@@ -2124,7 +2131,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let bf = DSPData.bandFreqs(cur.dsp.barkOn)
         qPopup.isEnabled = !cur.dsp.barkOn   // 0.14.7: con le bande Bark la Q la decide la scala (larghezza di ogni banda)
         do {   // 0.20.0 con Bark il menu diceva «Q 1.0 · largo», ma il Q e' automatico
-            let auto = "Q automatico (Bark)", has = qPopup.itemTitles.contains(auto)
+            let auto = "Q auto (Bark)", has = qPopup.itemTitles.contains(auto)
             if cur.dsp.barkOn { if !has { qPopup.addItem(withTitle: auto) }; qPopup.selectItem(withTitle: auto) }
             else if has { qPopup.removeItem(withTitle: auto); qPopup.selectItem(at: max(0, min(Self.qChoices.count - 1, cur.qIndex))) }
         }

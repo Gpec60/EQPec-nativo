@@ -51,34 +51,37 @@ final class DiaryView: NSView {
                 lastScene = s.scene
             }
         }
-        // equilibrio: grigio tratteggiato = come entra, blu = come esce (dB rispetto ai medi, ±12)
-        func lane(_ y0: CGFloat, _ h: CGFloat, _ get: (DiarySample) -> Double, _ col: NSColor, dash: Bool) {
-            let p = NSBezierPath(); var first = true
-            for s in samples where s.content != 0 {
-                let v = max(-12, min(12, get(s)))
-                let pt = NSPoint(x: x(s.t), y: y0 + h / 2 - CGFloat(v) / 12 * (h / 2 - 2))
-                if first { p.move(to: pt); first = false } else { p.line(to: pt) }
-            }
-            p.lineWidth = dash ? 1.2 : 1.8
-            if dash { p.setLineDash([3, 3], count: 2, phase: 0) }
-            col.setStroke(); p.stroke()
-        }
+        // 0.20.1 una linea sola: quanto EQPec alza (sopra lo zero) o abbassa (sotto) bassi e alti rispetto al disco, ±9 dB, media di 5 misure.
+        // Prima si disegnava l'equilibrio del brano: usciva quasi sempre dalla scala e restava attaccato al bordo.
         for (y0, h) in [(CGFloat(38), CGFloat(60)), (106, 60)] {
-            NSColor.white.withAlphaComponent(0.12).setFill(); NSRect(x: L, y: y0 + h / 2, width: W, height: 1).fill()
+            NSColor.white.withAlphaComponent(0.18).setFill(); NSRect(x: L, y: y0 + h / 2, width: W, height: 1).fill()
+            ("+9" as NSString).draw(at: NSPoint(x: L - 20, y: y0 - 2), withAttributes: att)
+            ("−9" as NSString).draw(at: NSPoint(x: L - 20, y: y0 + h - 12), withAttributes: att)
         }
-        // 0.20.0 l'area fra le due linee e' quello che aggiunge o toglie EQPec
-        func gap(_ y0: CGFloat, _ h: CGFloat, _ a: (DiarySample) -> Double, _ b: (DiarySample) -> Double) {
-            let v = samples.filter { $0.content != 0 }
-            guard v.count > 1 else { return }
-            func yy(_ q: Double) -> CGFloat { y0 + h / 2 - CGFloat(max(-12, min(12, q))) / 12 * (h / 2 - 2) }
-            let p = NSBezierPath(); p.move(to: NSPoint(x: x(v[0].t), y: yy(a(v[0]))))
-            for s in v.dropFirst() { p.line(to: NSPoint(x: x(s.t), y: yy(a(s)))) }
-            for s in v.reversed() { p.line(to: NSPoint(x: x(s.t), y: yy(b(s)))) }
-            p.close(); NSColor.systemBlue.withAlphaComponent(0.16).setFill(); p.fill()
+        func lane(_ y0: CGFloat, _ h: CGFloat, _ get: (DiarySample) -> Double) {
+            let zero = y0 + h / 2
+            var run: [NSPoint] = [], last: [Double] = []
+            func flush() {
+                if run.count > 1 {
+                    let area = NSBezierPath(); area.move(to: NSPoint(x: run[0].x, y: zero))
+                    for p in run { area.line(to: p) }
+                    area.line(to: NSPoint(x: run[run.count - 1].x, y: zero)); area.close()
+                    NSColor.systemBlue.withAlphaComponent(0.25).setFill(); area.fill()
+                    let l = NSBezierPath(); l.move(to: run[0]); for p in run.dropFirst() { l.line(to: p) }
+                    l.lineWidth = 1.8; NSColor.systemBlue.setStroke(); l.stroke()
+                }
+                run = []; last = []
+            }
+            for s in samples {
+                if s.content == 0 { flush(); continue }   // nel silenzio niente linea
+                last.append(get(s)); if last.count > 5 { last.removeFirst() }
+                let m = last.reduce(0, +) / Double(last.count)
+                run.append(NSPoint(x: x(s.t), y: zero - CGFloat(max(-9, min(9, m))) / 9 * (h / 2 - 2)))
+            }
+            flush()
         }
-        gap(38, 60, { $0.inBass }, { $0.outBass }); gap(106, 60, { $0.inTreb }, { $0.outTreb })
-        lane(38, 60, { $0.inBass }, NSColor.systemGray, dash: true); lane(38, 60, { $0.outBass }, NSColor.systemBlue, dash: false)
-        lane(106, 60, { $0.inTreb }, NSColor.systemGray, dash: true); lane(106, 60, { $0.outTreb }, NSColor.systemBlue, dash: false)
+        lane(38, 60) { $0.outBass - $0.inBass }
+        lane(106, 60) { $0.outTreb - $0.inTreb }
         // cambi fatti da EQPec da solo: un segno per ciascuno
         for e in events where now.timeIntervalSince(e.t) <= span {
             let xx = x(e.t)
@@ -132,7 +135,7 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
         c.addSubview(summary)
         let how = NSTextField(wrappingLabelWithString: "Come si legge: il tempo va da sinistra (5 minuti fa) a destra (adesso). "
             + "Suona: blu musica, verde voce, azzurro voce con musica, grigio silenzio. "
-            + "Bassi e Alti: la linea tratteggiata è il disco, la blu è dopo EQPec; l'area fra le due è quello che cambia EQPec. "
+            + "Bassi e Alti: la riga in mezzo è il disco com'è; blu sopra = EQPec li alza rispetto ai medi, blu sotto = li abbassa. "
             + "Cambi: ogni pallino è una cosa che EQPec ha cambiato da solo, spiegata nell'elenco sotto.")
         how.font = NSFont.systemFont(ofSize: 11); how.textColor = .secondaryLabelColor
         how.frame = NSRect(x: 12, y: h - 112, width: w - 24, height: 46); how.autoresizingMask = [.width, .minYMargin]
