@@ -233,6 +233,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supTrackKey = "\u{1}", supDecidedAt = Date(), supUncertain = false, supHow = ""
     var advLockKey = "\u{1}", advLockTargets: [UserFilter]? = nil, advLockAt = Date.distantPast
     var aiLockAt = Date()
+    let clockLabel = label("", 9, Theme.inkDim)
     // 0.18.3 Diario del suono
     var diaryTicks = 0, diarySnaps: [(Date, Setup, [String: Any])] = [], diaryBackUntil: Date? = nil, diaryNow: (Setup, [String: Any])? = nil
     var dspLockKey = "\u{1}", dspLockAt = Date(), dspLockWant: [String: Double]? = nil
@@ -430,6 +431,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             analysisPanel.setTests(hidden: true); RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
             analysisPanel.setTests(hidden: false)
+            // 0.20.0 tutte le schede: niente deve coprire altro (i -1/+1 dB restavano visibili fuori dalle Bande)
+            for k in 0..<7 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            showTab(6)
             // 0.18.3 Diario del suono con dati finti
             let t0 = Date().addingTimeInterval(-290)
             for i in 0..<145 {
@@ -938,7 +942,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         else if musicVol >= 0 { ok = false; lines.append("✗ Musica: il suo volume è al \(musicVol)%, e così Musica cambia i bit prima ancora di EQPec. Mettilo al 100% (il cursore in alto nella finestra di Musica).") }
         else { lines.append("• Musica: non riesco a leggere il suo volume (controlla che il cursore in alto nella finestra di Musica sia al massimo).") }
         let ppm = audio.clockPPM()
-        if audio.clockLocked && abs(audio.clock.errorSamples) < 64 {   // 0.19.0
+        if audio.clock.locked {   // 0.19.0
             lines.append("✓ Orologio: agganciato. Il ponte EQPec segue l'orologio delle cuffie (\(commaNum(audio.clock.status))), e macOS non ricalcola più il segnale.")
         } else if audio.clockLocked {
             ok = false
@@ -3296,6 +3300,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         anaAutoLevel()   // 0.15.0
         tickDR()         // 0.16.3
         diaryTick()      // 0.18.3
+        let ck = !audio.running || !d.bool(forKey: "clockLock") ? "" : audio.clock.locked ? "● orologio agganciato" : audio.clockLocked ? "orologio: aggancio…" : "orologio: di macOS"
+        if clockLabel.stringValue != ck { clockLabel.stringValue = ck; clockLabel.textColor = ck.hasPrefix("●") ? Theme.green : Theme.inkDim; clockLabel.toolTip = commaNum(audio.clock.status) }
         tickLoudness()   // 0.16.3
         tickInputTrim()  // 0.16.3
         tickAlbumMemory() // 0.16.3
@@ -3427,7 +3433,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ratePopup.toolTip = why
             text = (bypass ? "Bypass" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
-                + (audio.clockLocked ? (abs(audio.clock.errorSamples) < 64 ? " · orologio agganciato" : " · orologio: aggancio…") : "")
+                + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
             if audio.overloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
@@ -3756,6 +3762,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         driverButton.isBordered = false
         driverButton.target = self; driverButton.action = #selector(driverClicked)
         put(driverButton, 788, 52, 150, 24, in: head)
+        put(clockLabel, 802, 76, 150, 12, in: head)   // 0.20.0 orologio agganciato: si vede qui
         put(pillOn, W - 150, 40, 118, 36, in: head)
 
         // curva e spettro
@@ -3869,7 +3876,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sliders.onEnd = { [weak self] in self?.saveState() }
         put(sliders, 32, 426, 768, 192)
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
-        bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, undoB, redoB, modeSeg, bandsNote, smoothSeg, gl, gh] + groupButtons + pointsOnly
+        bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, downB, upB, undoB, redoB, modeSeg, bandsNote, smoothSeg, gl, gh] + groupButtons + pointsOnly
         sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }

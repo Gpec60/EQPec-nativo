@@ -14,6 +14,18 @@ jobs:
         run: |
           chmod +x build.sh scripts/*.sh
           ./build.sh
+      - name: Prova dell'orologio agganciato (uscita di prova a +100 ppm)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          brew install --cask blackhole-16ch || true
+          ls dist dist/drv || true
+          D=$(find dist -name EQPec.driver -type d | head -1); [ -n "$D" ] || { ./scripts/make_driver.sh; D=dist/EQPec.driver; }
+          sudo cp -R "$D" /Library/Audio/Plug-Ins/HAL/
+          sudo killall coreaudiod || true
+          sleep 8
+          dist/EQPec.app/Contents/MacOS/EQPec --selftest-clock "BlackHole 16ch" 2>&1 | tee orologio.txt || true
+          mkdir -p dist/foto && cp orologio.txt dist/foto/ && grep orologio ~/Library/Logs/EQPec.log | tail -20 >> dist/foto/orologio.txt || true
       - name: Foto delle novita' e controllo delle sovrapposizioni
         continue-on-error: true
         timeout-minutes: 5
