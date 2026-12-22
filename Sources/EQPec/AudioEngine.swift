@@ -26,6 +26,10 @@ final class AudioEngine {
     private var splitIn: AudioDeviceID = 0, splitOut: AudioDeviceID = 0
     private(set) var outBufferFrames: UInt32 = 0
     var forceSplit = false   // solo per la prova automatica (CI non ha Bluetooth)
+    // 0.19.0 orologio agganciato: il ponte segue l'orologio dell'uscita, senza ricalcolo della deriva
+    let clock = ClockLock()
+    var clockSuspended = false   // non ha retto: per questa sessione si torna alla correzione di macOS
+    var clockLocked: Bool { clock.active }
     /// livello della coda (Bluetooth): medio e obiettivo (campioni), correzione (ppm), vuoti, troppo piena
     func splitInfo() -> (fill: Double, target: Double, ppm: Double, under: UInt, over: UInt) {
         guard let h = hal, split else { return (0, 0, 0, 0, 0) }
@@ -245,13 +249,19 @@ final class AudioEngine {
             return startSplit(bh: bh, out: out, rate: rate)
         }
 
+        // 0.19.0 orologio agganciato (se scelto e se il ponte lo permette): niente correzione della deriva sul ponte
+        var lockClock = false
+        if UserDefaults.standard.bool(forKey: "clockLock") && !clockSuspended {
+            lockClock = clock.prepare(driver: bh.id)
+            Log.write(lockClock ? "orologio agganciato: pronto" : "orologio agganciato non disponibile: \(clock.status)")
+        }
         let desc: [String: Any] = [
             kAudioAggregateDeviceNameKey: "EQPec",
             kAudioAggregateDeviceUIDKey: "com.eqpec.aggregate." + UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: 1,
             kAudioAggregateDeviceMasterSubDeviceKey: out.uid,
             kAudioAggregateDeviceSubDeviceListKey: [
-                [kAudioSubDeviceUIDKey: bh.uid, kAudioSubDeviceDriftCompensationKey: 1,
+                [kAudioSubDeviceUIDKey: bh.uid, kAudioSubDeviceDriftCompensationKey: lockClock ? 0 : 1,
                  kAudioSubDeviceDriftCompensationQualityKey: 0x7F],
                 [kAudioSubDeviceUIDKey: out.uid, kAudioSubDeviceDriftCompensationKey: 0],
             ],
@@ -260,7 +270,7 @@ final class AudioEngine {
         let st = AudioHardwareCreateAggregateDevice(desc as CFDictionary, &newAgg)
         if bh.nominalRate != rate { Log.write("BlackHole resta a \(AudioDevice.byUID(bh.uid)?.nominalRate ?? 0) Hz, uscita a \(rate) Hz") }
         guard st == noErr, newAgg != 0 else {
-            Log.write("aggregato non creato: errore \(st)"); return "Non riesco a collegare BlackHole e \(out.name) (errore \(st))." }
+            Log.write("aggregato non creato: errore \(st)"); clock.stop(); return "Non riesco a collegare BlackHole e \(out.name) (errore \(st))." }
         agg = newAgg
         // l'aggregato e' pronto quando mostra gli stream di entrambi
         for _ in 0..<40 {
@@ -296,6 +306,7 @@ final class AudioEngine {
             procID = pid
             err = AudioDeviceStart(agg, pid)
         }
+        if err == noErr && lockClock { clock.start(output: out.id, rate: sampleRate) }   // 0.19.0
         guard err == noErr else {
             Log.write("AudioDeviceStart errore \(err)")
             stop(restoreTo: nil)
@@ -429,6 +440,7 @@ final class AudioEngine {
         if let p = procIn { AudioDeviceStop(splitIn, p); AudioDeviceDestroyIOProcID(splitIn, p); procIn = nil }
         split = false; splitIn = 0; splitOut = 0; outBufferFrames = 0
         destroyAggregate()
+        clock.stop()   // 0.19.0 il ponte torna all'orologio fisso
         if let h = hal { eqc_hal_destroy(h); hal = nil }
         running = false
         if uid != nil { restoreOriginals() }   // spento o uscita da EQPec: frequenza e bit dell'uscita come li avevamo trovati

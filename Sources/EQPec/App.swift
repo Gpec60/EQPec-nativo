@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.18.3"
+let appVersion = "0.19.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -647,8 +647,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
+    /// 0.19.0 orologio agganciato acceso/spento: si riavvia il collegamento audio (un attimo di silenzio)
+    @objc func toggleClockLock(_ it: NSMenuItem) {
+        let on = !d.bool(forKey: "clockLock")
+        d.set(on, forKey: "clockLock"); it.state = on ? .on : .off
+        audio.clockSuspended = false
+        Log.write("orologio agganciato: \(on ? "acceso" : "spento")")
+        diaryEvent("Orologio agganciato: " + (on ? "acceso" : "spento"), who: "Tu")
+        startAudio()
+        flash(on ? (audio.clockLocked ? "Orologio agganciato: il ponte segue le cuffie, niente ricalcolo (si assesta in ~20 secondi)" : "Orologio agganciato non disponibile: " + audio.clock.status) : "Orologio: di nuovo la correzione di macOS")
+    }
     func startAudio() {
         guard powered else { return }
+        audio.clock.onFail = { [weak self] msg in   // 0.19.0 non regge: si torna alla correzione di macOS, per questa sessione
+            guard let self = self else { return }
+            Log.write(msg); self.flash(msg); self.diaryEvent(msg, who: "Orologio")
+            self.audio.clockSuspended = true
+            self.startAudio()
+        }
         Log.write("EQPec \(appVersion), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), uscite: \(AudioDevice.all().map { "\($0.name)[\($0.inputs)/\($0.outputs)]" })")
         audio.bufferFrames = Self.latencyChoices[min(2, max(0, d.integer(forKey: "latency")))].1
         // volume vero scelto dall'utente, letto prima di toccare qualsiasi uscita
@@ -921,8 +937,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         else if musicVol >= 0 { ok = false; lines.append("✗ Musica: il suo volume è al \(musicVol)%, e così Musica cambia i bit prima ancora di EQPec. Mettilo al 100% (il cursore in alto nella finestra di Musica).") }
         else { lines.append("• Musica: non riesco a leggere il suo volume (controlla che il cursore in alto nella finestra di Musica sia al massimo).") }
         let ppm = audio.clockPPM()
+        if audio.clockLocked && abs(audio.clock.errorSamples) < 64 {   // 0.19.0
+            lines.append("✓ Orologio: agganciato. Il ponte EQPec segue l'orologio delle cuffie (\(commaNum(audio.clock.status))), e macOS non ricalcola più il segnale.")
+        } else if audio.clockLocked {
+            ok = false
+            lines.append("✗ Orologio: si sta ancora agganciando (\(commaNum(audio.clock.status))). Riprova fra mezzo minuto.")
+        } else {
         ok = false
-        lines.append("✗ Orologio: il ponte EQPec e le cuffie hanno due orologi diversi" + (ppm.map { abs($0) >= 0.05 ? String(format: " (scarto misurato %.1f ppm)", $0) : " (il Mac non dichiara lo scarto: da qui non lo misuro)" } ?? "") + ", e macOS ricalcola di continuo il segnale per tenerli allineati, prima ancora che arrivi a EQPec. È questo che il driver nuovo deve togliere (passo 3).")
+        lines.append("✗ Orologio: il ponte EQPec e le cuffie hanno due orologi diversi" + (ppm.map { abs($0) >= 0.05 ? String(format: " (scarto misurato %.1f ppm)", $0) : " (il Mac non dichiara lo scarto: da qui non lo misuro)" } ?? "") + ", e macOS ricalcola di continuo il segnale per tenerli allineati, prima ancora che arrivi a EQPec. Per toglierlo: menu Audio › Orologio agganciato.")
+        }
         lines.append("Controlli che da qui non vedo: Sound Enhancer, Sound Check ed Equalizzatore di Musica devono essere spenti.")
         let head = ok ? "Bypass bit perfect: sì" : "Bypass bit perfect: non ancora"
         Log.write("prova bit perfect: " + head + " · " + lines.joined(separator: " "))
@@ -3400,6 +3423,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ratePopup.toolTip = why
             text = (bypass ? "Bypass" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
                 + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
+                + (audio.clockLocked ? (abs(audio.clock.errorSamples) < 64 ? " · orologio agganciato" : " · orologio: aggancio…") : "")
             if audio.overloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
@@ -3563,6 +3587,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         au.addItem(withTitle: "DAC e Timbro…", action: #selector(showDAC), keyEquivalent: "d").target = self
         au.addItem(withTitle: "Supervisore…", action: #selector(showSupervisor), keyEquivalent: "").target = self   // 0.17.0
         au.addItem(withTitle: "Diario del suono…", action: #selector(showDiary), keyEquivalent: "").target = self   // 0.18.3
+        let ck = au.addItem(withTitle: "Orologio agganciato (senza ricalcolo)", action: #selector(toggleClockLock(_:)), keyEquivalent: "")   // 0.19.0
+        ck.target = self; ck.state = d.bool(forKey: "clockLock") ? .on : .off
+        ck.toolTip = "Il ponte EQPec segue l'orologio delle cuffie: macOS non deve più ricalcolare il segnale (bit perfect anche sull'orologio). Se non regge, EQPec torna da solo alla correzione di macOS."
         do {   // 0.16.3
             let li = au.addItem(withTitle: "Loudness a volume basso (bassi e aria)", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
             li.target = self; li.state = loudOn ? .on : .off
