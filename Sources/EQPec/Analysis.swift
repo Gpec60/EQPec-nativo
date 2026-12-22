@@ -142,7 +142,7 @@ final class AnalysisPanel: FlippedView {
         // 0.16.0 test alla cieca
         let tt = label("", 10)
         tt.attributedStringValue = NSAttributedString(string: "TEST ALLA CIECA", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
-        put(tt, 4, 398, 130, 14)
+        put(tt, 4, 398, 130, 14); testTitle = tt
         abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B"])
         abxMode.controlSize = .small
         let mb = box { [weak self] _ in guard let self = self else { return }; self.onABX?(10 + self.abxMode.indexOfSelectedItem) }
@@ -178,10 +178,15 @@ final class AnalysisPanel: FlippedView {
         setTests(hidden: UserDefaults.standard.bool(forKey: "hideTests"))
     }
     private var testViews: [NSView] = []
+    private var testTitle: NSView?
     let testToggle = NSButton(title: "", target: nil, action: nil)
     @objc private func toggleTests() { setTests(hidden: !(testViews.first?.isHidden ?? false)) }
     func setTests(hidden: Bool) {
         for v in testViews { v.isHidden = hidden }
+        // 0.20.0 test chiusi: lo spazio va al testo del giudizio
+        slow.frame.size.height = hidden ? 146 : 86
+        testTitle?.frame.origin.y = hidden ? 460 : 398
+        testToggle.frame.origin.y = hidden ? 458 : 396
         UserDefaults.standard.set(hidden, forKey: "hideTests")
         testToggle.attributedTitle = NSAttributedString(string: hidden ? "mostra ▸" : "chiudi ✕", attributes: [.foregroundColor: Theme.accent, .font: Theme.font(10, .regular)])
         testToggle.toolTip = hidden ? "Mostra il test alla cieca e la prova bit perfect" : "Chiudi il test alla cieca e la prova bit perfect (li riapri da qui)"

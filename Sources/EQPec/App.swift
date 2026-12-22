@@ -1879,7 +1879,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let pr = eqc_protect_db(audio.dsp)
         if pr < -0.1 { bad.append(String(format: "anti-distorsione attiva (−%.1f dB all'ingresso)", -pr)) }
         var lines: [String] = []
-        if !want.isEmpty { lines.append("Da dove vengono: " + want.joined(separator: ", ") + ". Li hai accesi tu e aggiungono suono apposta (non sono guasti): se non li vuoi, spegnili.") }
+        if !want.isEmpty { lines.append("Da dove vengono: " + want.joined(separator: ", ") + (sup.on ? ". Aggiungono suono apposta (non sono guasti): parte li ha accesi il Supervisore, quelli col segno S." : ". Aggiungono suono apposta (non sono guasti): se non li vuoi, spegnili.")) }
         if !bad.isEmpty {
             lines.append("Da evitare: " + bad.joined(separator: ", ") + " (il volume di EQPec è troppo alto)." + (anaAuto ? " EQPec sta già abbassando il volume da solo." : String(format: " Abbassa di circa %.0f dB la manopola LIVELLO (il volume di EQPec), oppure spunta «Volume giusto da solo».", max(1, limRed.rounded(.up)))))
         }

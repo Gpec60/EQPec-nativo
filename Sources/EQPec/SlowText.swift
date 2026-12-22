@@ -11,7 +11,6 @@ final class SlowText: NSScrollView {
     private var history: [(time: String, text: String)] = []
     private var mouseIn = false
     private var timer: Timer?
-    private let pauseNote = NSTextField(labelWithString: "fermo: togli il mouse per aggiornare")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -25,8 +24,8 @@ final class SlowText: NSScrollView {
         tv.minSize = NSSize(width: 0, height: 0)
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         documentView = tv
-        pauseNote.font = Theme.font(9, .regular); pauseNote.textColor = Theme.inkDim; pauseNote.isHidden = true
-        addSubview(pauseNote)
+        // 0.20.0 niente scritta sopra il testo: lo dice il suggerimento
+        tv.toolTip = "Finché il mouse è qui il testo resta fermo. Scorri per vedere i messaggi di prima."
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tickShow() }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -36,16 +35,14 @@ final class SlowText: NSScrollView {
         super.layout()
         tv.frame.size.width = contentSize.width
         tv.textContainer?.containerSize = NSSize(width: contentSize.width, height: CGFloat.greatestFiniteMagnitude)
-        pauseNote.sizeToFit()
-        pauseNote.frame.origin = NSPoint(x: bounds.width - pauseNote.frame.width - 14, y: 0)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach { removeTrackingArea($0) }
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
-    override func mouseEntered(with event: NSEvent) { mouseIn = true; pauseNote.isHidden = false }
-    override func mouseExited(with event: NSEvent) { mouseIn = false; pauseNote.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { mouseIn = true }
+    override func mouseExited(with event: NSEvent) { mouseIn = false }
 
     /// testo nuovo: la prima riga in evidenza, il resto sotto
     func push(head: String, body: String) {
@@ -58,10 +55,14 @@ final class SlowText: NSScrollView {
         push(head: parts.first ?? "", body: parts.dropFirst().joined(separator: "\n"))
     }
 
+    private static func noDigits(_ s: String) -> String { String(s.filter { !$0.isNumber && $0 != "," && $0 != "." && $0 != "k" }) }
     private func tickShow() {
-        guard let p = pending, !mouseIn, Date().timeIntervalSince(shownAt) >= hold || shown.isEmpty else { return }
+        guard let p = pending, !mouseIn else { return }
+        // 0.20.0 stesso messaggio con numeri un po' diversi: si aggiorna di rado (20 s) e non riempie lo storico
+        let same = Self.noDigits(p.head) == Self.noDigits(shown.components(separatedBy: "\n").first ?? "")
+        guard shown.isEmpty || Date().timeIntervalSince(shownAt) >= (same ? 20 : max(hold, 8)) else { return }
         pending = nil
-        if !shown.isEmpty {
+        if !shown.isEmpty && !same {
             let old = shown.components(separatedBy: "\n").first ?? ""
             if !old.isEmpty && history.first?.text != old {
                 let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
