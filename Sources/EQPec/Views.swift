@@ -614,7 +614,7 @@ final class DialView: FlippedView, NSTextFieldDelegate {
             let c = NSPoint(x: side / 2, y: side / 2)
             func circle(_ rad: CGFloat, _ dy: CGFloat = 0) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: c.x - rad, y: c.y - rad + dy, width: 2 * rad, height: 2 * rad)) }
             func at(_ a: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(a)), y: c.y + rad * CGFloat(sin(a))) }
-            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v * 0.20), green: CGFloat(v * 0.38), blue: CGFloat(min(1, v * 1.38)), alpha: 1) }   // blu notte elettrico satinato, contrasto basso: non deve abbagliare
+            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v * 0.128), green: CGFloat(v * 0.224), blue: CGFloat(min(1, v * 0.688)), alpha: 1) }   // blu notte elettrico satinato, contrasto basso: non deve abbagliare
             func shade(_ rad: CGFloat, _ top: Double, _ bottom: Double) {
                 NSGraphicsContext.saveGraphicsState()
                 circle(rad).addClip()
