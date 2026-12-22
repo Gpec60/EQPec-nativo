@@ -3828,10 +3828,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
         for (i, g) in tabGroups.enumerated() { tabSeg.setWidth(g.width, forSegment: i) }
-        put(tabSeg, 32, 102, 402, 22)
+        put(tabSeg, 32, 102, 412, 22)
         subSeg.target = self; subSeg.action = #selector(subPicked(_:))
         subSeg.controlSize = .small; subSeg.font = Theme.font(11, .regular)
-        put(subSeg, 438, 102, 190, 22)
+        put(subSeg, 446, 102, 186, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 392 + CGFloat(i) * 80, 102, 76, 22); m.isHidden = true   // 0.21.0 al loro posto c'e' il secondo menu
