@@ -171,7 +171,7 @@ final class GraphView: FlippedView {
         guard interactive else { return }
         let p = convert(e.locationInWindow, from: nil)
         if dragBand >= 0 {
-            let dbPerPx = (range + low) / Double(max(1, bounds.height - 30))
+            let dbPerPx = (range + low) / Double(max(1, bounds.height - 15 - plotTop))
             let d = (Double(dragStartY - p.y) * dbPerPx * 2).rounded() / 2
             onBandDrag?(dragBand, d, 1)
         } else if selecting {
@@ -195,9 +195,14 @@ final class GraphView: FlippedView {
         let i = nearestBand(fAt(convert(e.locationInWindow, from: nil).x))
         if i >= 0 { onBandQ?(i, e.scrollingDeltaY > 0 ? 1 : -1) }
     }
+    /// 0.20.0 le scritte stanno in una fascia tutta loro, sopra il disegno: curve e barre non ci passano piu' sopra
+    private var hasLegend: Bool {
+        func on(_ r: [Double]) -> Bool { r.count == freqs.count && r.contains { abs($0) >= 0.1 } }
+        return on(eqResp) || on(colorResp)
+    }
+    private var plotTop: CGFloat { hasLegend ? 54 : bounds.height > 200 ? 38 : 32 }
     private func y(_ g: Double) -> CGFloat {
-        let h = bounds.height - 30, top = 15.0
-        return CGFloat(top) + CGFloat(range - g) * h / CGFloat(range + low)
+        return plotTop + CGFloat(range - g) * (bounds.height - 15 - plotTop) / CGFloat(range + low)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -210,11 +215,11 @@ final class GraphView: FlippedView {
         }
         for (f, l) in Axis.labels {
             Theme.line.setStroke()
-            let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: 10)); p.line(to: NSPoint(x: x(f), y: bounds.height - 10)); p.stroke()
-            Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 16), size: 9)
+            let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: plotTop)); p.line(to: NSPoint(x: x(f), y: bounds.height - 15)); p.stroke()
+            Theme.draw(l, at: NSPoint(x: x(f), y: bounds.height - 7), size: 9)
         }
         if spectrum.count > 1 && softSpectrum {   // scheda Filtri: area morbida bassa e trasparente, la curva dei filtri resta in primo piano
-            let n = spectrum.count, base = bounds.height - 22, maxH = (bounds.height - 40) * 0.5
+            let n = spectrum.count, base = bounds.height - 22, maxH = (bounds.height - 22 - plotTop) * 0.5
             let pts = (0..<n).map { i -> NSPoint in
                 let f = Axis.f((Double(i) + 0.5) / Double(n))
                 return NSPoint(x: x(f), y: base - CGFloat(max(0, min(1, (spectrum[i] + 84) / 78))) * maxH)
@@ -236,11 +241,11 @@ final class GraphView: FlippedView {
             (Theme.dark ? Theme.c(44, 48, 56) : Theme.c(62, 60, 55)).setFill()
             for (i, db) in spectrum.enumerated() {
                 let f = Axis.f((Double(i) + 0.5) / Double(n))
-                let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40)
+                let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 22 - plotTop)
                 if h < 1 { continue }
                 NSBezierPath(roundedRect: NSRect(x: x(f) - bw / 2, y: bounds.height - 22 - h, width: bw, height: h), xRadius: 1.5, yRadius: 1.5).fill()
             }
-            func hgt(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 40) }
+            func hgt(_ db: Double) -> CGFloat { CGFloat(max(0, min(1, (db + 84) / 78))) * (bounds.height - 22 - plotTop) }
             let hp = hgt(Self.peakDb)
             for (i, db) in spectrum.enumerated() where db > Self.peakDb {   // picchi: la parte alta diventa arancione
                 let f = Axis.f((Double(i) + 0.5) / Double(n)), h = hgt(db)
@@ -252,7 +257,7 @@ final class GraphView: FlippedView {
         guard response.count == freqs.count else { return }
         if let s = selection, s.1 > s.0 {   // 0.18.0 gruppo scelto: fascia ambra
             Theme.amber.withAlphaComponent(0.12).setFill()
-            NSRect(x: x(s.0), y: 10, width: max(2, x(s.1) - x(s.0)), height: bounds.height - 30).fill()
+            NSRect(x: x(s.0), y: plotTop, width: max(2, x(s.1) - x(s.0)), height: bounds.height - 15 - plotTop).fill()
         }
         var legend: [String] = []
         if eqResp.count == freqs.count && eqResp.contains(where: { abs($0) >= 0.1 }) {   // 0.18.0 Bande + cuffia

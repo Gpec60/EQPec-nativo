@@ -3790,7 +3790,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(pillOn, W - 150, 40, 118, 36, in: head)
 
         // curva e spettro
-        put(graph, 32, 128, 768, 236)
+        put(graph, 32, 128, 768, 274)   // 0.20.0 piu' alto di 38
 
         // bande / DSP
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
@@ -3901,6 +3901,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(sliders, 32, 426, 768, 192)
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
         bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, downB, upB, undoB, redoB, modeSeg, bandsNote, smoothSeg, gl, gh] + groupButtons + pointsOnly
+        var moved = Set<ObjectIdentifier>()   // 0.20.0 il grafico e' piu' alto: tutto quello che sta sotto scende
+        for v in bandViews where v.frame.origin.y >= 370 && moved.insert(ObjectIdentifier(v)).inserted { v.frame.origin.y += 38 }
         sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
