@@ -614,7 +614,7 @@ final class DialView: FlippedView, NSTextFieldDelegate {
             let c = NSPoint(x: side / 2, y: side / 2)
             func circle(_ rad: CGFloat, _ dy: CGFloat = 0) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: c.x - rad, y: c.y - rad + dy, width: 2 * rad, height: 2 * rad)) }
             func at(_ a: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(a)), y: c.y + rad * CGFloat(sin(a))) }
-            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v * 0.72), green: CGFloat(v * 0.95), blue: CGFloat(min(1, v * 1.30)), alpha: 1) }   // metallo blu satinato, contrasto basso: non deve abbagliare
+            func gray(_ v: Double) -> NSColor { NSColor(calibratedRed: CGFloat(v * 0.20), green: CGFloat(v * 0.38), blue: CGFloat(min(1, v * 1.38)), alpha: 1) }   // blu notte elettrico satinato, contrasto basso: non deve abbagliare
             func shade(_ rad: CGFloat, _ top: Double, _ bottom: Double) {
                 NSGraphicsContext.saveGraphicsState()
                 circle(rad).addClip()
@@ -629,15 +629,15 @@ final class DialView: FlippedView, NSTextFieldDelegate {
                 let p = NSBezierPath(); p.move(to: at(a, r - 5)); p.line(to: at(a, r - 0.6)); p.lineWidth = 1.1
                 gray(v).setStroke(); p.stroke()
             }
-            shade(r - 6, 0.50, 0.16)   // smusso
+            shade(r - 6, 0.60, 0.16)   // smusso
             let f = r - 7.8
             for i in 0..<180 {   // faccia tornita: la luce cambia girando
                 let deg = Double(i) * 2
                 let u: Double = (deg + 60) * Double.pi / 180
-                let v1: Double = 0.045 * cos(2 * u), v2: Double = 0.02 * cos(4 * u + 0.6)
+                let v1: Double = 0.07 * cos(2 * u), v2: Double = 0.03 * cos(4 * u + 0.6)
                 let w = NSBezierPath(); w.move(to: c)
                 w.appendArc(withCenter: c, radius: f, startAngle: CGFloat(deg), endAngle: CGFloat(deg + 3)); w.close()
-                gray(0.30 + v1 + v2).setFill(); w.fill()
+                gray(0.27 + v1 + v2).setFill(); w.fill()
             }
             var seed: UInt32 = 12345
             for k in 1..<60 {   // solchi del tornio
