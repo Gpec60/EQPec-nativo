@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.18.3"
+let appVersion = "0.18.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -240,8 +240,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supBoostScale = 1.0
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
     var autoTotalTicks = 0
-    /// rialzo massimo dei filtri del Consigliere: col Supervisore 4 dB, da solo 12 (come prima); tutti e due scalati
-    var supFilterCap: Double { (sup.active("Filtri") ? 4.0 : 12.0) * supBoostScale }
+    /// rialzo massimo dei filtri del Consigliere. 0.18.4 liberi anche col Supervisore (12 dB); scala giu' solo se la somma e' troppa o il limitatore comprime
+    var supFilterCap: Double { 12.0 * supBoostScale }
+    static let autoSumMax = 9.0   // 0.18.4 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
     lazy var supButton: NSButton = textButton("Supervisore: spento", Theme.dim, self, #selector(showSupervisor))
@@ -1174,7 +1175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let resp = graph.response, fr = graph.freqs
         guard resp.count == fr.count, let mi = resp.indices.max(by: { resp[$0] < resp[$1] }) else { return }
         let peak = resp[mi]
-        if peak > 6 {
+        if peak > Self.autoSumMax {
             var f = [fr[mi]], o = [0.0]
             eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), &f, &o, 1)
             let pal = graph.colorResp.count == fr.count && (supPaletteActive || DACPanel.shared.aiOn) ? graph.colorResp[mi] : 0
@@ -1184,7 +1185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 let msg = String(format: "la somma arriva a %+.1f dB a %@: abbasso i rialzi automatici (%d%%)", peak, DSPPanel.hz(fr[mi]), Int(supBoostScale * 100))
                 Log.write(msg); if sup.on { sup.log(commaNum(msg)) }
             }
-        } else if peak < 5 && supBoostScale < 1 && autoTotalTicks % 60 == 0 {
+        } else if peak < Self.autoSumMax - 1 && supBoostScale < 1 && autoTotalTicks % 60 == 0 {
             supBoostScale = min(1, supBoostScale + 0.05)
         }
     }
@@ -1236,8 +1237,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var changed = false
         // 0.18.3 anche le funzioni DSP si decidono all'inizio del brano (25 s) e poi restano
         if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockWant = nil }
-        if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = r.dsp }
-        let want = dspLockWant ?? r.dsp
+        var fresh = r.dsp
+        // 0.18.4 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
+        if supDSPActive, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
+        if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = fresh }
+        let want = dspLockWant ?? fresh
         let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
