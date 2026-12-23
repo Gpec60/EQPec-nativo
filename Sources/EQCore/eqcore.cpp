@@ -1493,7 +1493,11 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         e->nanStage.store(bad, std::memory_order_relaxed);
         e->nanCount.fetch_add(1, std::memory_order_relaxed);
     }
-    e->lmDb.store((float)(20 * std::log10(std::fmax(1e-6, e->lmRatio * e->gainNow))), std::memory_order_relaxed);
+    {   // 0.35.0 mentre suona EQPec: quanto suona piu' forte o piu' piano dell'originale, adesso
+        double m = 20 * std::log10(std::fmax(1e-6, e->lmRatio * e->gainNow));
+        if (!p.bypass) m = (e->lmN > (long)(3 * e->fs) && e->lmPre > 1e-9 && e->lmPost > 0) ? 10 * std::log10(e->lmPost / e->lmPre) : 0;
+        e->lmDb.store((float)m, std::memory_order_relaxed);
+    }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);
     if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);
     if (compMin < e->compMin.load(std::memory_order_relaxed)) e->compMin.store((float)compMin, std::memory_order_relaxed);

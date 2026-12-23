@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.34.0"
+let appVersion = "0.35.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -248,7 +248,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supTrackKey = "\u{1}", supDecidedAt = Date(), supUncertain = false, supHow = ""
     var advLockKey = "\u{1}", advLockTargets: [UserFilter]? = nil, advLockAt = Date.distantPast
     var aiLockAt = Date()
-    var demiTone = "Filtri", demiColor = "Armoniche", demiAir = false, demiWhy = "", demiKey = "\u{1}", demiScene = -1, demiAt = Date()   // 0.29.0 chi fa cosa
+    var pkAt0 = 0.0, pkKey = ""   // 0.35.0 picco piu' alto del brano, come se il Livello fosse 0
+    var demiTone = "Niente", demiColor = "Armoniche", demiAir = false, demiWhy = "", demiKey = "\u{1}", demiScene = -1, demiAt = Date()   // 0.29.0 chi fa cosa
     var supDisc: (Double, Double)? = nil   // 0.20.0 bassi e alti del disco rispetto al tipico del genere
     let clockLabel = label("", 9, Theme.inkDim)
     var layoutTicks = 0
@@ -261,7 +262,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
     var autoTotalTicks = 0
     /// rialzo massimo dei filtri del Consigliere. 0.20.0 liberi anche col Supervisore (12 dB); scala giu' solo se la somma e' troppa o il limitatore comprime
-    var supFilterCap: Double { (tiranno ? 3.0 : 12.0) * supBoostScale }   // 0.31.0 col Tiranno si sommano in tanti: ognuno fa meno
+    var supFilterCap: Double { (tiranno ? 3.0 : demiClean ? 4.0 : 12.0) * supBoostScale }   // 0.31.0 col Tiranno si sommano in tanti: ognuno fa meno
     var autoSumCap: Double { tiranno ? 6.0 : Self.autoSumMax }
     var airHP: Bool { d.object(forKey: "airHP") as? Bool ?? true }
     var hpMute = false
@@ -1988,8 +1989,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.16.2 anche in su: EQPec non deve suonare piu' piano dell'originale (piu' piano sembra sempre peggio).
         // Sale di un quarto di dB alla volta finche' l'uscita arriva allo stesso volume dell'ingresso, se il limitatore e' tranquillo.
         if newHard == 0 && anaLimSec == 0 && limRed < 0.1 { anaQuietSec += 0.5 } else { anaQuietSec = 0 }
+        if demiClean {   // 0.35.0 pari al Mac: sale solo se i picchi di questo brano ci stanno davvero, al massimo fino al volume dell'originale
+            if nowPlaying != pkKey { pkKey = nowPlaying; pkAt0 *= 0.8 }
+            pkAt0 = max(pkAt0, Double(outPeakHold) * pow(10, (limRed - cur.level) / 20))
+            let room: Double = -1 - 20 * log10(max(1e-4, pkAt0)) - cur.level
+            let behind: Double = eqc_bypass_match_db(audio.dsp)
+            if anaQuietSec >= 5 && Date() > anaNoRaiseUntil && behind < -0.3 && room >= 0.25 && cur.level < 3 {
+                cur.level = min(3, cur.level + 0.25)
+                eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
+                return
+            }
+        }
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
-        if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
+        if !demiClean && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
             cur.level = min(0, d.double(forKey: "userLevel"), cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")

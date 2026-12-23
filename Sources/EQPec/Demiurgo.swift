@@ -7,6 +7,8 @@ extension AppController {
     // ---- 0.29.0 chi fa cosa: un comando solo per compito, scelto brano per brano ----
     /// Tiranno: tutti lavorano, anche due volte sulla stessa cosa. Vale solo col Demiurgo acceso
     var tiranno: Bool { demiurgo && d.bool(forKey: "tiranno") }
+    /// 0.35.0 Demiurgo da solo: fedele. Corregge la cuffia e i difetti veri del disco, e basta
+    var demiClean: Bool { demiurgo && !tiranno }
     func demiHas(_ tone: String) -> Bool { demiurgo && !tiranno && demiTone == tone }
     var demiColorTim: Bool { demiurgo && !tiranno && demiColor == "Timbro" }
     var demiAirTim: Bool { demiurgo && !tiranno && demiAir }
@@ -17,28 +19,21 @@ extension AppController {
         guard supScene >= 0, Date().timeIntervalSince(demiAt) > 20 else { return }
         guard demiScene < 0 || (nowPlaying.isEmpty && demiScene != supScene) else { return }
         demiScene = supScene
-        let plan = Supervisor.plan(supScene)
         var b = r.dev["bass"] ?? 0
         let p = r.dev["pres"] ?? 0, s = r.dev["sib"] ?? 0, a = r.dev["air"] ?? 0
         if b < -12 { b = 0 }   // gli strumenti gravi non ci sono: non e' un difetto
-        let analog = plan.pulLowBoost > 0 || plan.pulHighBoost > 0 || plan.baxBass != 0 || plan.baxTreble != 0
         let worst = max(abs(b), max(abs(p), abs(a)))
-        var tone = "Filtri", why = "genere incerto o parlato, servono correzioni precise"
-        if supScene > 0 && supScene != Advisor.voiceScene {
-            if s > 4 || abs(p) > 5 || worst > 8 { why = "il difetto è forte, serve precisione" }
-            else if analog && abs(b) < 2.5 && abs(p) < 2.5 && abs(a) < 3.5 { tone = "Pultec"; why = "il brano è già equilibrato, basta un tocco" }
+        var tone = "Filtri", why = "parlato, servono correzioni precise"
+        if supScene != Advisor.voiceScene {
+            if abs(b) < 3 && abs(p) < 3 && abs(a) < 4 && s < 3 { tone = "Niente"; why = "il disco è già a posto, non lo tocco" }
+            else if s > 4 || abs(p) > 5 || worst > 8 { why = "il difetto è forte, serve precisione" }
             else { tone = "Palette"; why = "il difetto è largo e moderato, basta un ritocco morbido" }
         }
-        // colore: strumenti acustici e caldi al Timbro; altrimenti le Armoniche, se il genere le vuole
-        let color = plan.colore > 0 && (plan.harmType == 0 || plan.colore >= 0.6) ? "Timbro" : "Armoniche"
-        // aria: di norma la fa chi fa il tono; col Pultec che lascia stare gli alti, il Timbro
-        let air = tone == "Pultec" && plan.pulHighBoost == 0 && plan.baxTreble == 0 && a < 1.5 && s < 2
+        let color = "Nessuno", air = false   // 0.35.0 i sapori solo col Tiranno
         if tone != demiTone { aiGoal = [:]; aiCand = [:] }
         demiTone = tone; demiColor = color; demiAir = air; demiWhy = why
         if tiranno { return }
-        let col: String = plan.colore == 0 && plan.harmType == 0 ? "nessun colore" : "colore: " + color
-        let tail: String = air ? ", aria: Timbro" : ""
-        let line: String = "tono: \(tone) (\(why)), \(col)\(tail)"
+        let line: String = "tono: \(tone) (\(why))"
         sup.log("Demiurgo, " + line)
         diaryEvent("Chi fa cosa in questo brano. " + line, who: "Demiurgo")
     }
@@ -46,6 +41,7 @@ extension AppController {
     func demiFilters(_ t: [UserFilter]) -> [UserFilter] {
         var o = t
         if airScene { for i in o.indices where o[i].hasGain && o[i].gain < -1.5 && o[i].freq >= 2000 && o[i].freq <= 9500 { o[i].gain = -1.5 } }   // 0.31.0
+        if demiHas("Niente") { for i in o.indices where o[i].hasGain { o[i].gain = 0 }; return o }
         guard demiHas("Palette") || demiHas("Pultec") else { return o }
         for i in o.indices where i != 4 && o[i].hasGain { o[i].gain = 0 }
         return o
@@ -68,12 +64,10 @@ extension AppController {
         if tiranno { return "non serve" }
         if key.hasPrefix("pal") || key.hasPrefix("bax") {
             guard sup.mode(key.hasPrefix("pal") ? "Palette" : "Analogico") == .auto else { return nil }
-            if demiTone == (key.hasPrefix("pal") ? "Palette" : "Pultec") { return "non serve" }
+            if demiTone == "Niente" || demiTone == (key.hasPrefix("pal") ? "Palette" : "Pultec") { return "non serve" }
             return demiTone == "Filtri" ? "ci pensano i Filtri" : demiTone == "Palette" ? "ci pensa la Palette" : "ci pensa il Pultec"
         }
-        if key == "timColore" && sup.mode("Timbro") == .auto { return demiColor == "Timbro" ? "non serve" : "lo fanno le Armoniche" }
-        if key == "timAria" && sup.mode("Timbro") == .auto { return demiAir ? "non serve" : demiTone == "Filtri" ? "la fanno i Filtri" : demiTone == "Palette" ? "la fa la Palette" : "la fa il Pultec" }
-        if key == "harmAmount" && sup.mode("Armoniche") == .auto { return demiColor == "Timbro" ? "le fa il Colore" : "non serve" }
+        if (key.hasPrefix("tim") && sup.mode("Timbro") == .auto) || (key == "harmAmount" && sup.mode("Armoniche") == .auto) || (key.hasPrefix("tape") && sup.mode("Nastro") == .auto) { return "solo col Tiranno" }
         return nil
     }
     @objc func tirannoPressed() {
@@ -117,14 +111,14 @@ extension AppController {
         if let f = d.object(forKey: "filtAuto") as? Bool { b["filt"] = f }
         if let e = try? JSONEncoder().encode(cur) { b["cur"] = e }
         d.set(b, forKey: "demiurgoBackup"); d.set(true, forKey: "demiurgo"); d.set(false, forKey: "tiranno")
-        demiTone = "Filtri"; demiColor = "Armoniche"; demiAir = false; demiWhy = ""; demiKey = "\u{1}"; demiScene = -1
+        demiTone = "Niente"; demiColor = "Nessuno"; demiAir = false; demiWhy = ""; pkAt0 = 0; demiKey = "\u{1}"; demiScene = -1
         diaryEvent("Demiurgo acceso: gestisce tutto EQPec", who: "Tu")
     }
     private func demiurgoTake() {
         if sup.on { sup.setMaster(false); supSwitched(false) }
         loudAutoOff()
         cur.dsp.allOff()                                  // le funzioni rimaste accese a mano: quelle che servono le riaccende lui
-        cur.level = min(cur.level, -4)                    // spazio per i picchi; da qui puo' solo scendere, e tornare a questo punto
+        cur.level = min(cur.level, -2)                    // 0.35.0 si parte da qui e si sale fino al volume dell'originale, se i picchi ci stanno
         d.set(cur.level, forKey: "userLevel")
         for s in Supervisor.scenarios { sup.setMode(s, .auto) }
         d.set(true, forKey: "filtAuto"); d.set(0, forKey: "genrePreset")
@@ -158,7 +152,7 @@ extension AppController {
         if k.lamp != lamp { k.lamp = lamp; k.needsDisplay = true }
         k.on = on && !bypass
         let t: String
-        if !on { t = "Demiurgo: EQPec gestisce tutto da solo. Genere, filtri, DAC, colore, scena, Livello, e spegne quello che era rimasto acceso a mano. La cuffia, le tue bande e il volume del Mac restano a te." }
+        if !on { t = "Demiurgo: fedele. Corregge la cuffia e i difetti veri del disco, porta il volume pari a quello del Mac senza comprimere, e se il disco è a posto non lo tocca. I sapori (armoniche, nastro, scena) li aggiunge solo il Tiranno." }
         else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: torna tutto com'era prima." }
         else { t = "Demiurgo acceso, ma questi li hai ripresi tu: " + y.joined(separator: ", ") + ". Premi per ridarglieli." }
         if k.toolTip != t { k.toolTip = t }

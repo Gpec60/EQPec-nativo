@@ -481,6 +481,9 @@ extension AppController {
             }
         }
         var plan = Supervisor.plan(supScene)
+        if demiClean {   // 0.35.0 il Demiurgo non aggiunge sapori: ogni aggiunta deve prima vincere alla cieca. Col Tiranno ci sono tutte
+            plan.tapeOn = false; plan.harmType = 0; plan.colore = 0; plan.attacco = 0; plan.aria = 0; plan.scena = 0
+        }
         if supBackoff >= 1 { plan.tapeOn = false }
         if supBackoff >= 2 { plan.harmType = 0; plan.colore = 0 }
         if supBackoff >= 3, supDSPActive, !advOwned.isEmpty { advisorRestoreDSP() }
@@ -584,7 +587,7 @@ extension AppController {
         let ht = d.integer(forKey: "harmType")
         if ht > 0 { parts.append(String(format: "Armoniche %@ %.1f", ["", "pari", "dispari", "miste"][min(3, ht)], d.double(forKey: "harmAmount"))) }
         if d.bool(forKey: "tapeOn") { parts.append(String(format: "Nastro %@ %.1f", d.integer(forKey: "tapeSpeed") == 0 ? "15 ips" : "30 ips", d.double(forKey: "tapeDrive"))) }
-        if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? (demiurgo && demiTone != "Filtri" ? "Tono: " + demiTone : "Filtri: nessuno serve") : "Filtri: " + l.joined(separator: "; ")) }
+        if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? (demiurgo && demiTone != "Filtri" ? (demiTone == "Niente" ? "Tono: il disco va bene così" : "Tono: " + demiTone) : "Filtri: nessuno serve") : "Filtri: " + l.joined(separator: "; ")) }
         if advDSP && !advOwned.isEmpty { parts.append("DSP: " + advOwned.sorted().joined(separator: ", ")) }
         let dyn = drIn > 0 ? String(format: " · dinamica: %@", lost >= 2.0 ? String(format: "scende %.1f dB", lost) : "intatta") : ""
         sup.status(hears: (supUncertain ? "Stima incerta → " : "Sento: ") + "\(Advisor.sceneNames[supScene]) (\(supHow))" + dyn,
