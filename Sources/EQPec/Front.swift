@@ -631,7 +631,7 @@ final class FrontPanel: FlippedView {
         put(outText, 312, 528, 132, 44); put(genre, 656, 528, 108, 44)
         diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
         diary.toolTip = "Diario del suono: cosa suonava e cosa ha fatto EQPec"
-        genre.toolTip = "Il genere deciso dal Supervisore. Clic: apre il Supervisore."
+        genre.toolTip = "Il genere deciso dal Supervisore. Clic: scegli un genere o lascia decidere a lui."
         func on(_ host: NSView, _ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x - host.frame.minX, y: y - host.frame.minY, width: w, height: h); host.addSubview(v) }
         for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
@@ -673,7 +673,7 @@ extension AppController {
         f.keyB.onClick = { [weak self] in self?.selectB(); self?.frontRefresh() }
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
-        f.genre.onClick = { [weak self] in self?.showSupervisor() }
+        f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
         f.dial.toolTip = dial.toolTip
         f.dial.onChange = { [weak self] v in guard let self = self else { return }; self.dial.value = v; self.dial.onChange?(v) }
@@ -707,6 +707,20 @@ extension AppController {
         d.set(ks.map { $0.fn }, forKey: "frontKnobs")
         frontRefresh()   // cambia solo cosa comanda la manopola: il suono resta com'e'
     }
+    /// 0.26.1 clic sul genere: decide lui, oppure un genere scelto da te
+    func genreMenu() {
+        let m = NSMenu(), now = d.integer(forKey: "genrePreset") - 1
+        let lui = NSMenuItem(title: "Decide lui (Supervisore)", action: #selector(genreLui), keyEquivalent: ""); lui.target = self; lui.state = sup.on ? .on : .off; m.addItem(lui)
+        m.addItem(.separator())
+        for k in [7, 6, 8, 1, 2, 3, 4, 5, 9, 10, 0] {
+            let it = NSMenuItem(title: k == 0 ? "Neutro" : Advisor.sceneNames[k], action: #selector(pickGenrePreset(_:)), keyEquivalent: "")
+            it.target = self; it.tag = k; it.toolTip = Supervisor.plan(k).why; it.state = !sup.on && now == k ? .on : .off; m.addItem(it)
+        }
+        m.addItem(.separator())
+        let s = NSMenuItem(title: "Apri il Supervisore…", action: #selector(showSupervisor), keyEquivalent: ""); s.target = self; m.addItem(s)
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: 24), in: frontPanel.genre)
+    }
+    @objc func genreLui() { if !sup.on { sup.setMaster(true); supSwitched(true) }; frontRefresh() }
     func frontKnobClick(_ kn: FrontKnob) {
         let k = kn.fn
         if k == "dac" { frontDACMenu(kn) }
@@ -944,14 +958,19 @@ extension AppController {
         else { f.outText.big = ""; f.outText.small = "" }
         f.outText.toolTip = cut > 0.25 ? "EQPec sta abbassando il volume da solo, per non distorcere. Se succede spesso, abbassa un po' il Livello." : nil
         // Supervisore
-        var g = "Supervisore", s = "spento", tip = "Il Supervisore è spento: le regolazioni restano come le hai messe tu. Clic: apre il Supervisore."
+        var g = "Supervisore", s = "spento", tip = "Il Supervisore è spento: le regolazioni restano come le hai messe tu. Clic: scegli un genere o lascia decidere a lui."
+        let gp = d.integer(forKey: "genrePreset") - 1
+        if !sup.on && gp >= 0 && gp < Advisor.sceneNames.count {   // preset scelto da te
+            g = gp == 0 ? "Neutro" : (Advisor.sceneNames[gp].components(separatedBy: " / ").first ?? "")
+            s = "scelto da te"; tip = Supervisor.plan(gp).why
+        }
         if sup.on {
             let left = 30 - Int(Date().timeIntervalSince(supDecidedAt))
             g = "In ascolto"; s = "Supervisore"
             if supScene >= 0 {
                 let full = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, supScene))]
                 g = full.components(separatedBy: " / ").first ?? full
-                if left <= 0 { tip = full + ". " + Supervisor.plan(supScene).why + ". Resta fermo fino al prossimo brano. Clic: apre il Supervisore." }
+                if left <= 0 { tip = full + ". " + Supervisor.plan(supScene).why + ". Resta fermo fino al prossimo brano. Clic: scegli un genere o lascia decidere a lui." }
             }
             if left > 0 && audio.running && !bypass { s = "decide fra \(left) s" }
         }

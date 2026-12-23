@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.26.0"
+let appVersion = "0.26.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2827,6 +2827,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                                 "baxBass": p.baxBass, "baxTreble": p.baxTreble]
         if DACPanel.shared.aiOn { v["aiTimbre"] = false }
         DACPanel.shared.supSet(v)
+        // 0.26.1 anche qui un DAC vero, col suo nome
+        if p.dacOn, let i = DACModel.all.firstIndex(where: { $0.name.hasPrefix(p.dac) }) {
+            DACPanel.shared.supModel(i)
+            if d.integer(forKey: "dacFilter") != p.dacFilter { DACPanel.shared.supFilter(p.dacFilter) }
+        }
         advisorPreset(k)
         d.set(k + 1, forKey: "genrePreset")
         rebuildPresetMenu()
