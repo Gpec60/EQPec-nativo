@@ -30,7 +30,18 @@ final class DACPanel: NSObject, NSWindowDelegate {
     /// 0.16.0 il Consigliere decide anche il Timbro
     var aiOn: Bool { d.bool(forKey: "aiTimbre") }
     /// per il tasto della scheda Analisi: lo stesso volume nel Bypass vale anche per il pulsante principale?
-    var bypassMatchedSetting: Bool { d.bool(forKey: "bypassMatched2") }
+    var bypassMatchedSetting: Bool { d.object(forKey: "bypassMatched3") as? Bool ?? true }   // 0.32.0 di serie si', sempre
+    /// 0.32.0 lente: i difetti di questo DAC ingranditi finche' si sentono. E' una caricatura per l'orecchio, non si salva
+    var lens = false
+    func setLens(_ on: Bool) { if lens != on { lens = on; apply() } }
+    func lensed(_ s: eqc_dac) -> eqc_dac {
+        guard lens, s.on != 0 else { return s }
+        var x = s
+        let m = max(x.h2, x.h3)
+        if m > 0 { x.h2 = x.h2 * 5 / m; x.h3 = x.h3 * 5 / m }   // stesse proporzioni fra 2a e 3a armonica
+        if x.noise_db < 0 { x.noise_db *= 0.55 }                // stesso ordine fra i DAC, ma udibile
+        return x
+    }
 
     func aiSet(_ v: [String: Double], force: Bool = false, why: String) {
         guard aiOn || force else { return }
@@ -190,7 +201,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     func attach(_ e: OpaquePointer) {
         engine = e
         d.register(defaults: ["dacFilter": 1, "dacConv": 2, "dacAmount": 1, "dacShape": 2, "dacWorld": 1, "dacBits": 0,
-                              "timColore": 1.0, "timAttacco": 0.0, "timAria": 1.0, "timScena": 1.0, "bypassMatched2": false, "dacType": 0, "dacStage": 0, "dacChar": 0,
+                              "timColore": 1.0, "timAttacco": 0.0, "timAria": 1.0, "timScena": 1.0, "bypassMatched3": true, "dacType": 0, "dacStage": 0, "dacChar": 0,
                               "harmOrder": 3, "harmAmount": 2.0, "harmDecay": 6.0, "pulLowF": 2, "pulHighF": 4, "pulHighBw": 5.0, "pulAttenF": 1,
                               "tapeDrive": 1.5])
         if !d.bool(forKey: "pulito161") {   // 0.16.1 una volta sola: Timbro piu' pulito, niente Attacco
@@ -249,13 +260,13 @@ final class DACPanel: NSObject, NSWindowDelegate {
     }
     private func apply() {
         guard let e = engine else { return }
-        var s = dacSetting()
+        var s = lensed(dacSetting())
         eqc_set_dac(e, &s)
         var t = timbreSetting()
         eqc_set_timbre(e, &t)
         var a = analogSetting()
         eqc_set_analog(e, &a)
-        eqc_set_bypass_matched(e, d.bool(forKey: "bypassMatched2") ? 1 : 0)
+        eqc_set_bypass_matched(e, bypassMatchedSetting ? 1 : 0)
         onApply?()   // 0.16.3 la curva principale mostra anche la forma del DAC
         worldLabel.stringValue = "Mondo n. \(d.integer(forKey: "dacWorld"))"
     }
@@ -412,7 +423,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         aiLabel.font = NSFont.systemFont(ofSize: 11); aiLabel.textColor = .systemBlue
         aiLabel.stringValue = aiOn ? "Il Consigliere sta ascoltando…" : ""
         place(aiLabel, tTim, 30, 294, W - 42, 30)
-        check("Bypass allo stesso volume (anche il pulsante principale)", "bypassMatched2", tTim, 12, 330)
+        check("Bypass allo stesso volume (anche il pulsante principale)", "bypassMatched3", tTim, 12, 330)
         title("Tono del Consigliere", tTim, 366)
         place(NSTextField(labelWithString: "Caldo"), tTim, 12, 393, 44, 18)
         let ts = NSSlider(value: d.double(forKey: "advTone"), minValue: -2, maxValue: 2, target: self, action: #selector(toned(_:)))

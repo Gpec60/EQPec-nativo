@@ -156,14 +156,14 @@ extension AppController {
         let k = frontPanel.keyAll, on = demiurgo, y = on ? demiurgoYours() : []
         let lamp = y.isEmpty ? Front.blue : Front.amber
         if k.lamp != lamp { k.lamp = lamp; k.needsDisplay = true }
-        k.on = on
+        k.on = on && !bypass
         let t: String
         if !on { t = "Demiurgo: EQPec gestisce tutto da solo. Genere, filtri, DAC, colore, scena, Livello, e spegne quello che era rimasto acceso a mano. La cuffia, le tue bande e il volume del Mac restano a te." }
         else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: torna tutto com'era prima." }
         else { t = "Demiurgo acceso, ma questi li hai ripresi tu: " + y.joined(separator: ", ") + ". Premi per ridarglieli." }
         if k.toolTip != t { k.toolTip = t }
         let q = frontPanel.keyTir, tt = tiranno
-        q.on = tt
+        q.on = tt && !bypass
         let u: String = (tt ? "Tiranno acceso: lavorano tutti insieme. Premi per tornare a un comando solo per compito." : "Tiranno: Filtri, Palette, Pultec e Timbro lavorano insieme, anche due volte sulla stessa cosa. Più effetto, meno fedeltà. Accende anche il Demiurgo e porta il Livello a −6 dB.") + Antichi.tip(Antichi.keys["Tiranno"])
         if q.toolTip != u { q.toolTip = u }
     }

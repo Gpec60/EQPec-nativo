@@ -196,7 +196,7 @@ final class DacHit: FlippedView {
 final class DacPage: FlippedView {
     let road = DacRoad(), map = DacMap(), traits = DacTraits(), hit = DacHit()
     let words = NSTextField(wrappingLabelWithString: "")
-    let toAnalyze = FrontText(), toAll = FrontText()
+    let toAnalyze = FrontText(), toAll = FrontText(), toHear = FrontText()
     var knobs: [FrontKnob] = []
     var version = "", wrote = "", roadKey = "", traitsKey = ""
     private var back: NSImage?
@@ -218,10 +218,11 @@ final class DacPage: FlippedView {
         }
         words.frame = NSRect(x: 688, y: 487, width: 354, height: 134)
         words.drawsBackground = false; words.isSelectable = false; addSubview(words)
-        toAnalyze.small = "Misure complete…"; toAll.small = "Tutti i controlli…"
-        for (i, t) in [toAnalyze, toAll].enumerated() {
+        toHear.small = "Fammi sentire"; toAnalyze.small = "Misure complete…"; toAll.small = "Tutti i controlli…"
+        toHear.toolTip = "Ingrandisce i difetti di questo DAC finché si sentono: calore, asprezza e fruscio, con le stesse proporzioni. È una caricatura, serve solo all'orecchio. Mentre è acceso clicca gli altri punti della mappa e senti le differenze."
+        for (i, t) in [toHear, toAnalyze, toAll].enumerated() {
             t.center = true; t.smallColor = Front.blue
-            t.frame = NSRect(x: 686 + CGFloat(i) * 130, y: 622, width: 116, height: 18); addSubview(t)
+            t.frame = NSRect(x: 686 + CGFloat(i) * 120, y: 622, width: 116, height: 18); addSubview(t)
         }
     }
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); back = nil }
@@ -244,6 +245,13 @@ extension AppController {
         }
         p.toAnalyze.onClick = { [weak self] in guard let self = self else { return }; DACPanel.shared.open(tab: 5, beside: self.window) }
         p.toAll.onClick = { [weak self] in guard let self = self else { return }; DACPanel.shared.open(tab: 4, beside: self.window) }
+        p.toHear.onClick = { [weak self] in
+            guard let self = self else { return }
+            let on = !DACPanel.shared.lens
+            if on { _ = self.leaveOriginal() }
+            DACPanel.shared.setLens(on); self.frontRefresh()
+            self.flash(on ? "Lente accesa: i difetti di questo DAC sono ingranditi. Prova anche gli altri punti della mappa" : "Lente spenta: il DAC torna normale")
+        }
         host.addSubview(p)
         p.isHidden = curTab != 8
     }
@@ -253,13 +261,16 @@ extension AppController {
         return a + " " + b
     }
     func dacPageRefresh() {
-        guard curTab == 8 else { return }
-        let p = dacPage
+        guard curTab == 8 else { if DACPanel.shared.lens { DACPanel.shared.setLens(false) }; return }   // la lente vale solo su questa pagina
+        let p = dacPage, lens = DACPanel.shared.lens
+        if lens != dacPgLens { dacPgLens = lens; dacPgOld = nil; dacPgOldName = ""; dacPgRep = nil; dacPgName = "" }   // non si confronta una caricatura con una misura vera
+        let hear: String = lens ? "Torna normale" : "Fammi sentire"
+        if p.toHear.small != hear { p.toHear.small = hear; p.toHear.smallColor = lens ? Front.amber : Front.blue }
         for k in p.knobs { frontShow(k) }
         dacGraphRefresh()
         if p.hit.now != colorPanel.impulse.now { p.hit.now = colorPanel.impulse.now }
         if p.hit.before != colorPanel.impulse.before { p.hit.before = colorPanel.impulse.before }
-        let s = DACPanel.shared.dacSetting(), fs = audio.sampleRate > 0 ? audio.sampleRate : 44100
+        let s = DACPanel.shared.lensed(DACPanel.shared.dacSetting()), fs = audio.sampleRate > 0 ? audio.sampleRate : 44100
         let key = dacMeasureKey(s, fs), name = dacName()
         // misura: fuori dal suono, una volta per ogni impostazione
         if s.on != 0 && key != dacPgKey && !dacPgBusy {
@@ -323,7 +334,8 @@ extension AppController {
         if s.on == 0 { body = "Il DAC virtuale è spento: senti solo quello vero. Gira Archita, o clicca un punto della mappa, per accenderne uno." }
         else if fresh, let r = dacPgRep {
             body = DACJudge.overall(r, filter: Int(s.filter), stage: Int(s.stage), char: Int(s.character))
-            if sup.active("DAC") && supScene > 0 {
+            if DACPanel.shared.lens { body = "LENTE ACCESA. Stai sentendo una caricatura: i difetti di questo DAC sono ingranditi, con le stesse proporzioni. Clicca altri punti della mappa e senti come cambia il carattere." }
+            else if sup.active("DAC") && supScene > 0 {
                 let chief: String = demiurgo ? "Demiurgo" : "Supervisore"
                 body += " L'ha scelto il \(chief) per: \(Advisor.sceneNames[min(supScene, Advisor.sceneNames.count - 1)])."
             }

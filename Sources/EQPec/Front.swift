@@ -771,11 +771,11 @@ extension AppController {
         for (i, k) in f.groups.enumerated() { k.onClick = { [weak self] in self?.openGroup(i) } }
         needleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.needleTick() }
         if let t = needleTimer { RunLoop.main.add(t, forMode: .common) }   // si muovono anche mentre trascini una manopola
-        f.keyA.onClick = { [weak self] in self?.selectA(); self?.frontRefresh() }
-        f.keyB.onClick = { [weak self] in self?.selectB(); self?.frontRefresh() }
+        f.keyA.onClick = { [weak self] in _ = self?.leaveOriginal(); self?.selectA(); self?.frontRefresh() }
+        f.keyB.onClick = { [weak self] in _ = self?.leaveOriginal(); self?.selectB(); self?.frontRefresh() }
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
-        f.keyAll.onClick = { [weak self] in self?.demiurgoPressed() }
-        f.keyTir.onClick = { [weak self] in self?.tirannoPressed() }
+        f.keyAll.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.demiurgo { self.frontRefresh() } else { self.demiurgoPressed() } }
+        f.keyTir.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.tiranno { self.frontRefresh() } else { self.tirannoPressed() } }
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
@@ -1103,7 +1103,10 @@ extension AppController {
         if f.dial.value != cur.level { f.dial.value = cur.level }
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
         // 0.26.5 la stessa riga arancione che sta sotto la manopola nelle altre pagine: quanto esce, e chi toglie
-        if !powered || bypass { f.outText.big = powered ? "originale" : "spento"; f.outText.small = ""; f.outText.toolTip = nil }
+        if !powered || bypass { f.outText.big = powered ? "originale" : "spento"
+            f.outText.small = powered ? "pareggiato " + Front.num(eqc_bypass_match_db(audio.dsp)) + " dB" : ""
+            f.outText.toolTip = powered ? "Suona il brano com'è, senza EQPec. Il volume è pareggiato a orecchio con quello di EQPec, così il confronto è onesto." : nil
+        }
         else {
             showLevelTotal()
             let bits = levelTotal.stringValue.components(separatedBy: " · ")
@@ -1130,12 +1133,14 @@ extension AppController {
         }
         if demiurgo && sup.on && s == "Supervisore" { s = tiranno ? "Tiranno" : "Demiurgo" }
         if Antichi.on && s == "Supervisore" { s = "Timeo · Supervisore" }
+        if bypass && powered { g = "Originale"; s = "gli altri aspettano" }
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
         var on: [String] = cur.dsp.onNames
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
+        if bypass { for k in f.groups + [f.keyA, f.keyB, f.keyScr, f.keyAll, f.keyTir] { k.on = false } }   // 0.32.0 con Parmenide si spengono tutti
         for k in f.knobs { frontShow(k) }
     }
 }

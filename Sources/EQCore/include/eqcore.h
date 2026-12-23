@@ -216,7 +216,8 @@ void eqc_set_dac(eqc_engine *e, const eqc_dac *d);
 typedef struct { int on; double colore, attacco, aria, scena; } eqc_timbre;
 void eqc_set_timbre(eqc_engine *e, const eqc_timbre *t);
 /* 0.14.0 Bypass allo stesso volume di EQPec (stesso guadagno, tetto compreso): il confronto non premia il piu' forte. */
-void eqc_set_bypass_matched(eqc_engine *e, int on);
+void eqc_set_bypass_matched(eqc_engine *e, int on);   // 0.32.0 pareggia il volume percepito, non solo il Livello
+double eqc_bypass_match_db(eqc_engine *e);            // quanto si muove l'originale per pareggiare (dB)
 /* 0.15.0 Analogico (prima del limitatore, solo sul ramo con EQPec). Thread interfaccia. */
 typedef struct {
     int on;

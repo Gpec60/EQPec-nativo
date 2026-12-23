@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.31.0"
+let appVersion = "0.32.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -268,6 +268,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
+    var dacPgLens = false
     var dacPgKey = "", dacPgBusy = false, dacPgName = "", dacPgOldName = ""
     var dacPgRep: eqc_dac_report? = nil, dacPgOld: eqc_dac_report? = nil
     var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
@@ -945,7 +946,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var lag: Int32 = 0, md = 0.0
             let pct = eqc_bitperfect(c.inL, c.inR, c.outL, c.outR, Int32(n), &lag, &md)
             if !wasBypass && self.bypass { self.toggleBypass() }
-            eqc_set_bypass_matched(self.audio.dsp, UserDefaults.standard.bool(forKey: "bypassMatched2") ? 1 : 0)
+            eqc_set_bypass_matched(self.audio.dsp, DACPanel.shared.bypassMatchedSetting ? 1 : 0)
             self.bitTesting = false
             self.analysisPanel.bitButton.title = "Prova bit perfect"; self.analysisPanel.bitButton.isEnabled = true
             self.showBitResult(pct: pct, lag: Int(lag), maxDiff: md)
@@ -990,10 +991,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func toggleBypass() {
         bypass.toggle()
+        if bypass { DACPanel.shared.setLens(false); if bitTesting { eqc_set_bypass_matched(audio.dsp, 0) } }
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
         refreshPower()
     }
 
+    /// 0.32.0 l'originale comanda su tutti: gli altri tasti prima lo spengono
+    func leaveOriginal() -> Bool {
+        guard bypass else { return false }
+        toggleBypass(); analysisPanel.bypassButton.title = "Ascolta l'originale, stesso volume"
+        return true
+    }
     func refreshPower() {
         pillOn.on = powered
         pillOn.title = powered ? "Acceso" : "Spento"

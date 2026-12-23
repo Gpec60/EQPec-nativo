@@ -252,6 +252,10 @@ struct eqc_engine {
     eqc_timbre timSet; eqtim::Timbre tim;
     eqc_analog anaSet; eqana::Analog ana;   // 0.15.0
     std::atomic<int> bypassMatched{0};
+    // 0.32.0 originale allo stesso volume: energia pesata K con e senza EQPec (media ~4 s), ferma mentre si ascolta l'originale
+    double lmZ[2][2][2][2] = {}, lmPre = 0, lmPost = 0, lmRatio = 1, lmPk = 0;
+    long lmN = 0; bool lmHeld = false;
+    std::atomic<float> lmDb{0.f};
     double advPre = 0, inTrim = 0;
     // 0.16.3 analisi del solo DAC: cio' che entra nel DAC e cio' che ne esce (canale centrale), scritti dal thread audio
     float dcapIn[32768], dcapOut[32768]; std::atomic<unsigned> dcapW{0};
@@ -558,6 +562,8 @@ static void reset_state(eqc_engine *e) {
     e->protG = 1; e->protEnv = -120; e->protHold = 0; e->prPk = 0; e->prN = 0; e->protDb.store(0.f);
     std::memset(e->soloZ, 0, sizeof(e->soloZ));
     if (!std::isfinite(e->gainNow)) e->gainNow = e->cur.gain;
+    std::memset(e->lmZ, 0, sizeof(e->lmZ)); e->lmPre = e->lmPost = 0; e->lmN = 0; e->lmPk = 0;
+    if (!std::isfinite(e->lmRatio)) e->lmRatio = 1;
     std::memset(e->cdly, 0, sizeof(e->cdly)); std::memset(e->chd, 0, sizeof(e->chd));
     e->lin.clear(); e->lin.k = e->linCur; std::memset(e->linDry, 0, sizeof(e->linDry));
     std::memset(e->dynSc, 0, sizeof(e->dynSc)); std::memset(e->dynZ, 0, sizeof(e->dynZ));
@@ -754,6 +760,7 @@ void eqc_set_bypass(eqc_engine *e, int b) { e->bypass = b ? 1 : 0; publish(e); }
 void eqc_set_input_trim(eqc_engine *e, double db) { if (e) { e->inTrim = std::fmax(-24, std::fmin(0, db)); publish(e); } }
 void eqc_set_advisor_preamp(eqc_engine *e, double db) { if (e) { e->advPre = std::fmax(-24, std::fmin(0, db)); publish(e); } }
 void eqc_set_bypass_matched(eqc_engine *e, int on) { if (e) e->bypassMatched.store(on ? 1 : 0); }
+double eqc_bypass_match_db(eqc_engine *e) { return e ? e->lmDb.load(std::memory_order_relaxed) : 0; }
 double eqc_band_freq(int b) { return (b >= 0 && b < EQC_BANDS) ? kFreqs[b] : 0; }
 unsigned long eqc_clip_count(eqc_engine *e) { return e->clips.load(std::memory_order_relaxed); }
 unsigned long eqc_hard_clips(eqc_engine *e) { return e->hard.load(std::memory_order_relaxed); }
@@ -963,6 +970,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double limFStep = 1.0 / (0.006 * e->fs);                   // ~6 ms
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
+    const double lmCoef = 1.0 - std::exp(-1.0 / (4.0 * e->fs));
     unsigned long clipped = 0, hard = 0;
     int bad = 0;
     double minLim = 1.0, compMin = 1.0;
@@ -1433,6 +1441,27 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->dcapOut[w] = (float)(0.5 * (ys[0] + ys[1]));
             e->dcapW.store(e->dcapW.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         }
+        for (int ch = 0; ch < 2; ch++) e->lmPk = std::fmax(e->lmPk, std::fabs(dr[ch]));
+        if (!p.bypass && e->mix >= 1) {
+            double a0 = 0, b0 = 0;
+            for (int ch = 0; ch < 2; ch++) {
+                double k = bq(p.kwHS, e->lmZ[0][1][ch], bq(p.kwHP, e->lmZ[0][0][ch], dr[ch])); a0 += k * k;
+                k = bq(p.kwHS, e->lmZ[1][1][ch], bq(p.kwHP, e->lmZ[1][0][ch], ys[ch])); b0 += k * k;
+            }
+            if (e->lmPre > 1e-9 || a0 > 1e-9) {   // nel silenzio non si impara niente
+                const double c = std::fmax(1.0 / (e->lmN + 1.0), lmCoef);
+                e->lmPre += (a0 - e->lmPre) * c; e->lmPost += (b0 - e->lmPost) * c;
+                if (e->lmN < (1L << 30)) e->lmN++;
+            }
+            e->lmHeld = false;
+        } else if (p.bypass && !e->lmHeld) {   // si entra nell'originale: il pareggio si decide qui e poi resta fermo
+            e->lmHeld = true;
+            const double g = std::fmax(1e-6, e->gainNow);
+            if (e->lmN > (long)(0.5 * e->fs) && e->lmPre > 1e-9) e->lmRatio = std::fmax(0.25, std::fmin(4.0, std::sqrt(e->lmPost / e->lmPre) / g));
+            else e->lmRatio = 1;
+        }
+        double bmMatch = e->lmRatio * e->gainNow;
+        if (bmMatch > 1) bmMatch = std::fmax(1.0, std::fmin(bmMatch, 0.999 / std::fmax(1e-3, e->lmPk)));   // se EQPec suona piu' forte: su, ma senza tagliare i picchi
         const double gNow = e->limGain * (lt == EQC_LIM_NIGHT ? e->nightGain : 1.0);
         if (e->limGain < 0.999) clipped++;
         if (gNow < minLim) minLim = gNow;
@@ -1441,7 +1470,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             double x = ys[ch];
             // clip vero solo oltre 0 dB di piu' di 0,005 dB (a soglia 0 dB il limitatore arriva a 1,0 con gli arrotondamenti)
             if (x > 1.0) { if (x > 1.0006) hard++; x = 1.0; } else if (x < -1.0) { if (x < -1.0006) hard++; x = -1.0; }
-            const double bm = e->bypassMatched.load(std::memory_order_relaxed) ? e->gainNow : 1.0;
+            const double bm = e->bypassMatched.load(std::memory_order_relaxed) ? bmMatch : 1.0;
             double o = (wet * x + (1 - wet) * dr[ch] * bm) * std::fmax(0.0, e->limFade);
             if (e->sFade < 1) o *= e->sFade;
             if (p.dBits && wet > 0 && std::isfinite(o)) {   // dithering TPDF (0.16.7: non in Bypass, dove i campioni passano intatti) (+ noise shaping) sulla griglia a 16 o 24 bit
@@ -1464,6 +1493,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         e->nanStage.store(bad, std::memory_order_relaxed);
         e->nanCount.fetch_add(1, std::memory_order_relaxed);
     }
+    e->lmDb.store((float)(20 * std::log10(std::fmax(1e-6, e->lmRatio * e->gainNow))), std::memory_order_relaxed);
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);
     if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);
     if (compMin < e->compMin.load(std::memory_order_relaxed)) e->compMin.store((float)compMin, std::memory_order_relaxed);
