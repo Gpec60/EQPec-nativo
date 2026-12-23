@@ -739,8 +739,9 @@ final class FrontPanel: FlippedView {
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
         on(head, mini, 180, 34, 72, 64)
-        on(head, kDisc, 262, 45, 38, 38); on(head, track, 316, 32, 540, 64)   // dall'inizio del disco: a sinistra del titolo
-        on(head, kPrev, 880, 43, 42, 42); on(head, kPlay, 933, 36, 56, 56); on(head, kNext, 1000, 43, 42, 42)   // simmetrici attorno al play
+        // 0.35.4 comandi a sinistra: in alto a destra il Mac ci mette sopra le notifiche
+        on(head, kDisc, 258, 45, 38, 38); on(head, kPrev, 304, 43, 42, 42); on(head, kPlay, 354, 36, 56, 56); on(head, kNext, 418, 43, 42, 42)
+        on(head, track, 480, 32, 562, 64)
     }
     override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(nil); window?.performDrag(with: e) }   // si sposta la finestra dal vetro
     override func scrollWheel(with e: NSEvent) {}
