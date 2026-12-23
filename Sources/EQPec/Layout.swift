@@ -136,7 +136,6 @@ extension AppController {
     /// ogni secondo circa: aggiorna le due schede nuove (solo quella che si vede)
     func layoutTick() {
         guard window.isVisible else { return }
-        if curTab == 8 { colorPanel.refresh(); dacGraphRefresh() }
         if curTab == 9 && NSEvent.pressedMouseButtons == 0 {
             let v: Double = d.bool(forKey: "timOn") ? d.double(forKey: "timScena") : 0
             sceneSlider.doubleValue = v; sceneValue.stringValue = String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")
@@ -159,9 +158,10 @@ extension AppController {
         tabSeg.selectedSegment = gi
         subSeg.isHidden = g.pages.count < 2
         subSeg.segmentCount = g.pages.count
-        for (i, p) in g.pages.enumerated() { subSeg.setLabel(p.0, forSegment: i); subSeg.setWidth(82, forSegment: i) }
+        let wide: CGFloat = Antichi.on ? 125 : 82
+        for (i, p) in g.pages.enumerated() { subSeg.setLabel(Antichi.page(p.0), forSegment: i); subSeg.setToolTip(Antichi.on ? Antichi.pageTips[p.0] : nil, forSegment: i); subSeg.setWidth(wide, forSegment: i) }
         subSeg.selectedSegment = g.pages.firstIndex { $0.1 == k } ?? 0
         d.set(k, forKey: "tabLast\(gi)")
-        subSeg.frame.size.width = CGFloat(g.pages.count) * 84 + 4
+        subSeg.frame.size.width = CGFloat(g.pages.count) * (wide + 2) + 4
     }
 }

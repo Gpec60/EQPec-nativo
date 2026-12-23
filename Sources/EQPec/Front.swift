@@ -314,6 +314,7 @@ struct FrontFn {
     }()
     /// solo nella pagina Pultec
     static let extra: [FrontFn] = [
+        FrontFn(key: "dacOs", title: "Campioni", lo: 0, hi: 3, step: 1, off: "del modello", tip: "Quante volte il DAC virtuale moltiplica i campioni prima di convertirli. I DAC NOS non lo fanno. Doppio clic: come il modello."),
         FrontFn(key: "pulLowBoost", title: "Bassi più", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: alza i bassi. Doppio clic: 0."),
         FrontFn(key: "pulLowAtten", title: "Bassi meno", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: abbassa i bassi. Doppio clic: 0."),
         FrontFn(key: "pulHighBoost", title: "Alti più", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: alza gli alti. Doppio clic: 0."),
@@ -428,6 +429,8 @@ enum Antichi {
         "Equalizzatore": ("Aristosseno", "Taranto. Diceva che la musica si giudica con l'orecchio, non solo con i numeri."),
         "Colore": ("Empedocle", "Agrigento. Tutto nasce mescolando quattro elementi."),
         "DAC": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
+        "Ascolto": ("Orfeo", "Tracia. Suonava e tutti si fermavano ad ascoltare."),
+        "Schermi": ("Platone", "Atene. Nella caverna si vedono le ombre sul muro."),
         "Verifica": ("Archimede", "Siracusa. Misurava tutto."),
         "Avanzate": ("Odisseo", "Itaca. L'uomo dai mille ingegni, passato anche dalla Sicilia."),
         "Originale": ("Parmenide", "Elea. L'essere che non cambia."),
@@ -438,9 +441,20 @@ enum Antichi {
         guard on, let x = a else { return "" }
         return "\n" + x.0 + ", " + x.1 + " "
     }
+    /// pagine dentro i tasti
+    static let pages: [String: String] = ["Bande": "Ipazia", "Filtri": "Socrate", "Distorsione": "Pirrone", "Prima/dopo": "Protagora",
+        "DSP": "Pirro", "Cuffia": "Alcmeone", "Casse": "Annibale", "Solo bande": "Leonida", "Pultec": "Alessandro", "Audio Mac": "Temistocle"]
+    static let pageTips: [String: String] = ["Bande": "Ipazia, Alessandria: studiò le curve.", "Filtri": "Socrate, Atene: fa domande, poi corregge.", "Distorsione": "Pirrone, Elide: dubita di tutto.",
+        "Prima/dopo": "Protagora, Abdera: su ogni cosa due discorsi opposti.", "DSP": "Pirro, re dell'Epiro: vince, ma a caro prezzo. Da usare poco.", "Cuffia": "Alcmeone, Crotone: medico, studiò i sensi.",
+        "Casse": "Annibale, Cartagine: fece passare gli elefanti sulle Alpi.", "Solo bande": "Leonida, Sparta: pochi contro tutti.", "Pultec": "Alessandro, Macedonia: taglia il nodo e conquista.",
+        "Audio Mac": "Temistocle, Atene: fece costruire il porto."]
+    static func page(_ p: String) -> String { on ? (pages[p].map { $0 + " · " + p } ?? p) : p }
     static let sub: [String: String] = ["Demiurgo": "gestisce tutto", "Tiranno": "anche doppio"]
     static let knobs: [String: (String, String)] = [
         "dac": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
+        "dacOs": ("Eudosso", "Cnido. Misurava le curve dividendole in pezzi sempre più piccoli."),
+        "advTone": ("Epicuro", "Samo. Il piacere, con misura."),
+        "volume": ("Pericle", "Atene. Condottiero, famoso per la voce."),
         "dacFilter": ("Zenone", "Elea. Divideva il movimento in istanti sempre più piccoli, come il campionamento."),
         "harmAmount": ("Pitagora", "Crotone. Legò i suoni ai rapporti fra numeri."),
         "timAttacco": ("Ippaso", "Metaponto. Gli attribuiscono esperimenti con dischi di bronzo percossi."),
@@ -777,10 +791,13 @@ extension AppController {
     }
     func namesShow() {
         let f = frontPanel
-        for k in f.groups + [f.keyOrig, f.keyAll, f.keyTir] { k.needsDisplay = true }
+        for k in f.groups + [f.keyOrig, f.keyAll, f.keyTir, f.keyScr] { k.needsDisplay = true }
         for (k, tip) in zip(f.groups, f.groupTips) { k.toolTip = tip + Antichi.tip(Antichi.keys[k.title]) }
-        for k in f.knobs + colorePage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
+        for k in f.knobs + colorePage.knobs + dacPage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
+        f.keyScr.toolTip = "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra" + Antichi.tip(Antichi.keys["Schermi"])
+        f.keyOrig.toolTip = "Ascolta il brano senza EQPec, allo stesso volume" + Antichi.tip(Antichi.keys["Originale"])
         f.needsDisplay = true
+        syncTabs(curTab)
         sup.nameTitle()
     }
     /// 0.26.1 clic sul genere: decide lui, oppure un genere scelto da te
@@ -869,6 +886,7 @@ extension AppController {
     }
     func frontKnobReset(_ kn: FrontKnob) {
         let k = kn.fn
+        if k == "dacOs" { DACPanel.shared.chooseOs(0); frontRefresh(); return }
         if k == "dac" || k == "dacFilter" || k == "volume" { return }
         frontSet(k, 0); frontRefresh()
     }
@@ -882,6 +900,15 @@ extension AppController {
             let to = max(0, min(DACHint.filters.count - 1, now + (frontAcc > 0 ? 1 : -1)))
             frontAcc = 0
             if to != now { DACPanel.shared.chooseFilter(DACHint.filters[to].id); frontRefresh() }
+            return
+        }
+        if x.key == "dacOs" {
+            if frontKey != x.key { frontKey = x.key; frontAcc = 0 }
+            frontAcc += dv
+            guard abs(frontAcc) >= 0.2 else { return }
+            let now = d.integer(forKey: "dacOs"), to = max(0, min(3, now + (frontAcc > 0 ? 1 : -1)))
+            frontAcc = 0
+            if to != now { DACPanel.shared.chooseOs(to); frontRefresh() }
             return
         }
         if x.key != "dac" { frontTurn(x.key, dv, x.lo, x.hi, x.step) { self.frontSet(x.key, $0) }; return }
@@ -914,6 +941,12 @@ extension AppController {
             let i = DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0
             k.frac = Double(i) / Double(DACHint.filters.count - 1)
             k.text = DACPanel.shared.dacOn ? (DACPanel.shared.filterAuto ? "lui: " : "") + DACHint.filters[i].name : "DAC spento"
+            return
+        }
+        if x.key == "dacOs" {
+            let i = max(0, min(3, d.integer(forKey: "dacOs")))
+            k.frac = Double(i) / 3
+            k.text = d.integer(forKey: "dacFilter") == 6 ? "non serve (NOS)" : ["del modello", "×4", "×8", "×16"][i]
             return
         }
         let v = frontValue(x.key)
@@ -1030,7 +1063,8 @@ extension AppController {
         if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }
         dacNotice()
         coloreRefresh()
-        f.mini.isHidden = curTab != 11   // dove la manopola grande non c'e'
+        dacPageRefresh()
+        f.mini.isHidden = curTab != 11 && curTab != 8   // dove la manopola grande non c'e'
         if f.mini.value != cur.level { f.mini.value = cur.level }
         f.keyScr.on = screensOn && curTab == 7
         demiurgoShow()

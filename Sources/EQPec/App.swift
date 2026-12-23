@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.29.0"
+let appVersion = "0.30.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -264,6 +264,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supFilterCap: Double { 12.0 * supBoostScale }
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
+    let dacPage = DacPage(frame: .zero)   // 0.30.0
+    var dacPgKey = "", dacPgBusy = false, dacPgName = "", dacPgOldName = ""
+    var dacPgRep: eqc_dac_report? = nil, dacPgOld: eqc_dac_report? = nil
     var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
     lazy var supButton: NSButton = textButton("Supervisore: spento", Theme.dim, self, #selector(showSupervisor))
     let dspOffButton = NSButton(title: "Spegni tutte", target: nil, action: nil)
@@ -2400,7 +2403,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
-        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 11; colorePage.isHidden = k != 11; pultecPanel.isHidden = k != 12; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 8 || k == 11; colorePage.isHidden = k != 11; dacPage.isHidden = k != 8; pultecPanel.isHidden = k != 12; colorPanel.isHidden = true; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -4100,6 +4103,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(hpLabel, 832, 629, 240, 14)
 
         buildColore(in: root, W, H)
+        buildDacPage(in: root, W, H)
         buildFront(in: root, W, H)
         refreshPower()
     }
