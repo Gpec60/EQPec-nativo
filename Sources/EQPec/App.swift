@@ -3703,10 +3703,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
-        let ah = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
-        ah.target = self; ah.state = airHP ? .on : .off
-        let hm = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
-        hm.target = self; hm.state = hpMute ? .on : .off
+        let hpAir = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
+        hpAir.target = self; hpAir.state = airHP ? .on : .off
+        let hpOff = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
+        hpOff.target = self; hpOff.state = hpMute ? .on : .off
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
         au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
         au.addItem(.separator())
