@@ -131,6 +131,10 @@ extension AppController {
         if sup.on { sup.setMaster(false); supSwitched(false) }
         if let e = b["cur"] as? Data, var s = try? JSONDecoder().decode(Setup.self, from: e) {
             s.profile = cur.profile; s.gains = cur.gains   // la cuffia e le bande restano quelle di adesso
+            // 0.36.2 anche tutto quello che le fa suonare cosi': scala e larghezza delle bande, quanto vale il profilo, punti e filtri miei
+            s.dsp.barkOn = cur.dsp.barkOn; s.dsp.profAmount = cur.dsp.profAmount
+            s.bandQ = cur.bandQ; s.qIndex = cur.qIndex; s.layout = cur.layout
+            s.points = cur.points; s.filters = cur.filters; s.name = cur.name
             cur = s
         }
         for s in Supervisor.scenarios { if let m = b["mode_" + s] as? Int, let v = SupMode(rawValue: m) { sup.setMode(s, v) } }

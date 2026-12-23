@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.1"
+let appVersion = "0.36.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1072,8 +1072,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func refreshHPLabel() {
         let mine = MyHeadphones.names()
         let isMine = mine.contains(cur.profile.name)
-        hpLabel.stringValue = (cur.profile.filters.isEmpty ? "Nessun profilo cuffia" : "Cuffia: \(cur.profile.name)\(isMine ? " (mio)" : "")")
-            + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
+        let pct = Int((cur.dsp.profAmount * 100).rounded())
+        var who = "Nessun profilo cuffia"
+        if !cur.profile.filters.isEmpty {
+            who = "Cuffia: " + cur.profile.name
+            if isMine { who += " (mio)" }
+            if pct < 99 { who += " al \(pct)%" }   // 0.36.2 se non lavora per intero si deve vedere
+        }
+        hpLabel.stringValue = who + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
         hpLabel.toolTip = hpLabel.stringValue
         airItem?.state = airHP ? .on : .off
     }
