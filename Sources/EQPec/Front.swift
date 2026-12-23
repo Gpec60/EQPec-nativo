@@ -633,7 +633,7 @@ final class FrontPanel: FlippedView {
         for (k, x) in zip(knobs, [CGFloat(132), 272, 828, 968]) { put(k, x - 66, 470, 132, 150) }
         put(dial, 450, 446, 200, 192)
         outText.right = true; outText.bigColor = Front.amber
-        put(outText, 312, 528, 132, 44); put(genre, 656, 528, 108, 44)
+        outText.smallColor = Front.amber; put(outText, 304, 528, 140, 44); put(genre, 656, 528, 108, 44)
         diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
         diary.toolTip = "Diario del suono: cosa suonava e cosa ha fatto EQPec"
         genre.toolTip = "Il genere deciso dal Supervisore. Clic: scegli un genere o lascia decidere a lui."
@@ -962,14 +962,15 @@ extension AppController {
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
-        // solo quando EQPec toglie volume da solo: quanto, e chi
-        let parts: [(Double, String)] = [(limRed, "limitatore"), (-eqc_protect_db(audio.dsp), "anti-distorsione"), (-eqc_headroom_db(audio.dsp), "tetto volume")]
-        let who = parts.max { $0.0 < $1.0 }
-        let cut: Double = cur.level + lastPre - (dial.live ?? cur.level + lastPre)
-        if !powered || bypass { f.outText.big = powered ? "originale" : "spento"; f.outText.small = "" }
-        else if cut > 0.25 { f.outText.big = "−" + Front.num(cut) + " dB"; f.outText.small = "tolti: " + (who?.1 ?? "") }
-        else { f.outText.big = ""; f.outText.small = "" }
-        f.outText.toolTip = cut > 0.25 ? "EQPec sta abbassando il volume da solo, per non distorcere. Se succede spesso, abbassa un po' il Livello." : nil
+        // 0.26.5 la stessa riga arancione che sta sotto la manopola nelle altre pagine: quanto esce, e chi toglie
+        if !powered || bypass { f.outText.big = powered ? "originale" : "spento"; f.outText.small = ""; f.outText.toolTip = nil }
+        else {
+            showLevelTotal()
+            let bits = levelTotal.stringValue.components(separatedBy: " · ")
+            f.outText.big = bits[0]
+            f.outText.small = bits.dropFirst().joined(separator: " · ")
+            if f.outText.toolTip != levelTotal.toolTip { f.outText.toolTip = levelTotal.toolTip }
+        }
         // Supervisore
         var g = "Supervisore", s = "spento", tip = "Il Supervisore è spento: le regolazioni restano come le hai messe tu. Clic: scegli un genere o lascia decidere a lui."
         let gp = d.integer(forKey: "genrePreset") - 1
