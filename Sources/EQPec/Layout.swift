@@ -31,22 +31,25 @@ struct DACModel {
 }
 
 struct TabGroup { let title: String; let width: CGFloat; let pages: [(String, Int)] }
-/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Distorsione, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac
+/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Distorsione, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac, 11 Colore, 12 Pultec
 let tabGroups: [TabGroup] = [
-    TabGroup(title: "Ascolto", width: 115, pages: [("Ascolto", 7)]),
-    TabGroup(title: "Equalizzatore", width: 135, pages: [("Bande", 0), ("Filtri", 2)]),
-    TabGroup(title: "DAC", width: 95, pages: [("DAC", 8)]),
-    TabGroup(title: "Verifica", width: 107, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
-    TabGroup(title: "Avanzate", width: 107, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Audio Mac", 10)])]
+    TabGroup(title: "Ascolto", width: 92, pages: [("Ascolto", 7)]),
+    TabGroup(title: "Equalizzatore", width: 118, pages: [("Bande", 0), ("Filtri", 2)]),
+    TabGroup(title: "Colore", width: 84, pages: [("Colore", 11)]),
+    TabGroup(title: "DAC", width: 70, pages: [("DAC", 8)]),
+    TabGroup(title: "Verifica", width: 88, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
+    TabGroup(title: "Avanzate", width: 96, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Pultec", 12), ("Audio Mac", 10)])]
 
-/// Scheda DAC e colore: i DAC famosi in primo piano, sotto il colore (armoniche, nastro, palette, timbro)
+/// Pagina DAC: i DAC famosi, il filtro e i grafici
 final class ColorPanel: FlippedView {
     private let pop = NSPopUpButton(frame: .zero, pullsDown: false)
     private let osPop = NSPopUpButton(frame: .zero, pullsDown: false)
     private let onBox = NSButton(checkboxWithTitle: "DAC acceso", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: ""), numbers = label("", 12, Theme.ink), source = label("", 10, Theme.dim)
-    private var rows: [NSTextField] = []
-    private let rowTabs: [(String, Int)] = [("Armoniche", 1), ("Nastro, Pultec, Baxandall", 2), ("Palette", 3), ("Timbro (Attacco, Scena)", 0)]
+    private let filtPop = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// 0.24.0 grafici: il DAC di adesso e quello di prima
+    let resp = ColorCurveView(), impulse = ImpulseView(), legend = label("", 11, Theme.dim)
+    var graphKey = "", nowName = "", oldName = "", nowResp: [Double] = [], oldResp: [Double] = []
     var onOpen: ((Int) -> Void)?
 
     func build() {
@@ -78,15 +81,16 @@ final class ColorPanel: FlippedView {
             let b = NSButton(title: t, target: self, action: #selector(open(_:))); b.tag = tab
             b.bezelStyle = .rounded; b.font = Theme.font(12, .regular); put(b, CGFloat(i) * 200, 204, 192, 28)
         }
-        head("Colore", 256)
-        for (i, (t, tab)) in rowTabs.enumerated() {
-            let y = 280 + CGFloat(i) * 32
-            put(label(t, 12, Theme.ink), 4, y + 4, 180, 17)
-            let v = label("", 12, Theme.dim); v.lineBreakMode = .byTruncatingTail
-            put(v, 190, y + 4, 460, 17); rows.append(v)
-            let b = NSButton(title: "Regola…", target: self, action: #selector(open(_:))); b.tag = tab
-            b.bezelStyle = .rounded; b.font = Theme.font(11, .regular); put(b, 664, y - 1, 96, 26)
-        }
+        filtPop.addItems(withTitles: DACHint.filters.map { "Filtro: " + $0.name })
+        filtPop.target = self; filtPop.action = #selector(filtPicked); filtPop.font = Theme.font(12, .regular)
+        put(filtPop, 448, 205, 184, 26)
+        resp.freqs = (0...120).map { 1000 * pow(21.5, Double($0) / 120) }   // da 1 a 21,5 kHz: sotto non cambia niente
+        resp.marks = [(1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")]
+        resp.auto = false; resp.topDb = 3; resp.floorDb = 9; resp.title = "Gli alti, in dB"
+        resp.toolTip = "Quanto il DAC scelto abbassa gli alti (0 = come a 1 kHz)"
+        impulse.toolTip = "Che cosa fa il filtro del DAC attorno a un colpo secco: le onde prima del colpo sono il pre-eco. Meno onde prima, attacco più netto."
+        put(resp, 0, 250, 378, 206); put(impulse, 390, 250, 378, 206)
+        legend.lineBreakMode = .byTruncatingTail; put(legend, 4, 462, 760, 16)
         refresh()
     }
     func refresh() {
@@ -110,27 +114,10 @@ final class ColorPanel: FlippedView {
             set(numbers, ""); set(source, "")
         }
         source.toolTip = source.stringValue
-        func n(_ v: Double) -> String { String(format: "%+.1f", v).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
-        func u(_ v: Double) -> String { String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") }
-        let ht = d.integer(forKey: "harmType"), ha = d.double(forKey: "harmAmount")
-        var ana: [String] = []
-        if d.bool(forKey: "tapeOn") { ana.append("nastro \(u(d.double(forKey: "tapeDrive")))") }
-        if ["pulLowBoost", "pulLowAtten", "pulHighBoost", "pulHighAtten"].contains(where: { d.double(forKey: $0) > 0.05 }) { ana.append("Pultec") }
-        if abs(d.double(forKey: "baxBass")) > 0.05 || abs(d.double(forKey: "baxTreble")) > 0.05 { ana.append("Baxandall") }
-        let pal: [String] = ["22 Hz", "120 Hz", "500 Hz", "2,5 kHz", "6 kHz", "18 kHz"].enumerated().compactMap { (k: Int, t: String) -> String? in
-            let v = d.double(forKey: "pal\(k)"); return abs(v) >= 0.05 ? t + " " + n(v) : nil }
-        var tim: [String] = []
-        if d.bool(forKey: "timOn") {
-            for (t, k) in [("Colore", "timColore"), ("Attacco", "timAttacco"), ("Aria", "timAria"), ("Scena", "timScena")] where d.double(forKey: k) > 0.05 { tim.append(t + " " + u(d.double(forKey: k))) }
-        }
-        var h = "spente"
-        if ht > 0 && ha > 0.05 { h = ["", "pari", "dispari", "miste"][min(3, ht)] + ", quantità " + u(ha) }
-        let v1: String = ana.isEmpty ? "spenti" : ana.joined(separator: ", ")
-        let v2: String = pal.isEmpty ? "tutto a zero" : pal.joined(separator: ", ")
-        let v3: String = tim.isEmpty ? "spento" : tim.joined(separator: ", ")
-        let vals: [String] = [h, v1, v2, v3]
-        for (k, v) in vals.enumerated() where k < rows.count { set(rows[k], v) }
+        filtPop.selectItem(at: DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0)
+        filtPop.isEnabled = p.dacOn
     }
+    @objc private func filtPicked() { DACPanel.shared.chooseFilter(DACHint.filters[max(0, filtPop.indexOfSelectedItem)].id); refresh() }
     @objc private func picked() { DACPanel.shared.choose(pop.indexOfSelectedItem); refresh() }
     @objc private func osPicked() { DACPanel.shared.chooseOs(osPop.indexOfSelectedItem); refresh() }
     @objc private func toggled() { DACPanel.shared.chooseOn(onBox.state == .on); refresh() }
@@ -141,7 +128,7 @@ extension AppController {
     /// ogni secondo circa: aggiorna le due schede nuove (solo quella che si vede)
     func layoutTick() {
         guard window.isVisible else { return }
-        if curTab == 8 { colorPanel.refresh() }
+        if curTab == 8 { colorPanel.refresh(); dacGraphRefresh() }
         if curTab == 9 && NSEvent.pressedMouseButtons == 0 {
             let v: Double = d.bool(forKey: "timOn") ? d.double(forKey: "timScena") : 0
             sceneSlider.doubleValue = v; sceneValue.stringValue = String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")

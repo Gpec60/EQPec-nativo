@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.23.2"
+let appVersion = "0.24.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -181,6 +181,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let frontPanel = FrontPanel(frame: .zero)   // 0.22.0 la scheda Ascolto
     var frontAcc = 0.0, frontKey = ""
     weak var pageView: NSView?
+    let colorePage = ColorePage(frame: .zero), colorProbe = ColorProbe()   // 0.24.0
+    let pultecPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    var pultecKnobs: [FrontKnob] = []
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
     var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
     let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
@@ -450,7 +453,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
             analysisPanel.setTests(hidden: false)
             // 0.20.0 tutte le schede: niente deve coprire altro (i -1/+1 dB restavano visibili fuori dalle Bande)
-            for k in 0..<11 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            for k in 0..<13 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
             showTab(6)
             // 0.18.3 Diario del suono con dati finti
             let t0 = Date().addingTimeInterval(-290)
@@ -2391,7 +2394,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
-        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 11; colorePage.isHidden = k != 11; pultecPanel.isHidden = k != 12; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -3823,6 +3826,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loginCheck.font = Theme.font(12, .regular)
         put(loginCheck, 160, 261, 220, 20, in: sysPanel)
         put(sysPanel, 32, 138, 768, 480)
+        put(pultecPanel, 32, 138, 768, 480)
 
         // curva e spettro
         put(graph, 32, 128, 768, 260)   // 0.20.0 piu' alto di 38
@@ -4003,7 +4007,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.flash(on ? "Livello adattato da solo: se il limitatore schiaccia o l'uscita taglia, EQPec abbassa il Livello" : "Livello: lo decidi tu")
         }
         put(analysisPanel, 32, 138, 768, 480)
-        showTab(max(0, min(10, savedTab)))
+        showTab(max(0, min(12, savedTab)))
 
         // livello
         section("Livello", 830, 110)
@@ -4081,6 +4085,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         hpLabel.lineBreakMode = .byTruncatingTail
         put(hpLabel, 832, 629, 240, 14)
 
+        buildColore(in: root, W, H)
         buildFront(in: root, W, H)
         refreshPower()
     }

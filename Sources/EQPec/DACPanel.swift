@@ -210,14 +210,13 @@ final class DACPanel: NSObject, NSWindowDelegate {
         let o = d.integer(forKey: "dacOs"); if o > 0 && s.filter != 6 { s.os = o == 1 ? 4 : o == 2 ? 8 : 16 }
         return s
     }
-    private func apply() {
-        guard let e = engine else { return }
-        var s = dacSetting()
-        eqc_set_dac(e, &s)
+    func timbreSetting() -> eqc_timbre {
         var t = eqc_timbre()
         t.on = d.bool(forKey: "timOn") ? 1 : 0
         t.colore = num("timColore"); t.attacco = num("timAttacco"); t.aria = num("timAria"); t.scena = num("timScena")
-        eqc_set_timbre(e, &t)
+        return t
+    }
+    func analogSetting() -> eqc_analog {
         var a = eqc_analog()
         a.on = 1
         a.harm_type = int("harmType"); a.harm_order = int("harmOrder") + 2; a.harm_amount = num("harmAmount")
@@ -228,6 +227,15 @@ final class DACPanel: NSObject, NSWindowDelegate {
         a.pul_atten_f = int("pulAttenF"); a.pul_high_atten = num("pulHighAtten")
         a.tape_on = d.bool(forKey: "tapeOn") ? 1 : 0; a.tape_drive = num("tapeDrive"); a.tape_speed = int("tapeSpeed")
         a.palette = (num("pal0"), num("pal1"), num("pal2"), num("pal3"), num("pal4"), num("pal5"))
+        return a
+    }
+    private func apply() {
+        guard let e = engine else { return }
+        var s = dacSetting()
+        eqc_set_dac(e, &s)
+        var t = timbreSetting()
+        eqc_set_timbre(e, &t)
+        var a = analogSetting()
         eqc_set_analog(e, &a)
         eqc_set_bypass_matched(e, d.bool(forKey: "bypassMatched2") ? 1 : 0)
         onApply?()   // 0.16.3 la curva principale mostra anche la forma del DAC

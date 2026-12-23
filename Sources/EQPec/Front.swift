@@ -311,7 +311,14 @@ struct FrontFn {
         add("volume", "Volume", 0, 1, 0.01, "muto", "Il volume del Mac.")
         return a
     }()
-    static func of(_ k: String) -> FrontFn { all.first { $0.key == k } ?? all[0] }
+    /// solo nella pagina Pultec
+    static let extra: [FrontFn] = [
+        FrontFn(key: "pulLowBoost", title: "Bassi più", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: alza i bassi. Doppio clic: 0."),
+        FrontFn(key: "pulLowAtten", title: "Bassi meno", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: abbassa i bassi. Doppio clic: 0."),
+        FrontFn(key: "pulHighBoost", title: "Alti più", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: alza gli alti. Doppio clic: 0."),
+        FrontFn(key: "pulHighBw", title: "Larghezza", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: quanto è larga la zona di Alti più."),
+        FrontFn(key: "pulHighAtten", title: "Alti meno", lo: 0, hi: 10, step: 0.5, off: "0", tip: "Pultec: abbassa gli alti. Doppio clic: 0.")]
+    static func of(_ k: String) -> FrontFn { (all + extra).first { $0.key == k } ?? all[0] }
 }
 
 /// Manopola piccola in metallo: si trascina su e giu', si gira con due dita, doppio clic = valore di partenza
@@ -321,8 +328,10 @@ final class FrontKnob: FlippedView {
     var fn = ""
     var onName: (() -> Void)?
     var lit = false { didSet { if lit != oldValue { needsDisplay = true } } }   // appena cambiata
+    var fixed = false                                                            // funzione fissa (pagina Colore)
+    var active = false { didSet { if active != oldValue { needsDisplay = true } } }   // diversa da zero: valore in blu
     func assign(_ f: FrontFn) {
-        fn = f.key; name = f.title; toolTip = f.tip + " Clic sul nome, o tasto destro: scegli un'altra funzione."
+        fn = f.key; name = f.title; toolTip = f.tip + (fixed ? "" : " Clic sul nome, o tasto destro: scegli un'altra funzione.")
         setAccessibilityLabel(f.title); needsDisplay = true
     }
     var frac = 0.0 { didSet { if abs(frac - oldValue) > 0.0005 { needsDisplay = true } } }
@@ -373,7 +382,7 @@ final class FrontKnob: FlippedView {
         func at(_ a: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(a)), y: c.y + rad * CGFloat(sin(a))) }
         Front.text(name.uppercased(), c.x, 9, Front.engraved(12.5), Front.ivory, kern: 2)
         let tr = NSBezierPath(); tr.move(to: NSPoint(x: c.x - 3.5, y: 19)); tr.line(to: NSPoint(x: c.x + 3.5, y: 19)); tr.line(to: NSPoint(x: c.x, y: 23)); tr.close()
-        Front.dim.withAlphaComponent(0.7).setFill(); tr.fill()   // qui si apre l'elenco delle funzioni
+        Front.dim.withAlphaComponent(fixed ? 0 : 0.7).setFill(); tr.fill()   // qui si apre l'elenco delle funzioni
         for i in 0..<11 {
             let a = (135 + 27 * Double(i)) * Double.pi / 180
             let p = NSBezierPath(); p.move(to: at(a, r + 8)); p.line(to: at(a, r + 12)); p.lineWidth = 0.9
@@ -385,10 +394,10 @@ final class FrontKnob: FlippedView {
         let d = at((135 + 270 * max(0, min(1, frac))) * Double.pi / 180, 22)
         Front.ivory.withAlphaComponent(0.22).setFill(); NSBezierPath(ovalIn: NSRect(x: d.x - 4, y: d.y - 4, width: 8, height: 8)).fill()
         Front.ivory.setFill(); NSBezierPath(ovalIn: NSRect(x: d.x - 2.3, y: d.y - 2.3, width: 4.6, height: 4.6)).fill()
-        Front.text(text, c.x, 134, Theme.font(12.5, lit ? .medium : .regular), lit ? Front.blue : Front.dim, maxWidth: bounds.width)
+        Front.text(text, c.x, 134, Theme.font(12.5, lit ? .medium : .regular), lit || active ? Front.blue : Front.dim, maxWidth: bounds.width)
     }
     override func mouseDown(with e: NSEvent) {
-        onText = convert(e.locationInWindow, from: nil).y < 26
+        onText = !fixed && convert(e.locationInWindow, from: nil).y < 26
         if onText { onName?(); return }
         if e.clickCount == 2, let f = onReset { f(); return }
         turning = true; moved = 0; lastY = e.locationInWindow.y
@@ -589,11 +598,11 @@ final class PageBack: FlippedView {
 final class FrontPanel: FlippedView {
     let left = NeedleMeter("Sinistro"), right = NeedleMeter("Destro"), curve = FrontCurve(), dial = DialView()
     let knobs = [FrontKnob(), FrontKnob(), FrontKnob(), FrontKnob()]
-    let outText = FrontText(), genre = FrontText()
+    let outText = FrontText(), genre = FrontText(), diary = FrontText()
     /// 0.23.0 testata (player) e tasti: gli stessi su tutte le pagine
     let head = FlippedView(frame: NSRect(x: 250, y: 30, width: 794, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
-    let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("DAC", tip: "DAC famosi, armoniche, nastro"),
-                              FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, audio del Mac")]
+    let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("Colore", tip: "Palette, toni, armoniche, nastro, scena"), FrontKey("DAC", tip: "DAC famosi, filtro e grafici"),
+                              FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
     let keyOrig = FrontKey("Originale", tip: "Ascolta il brano senza EQPec, allo stesso volume"), keyOn = FrontKey("Acceso", tip: "Accende o spegne EQPec")
@@ -613,11 +622,13 @@ final class FrontPanel: FlippedView {
         put(dial, 450, 446, 200, 192)
         outText.right = true; outText.bigColor = Front.amber
         put(outText, 312, 528, 132, 44); put(genre, 656, 528, 108, 44)
+        diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
+        diary.toolTip = "Diario del suono: cosa suonava e cosa ha fatto EQPec"
         genre.toolTip = "Il genere deciso dal Supervisore. Clic: apre il Supervisore."
         func on(_ host: NSView, _ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x - host.frame.minX, y: y - host.frame.minY, width: w, height: h); host.addSubview(v) }
         for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
-        for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 4 }
+        for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 5 }
         on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 115, 41); on(bar, keyOn, 927, 648, 115, 41)
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
@@ -655,6 +666,7 @@ extension AppController {
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.showSupervisor() }
+        f.diary.onClick = { [weak self] in self?.showDiary() }
         f.dial.toolTip = dial.toolTip
         f.dial.onChange = { [weak self] v in guard let self = self else { return }; self.dial.value = v; self.dial.onChange?(v) }
         var saved: [String] = (d.array(forKey: "frontKnobs") as? [String]) ?? FrontFn.start
@@ -662,9 +674,7 @@ extension AppController {
         for (i, k) in f.knobs.enumerated() {
             k.assign(FrontFn.of(saved[i]))
             k.onName = { [weak self] in self?.frontFnMenu(i) }
-            k.onClick = { [weak self] in self?.frontKnobClick(i) }
-            k.onTurn = { [weak self] dv in self?.frontKnobTurn(i, dv) }
-            k.onReset = { [weak self] in self?.frontKnobReset(i) }
+            wire(k)
         }
         f.isHidden = curTab != 7
         frontRefresh()
@@ -688,16 +698,16 @@ extension AppController {
         d.set(ks.map { $0.fn }, forKey: "frontKnobs")
         frontRefresh()   // cambia solo cosa comanda la manopola: il suono resta com'e'
     }
-    func frontKnobClick(_ i: Int) {
-        let k = frontPanel.knobs[i].fn
-        if k == "dac" { frontDACMenu(i) }
+    func frontKnobClick(_ kn: FrontKnob) {
+        let k = kn.fn
+        if k == "dac" { frontDACMenu(kn) }
         if k == "dacFilter" {
             let m = NSMenu(), now = d.integer(forKey: "dacFilter")
             for x in DACHint.filters {
                 let it = NSMenuItem(title: x.name + ": " + x.what, action: #selector(filterPicked(_:)), keyEquivalent: "")
                 it.target = self; it.tag = x.id; it.state = x.id == now ? .on : .off; m.addItem(it)
             }
-            m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
+            m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: kn)
         }
         guard k == "harmAmount" else { return }
         let m = NSMenu(), now = d.integer(forKey: "harmType")
@@ -705,7 +715,7 @@ extension AppController {
             let it = NSMenuItem(title: t, action: #selector(harmTypePicked(_:)), keyEquivalent: "")
             it.target = self; it.tag = n; it.state = n == now ? .on : .off; m.addItem(it)
         }
-        m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
+        m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: kn)
     }
     @objc func filterPicked(_ it: NSMenuItem) { DACPanel.shared.chooseFilter(it.tag); frontRefresh() }
     @objc func harmTypePicked(_ it: NSMenuItem) { DACPanel.shared.chooseHarmType(it.tag); frontRefresh() }
@@ -753,13 +763,13 @@ extension AppController {
             self.diaryEvent("DAC: " + was + " → " + now + ". " + what, who: "DAC")
         }
     }
-    func frontKnobReset(_ i: Int) {
-        let k = frontPanel.knobs[i].fn
+    func frontKnobReset(_ kn: FrontKnob) {
+        let k = kn.fn
         if k == "dac" || k == "dacFilter" || k == "volume" { return }
         frontSet(k, 0); frontRefresh()
     }
-    func frontKnobTurn(_ i: Int, _ dv: Double) {
-        let x = FrontFn.of(frontPanel.knobs[i].fn)
+    func frontKnobTurn(_ kn: FrontKnob, _ dv: Double) {
+        let x = FrontFn.of(kn.fn)
         if x.key == "dacFilter" {
             if frontKey != x.key { frontKey = x.key; frontAcc = 0 }
             frontAcc += dv
@@ -813,6 +823,7 @@ extension AppController {
             t = kinds[max(0, min(3, d.integer(forKey: "harmType")))] + t
         } else if x.lo < 0 { t = (v > 0 ? "+" : "") + t + " dB" }
         k.text = t
+        k.active = k.fixed && t != x.off
     }
     /// valore di una manopola piccola come si vede: a zero se la sua funzione e' spenta
     func frontValue(_ key: String) -> Double {
@@ -835,14 +846,14 @@ extension AppController {
     }
     /// il Consigliere ripensa ai filtri fra pochi secondi (tono cambiato a mano)
     func advRethink() { advLockTargets = nil; advLockAt = Date(timeIntervalSinceNow: -22) }
-    func frontDACMenu(_ i: Int) {
+    func frontDACMenu(_ kn: FrontKnob) {
         let m = NSMenu(), now = d.integer(forKey: "dacType")
         for (i, t) in DACPanel.typeTitles.enumerated() {
             let it = NSMenuItem(title: t, action: #selector(frontDACPicked(_:)), keyEquivalent: "")
             it.target = self; it.tag = i; it.state = i == now ? .on : .off
             m.addItem(it)
         }
-        m.popUp(positioning: m.item(withTag: now), at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
+        m.popUp(positioning: m.item(withTag: now), at: NSPoint(x: 10, y: 60), in: kn)
     }
     @objc func frontDACPicked(_ i: NSMenuItem) { DACPanel.shared.choose(i.tag); frontRefresh() }
 
@@ -890,6 +901,7 @@ extension AppController {
         let col = c == Theme.red ? Front.red : c == Theme.amber ? Front.amber : Front.dim
         if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }
         dacNotice()
+        coloreRefresh()
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
@@ -914,6 +926,10 @@ extension AppController {
             if left > 0 && audio.running && !bypass { s = "decide fra \(left) s" }
         }
         f.genre.big = g; f.genre.small = s
+        let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
+        var on: [String] = cur.dsp.onNames
+        if loudOn { on.append("Loudness automatico") }
+        tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
         for k in f.knobs { frontShow(k) }
     }
