@@ -10,6 +10,7 @@ enum SupMode: Int { case off = 0, auto = 1, dose = 2, fixed = 3 }
 
 /// cosa mette il Supervisore per un genere (valori piccoli: colore, non effetto)
 struct SupPlan {
+    var dac = "Chord DAVE"                     // 0.26.0 il DAC famoso da mettere (inizio del nome)
     var dacOn = true, dacFilter = 1, dacAfilter = 1, dacStage = 0, dacChar = 0
     var harmType = 0, harmAmount = 0.0, harmBand = 0
     var tapeOn = false, tapeDrive = 0.0, tapeSpeed = 1
@@ -55,42 +56,50 @@ final class Supervisor: NSObject, NSWindowDelegate {
         var p = SupPlan()
         switch sc {
         case 1:   // Rock
+            p.dac = "McIntosh DS200"
             p.dacFilter = 4; p.dacChar = 2; p.harmType = 2; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.8; p.tapeSpeed = 0; p.colore = 0.3; p.aria = 0.5; p.scena = 1.0
             p.dacStage = 1; p.dacShape = 2; p.pulLowF = 2; p.pulLowBoost = 1.5; p.pulLowAtten = 1.0
             p.attacco = 0.3
             p.why = "rock: attacchi netti (fase minima, op-amp, presenza, Attacco), un filo di grinta sui medi, nastro leggero"
         case 2:   // Pop
+            p.dac = "Chord Mojo 2"
             p.colore = 0.3; p.aria = 0.8; p.scena = 1.0
             p.dacShape = 3; p.baxTreble = 0.5
             p.attacco = 0.3
             p.why = "pop: DAC pulito, un filo di attacco"
         case 3:   // Metal
+            p.dac = "McIntosh DS200"
             p.dacFilter = 4; p.dacChar = 3; p.colore = 0; p.aria = 0.3; p.scena = 0.8
             p.dacConv = 3; p.baxTreble = -0.5
             p.why = "metal: già denso e duro, DAC morbido, niente armoniche né nastro"
         case 4:   // Hip-hop / R&B
+            p.dac = "iFi nano iDSD Black Label"
             p.dacFilter = 4; p.harmType = 1; p.harmAmount = 0.8; p.harmBand = 1; p.colore = 0.3; p.aria = 0.5
             p.dacStage = 4; p.harmAmount = 0.5; p.pulLowF = 1; p.pulLowBoost = 2.0; p.pulLowAtten = 1.0
             p.attacco = 0.3
             p.why = "hip-hop: bassi densi (trasformatore), cassa più netta (Attacco) e un po' di armoniche pari sotto 250 Hz"
         case 5:   // Elettronica
+            p.dac = "Chord Hugo 2"
             p.dacFilter = 2; p.dacAfilter = 2; p.colore = 0; p.aria = 0.8; p.scena = 1.5
             p.dacShape = 4; p.pulLowF = 1; p.pulLowBoost = 1.0; p.pulLowAtten = 0.5; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
             p.attacco = 0.3
             p.why = "elettronica: filtro lungo e noise shaping spinto (alti precisi), colpi netti (Attacco), scena larga"
         case 6:   // Jazz / Blues
+            p.dac = "MSB Discrete DAC"
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
             p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
             p.dacShape = 3; p.pulLowF = 2; p.pulLowBoost = 1.0; p.pulLowAtten = 1.0; p.pulHighF = 4; p.pulHighBoost = 0.5
             p.attacco = 0.4
             p.why = "jazz: calore (valvola, armoniche pari), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, scena un po' più ampia"
         case 7:   // Classica
+            p.dac = "Chord DAVE"
             p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 1.5
             p.dacShape = 4; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
             p.attacco = 0.3
             p.why = "classica: filtro lungo, sala ampia, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
         case 8:   // Acustica / Folk
+            p.dac = "Denafrips Terminator Plus"
             p.dacFilter = 6; p.dacStage = 2; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.6; p.harmBand = 2
             p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 1.2
             p.dacShape = 3; p.pulHighF = 4; p.pulHighBoost = 1.0
@@ -100,6 +109,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
             p.dacOn = false; p.dacFilter = 0; p.dacAfilter = 0; p.timOn = false; p.colore = 0; p.aria = 0; p.scena = 0.3
             p.why = "parlato: niente colore, voce chiara"
         case 10:  // Cinema
+            p.dac = "McIntosh DS200"
             p.dacFilter = 2; p.colore = 0; p.aria = 0.5; p.scena = 1.8
             p.dacStage = 4; p.dacShape = 3; p.pulLowF = 1; p.pulLowBoost = 1.5; p.pulLowAtten = 0.5
             p.why = "cinema: scena molto larga, filtro lungo, bassi densi (trasformatore)"
@@ -291,6 +301,7 @@ extension AppController {
         sup.onSwitch = { [weak self] v in self?.supSwitched(v) }
         sup.onMode = { [weak self] s, m in self?.supModeChanged(s, m, quiet: false) }
         DACPanel.shared.onUserTouch = { [weak self] key in self?.supUserTouched(key) }
+        DACPanel.shared.onLui = { [weak self] what in self?.supTake(what) }
         sup.status(hears: "In ascolto…", doing: "")
     }
 
@@ -306,7 +317,34 @@ extension AppController {
         return nil
     }
     /// hai mosso tu un controllo della finestra DAC e Timbro: quello scenario e' tuo
+    // ---- 0.26.0 DAC e filtro: decide lui, o tu ----
+    func supDacApply(_ plan: SupPlan) {
+        guard sup.on else { return }
+        let p = DACPanel.shared
+        if sup.active("DAC"), plan.dacOn || sup.mode("DAC") == .dose, let i = DACModel.all.firstIndex(where: { $0.name.hasPrefix(plan.dac) }), p.modelIndex != i {
+            p.supModel(i)
+            sup.log("DAC: scelgo " + DACModel.all[i].name)
+        }
+        if p.filterAuto, p.dacOn, d.integer(forKey: "dacFilter") != plan.dacFilter { p.supFilter(plan.dacFilter) }
+    }
+    /// scelto «Decide lui» nell'elenco
+    func supTake(_ what: String) {
+        if what == "dac" { sup.setMode("DAC", .auto) } else { d.set(true, forKey: "filtAuto") }
+        let name = what == "dac" ? "Il DAC" : "Il filtro"
+        guard sup.on else { flash(name + " lo sceglie il Supervisore, ma adesso è spento: accendilo in Schermi › Comandi rapidi"); return }
+        sup.log(name + ": torna a me")
+        if supScene >= 0 {
+            let pl = Supervisor.plan(supScene)
+            if what == "dac" && pl.dacOn && !DACPanel.shared.dacOn { DACPanel.shared.supSet(["dacOn": true]) }
+            supDacApply(pl)
+        }
+        flash(name + (supScene >= 0 ? " lo ha scelto il Supervisore per questo brano" : " lo sceglie il Supervisore appena riconosce il brano"))
+    }
     func supUserTouched(_ key: String) {
+        if key == "dacFilter" {   // il filtro si prende da solo: il DAC resta a chi ce l'ha
+            if DACPanel.shared.filterAuto { flash("Supervisore: il filtro è tuo") }
+            d.set(false, forKey: "filtAuto"); return
+        }
         guard let s = supScenario(ofKey: key), sup.active(s) else { return }
         sup.setMode(s, .fixed)
         sup.log("hai preso tu il comando di \(s): Acceso fisso, non lo tocco più")
@@ -453,9 +491,8 @@ extension AppController {
         let mDac = sup.mode("DAC")
         if mDac == .auto || mDac == .dose {
             flag("dacOn", mDac == .dose ? true : plan.dacOn)
-            pick("dacFilter", plan.dacFilter); pick("dacAfilter", plan.dacAfilter); pick("dacStage", plan.dacStage); pick("dacChar", plan.dacChar)
-            pick("dacConv", plan.dacConv); pick("dacShape", plan.dacShape)   // 0.18.0
         }
+        supDacApply(plan)   // 0.26.0 un DAC della lista e un filtro, col loro nome
         // 0.18.0 Analogico: Pultec e Baxandall, piccoli tocchi che salgono e scendono piano
         let mAna = sup.mode("Analogico")
         if mAna == .auto || mAna == .dose {
@@ -532,7 +569,8 @@ extension AppController {
             let fl = ["breve", "WTA 2048", "WTA 8192", "sinc", "fase minima", "lento", "NOS"][max(0, min(6, d.integer(forKey: "dacFilter")))]
             let st = ["", ", op-amp", ", transistor A", ", valvola", ", trasformatore"][max(0, min(4, d.integer(forKey: "dacStage")))]
             let ch = ["", ", caldo", ", incisivo", ", morbido"][max(0, min(3, d.integer(forKey: "dacChar")))]
-            parts.append("DAC " + fl + st + ch)
+            let nm = DACPanel.shared.modelIndex >= 0 ? DACModel.all[DACPanel.shared.modelIndex].name : ""
+            parts.append(nm.isEmpty ? "DAC " + fl + st + ch : "DAC " + nm + ", " + fl)
         } else { parts.append("DAC spento") }
         if d.bool(forKey: "timOn") { parts.append(String(format: "Timbro colore %.1f aria %.1f scena %.1f", d.double(forKey: "timColore"), d.double(forKey: "timAria"), d.double(forKey: "timScena"))) }
         let ht = d.integer(forKey: "harmType")

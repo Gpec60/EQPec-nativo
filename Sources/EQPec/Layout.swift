@@ -69,7 +69,7 @@ final class ColorPanel: FlippedView {
         osPop.target = self; osPop.action = #selector(osPicked); osPop.font = Theme.font(12, .regular)
         osPop.toolTip = "Quante volte il DAC virtuale moltiplica i campioni prima di convertirli. I DAC R2R «NOS» non lo fanno. A 88,2/96 kHz si dimezza, a 176,4/192 diventa un quarto. Oltre ×16 non cambierebbe niente di udibile."
         put(osPop, 448, 22, 184, 26)
-        note.font = Theme.font(13, .regular); note.textColor = Theme.ink
+        note.font = Theme.font(12, .regular); note.textColor = Theme.ink
         put(note, 4, 60, 756, 38)
         put(numbers, 4, 102, 756, 18); put(source, 4, 122, 756, 14)
         source.lineBreakMode = .byTruncatingTail
@@ -81,7 +81,7 @@ final class ColorPanel: FlippedView {
             let b = NSButton(title: t, target: self, action: #selector(open(_:))); b.tag = tab
             b.bezelStyle = .rounded; b.font = Theme.font(12, .regular); put(b, CGFloat(i) * 200, 204, 192, 28)
         }
-        filtPop.addItems(withTitles: DACHint.filters.map { "Filtro: " + $0.name })
+        filtPop.addItems(withTitles: ["Filtro: decide lui"] + DACHint.filters.map { "Filtro: " + $0.name })
         filtPop.target = self; filtPop.action = #selector(filtPicked); filtPop.font = Theme.font(12, .regular)
         put(filtPop, 448, 205, 184, 26)
         resp.freqs = (0...120).map { 1000 * pow(21.5, Double($0) / 120) }   // da 1 a 21,5 kHz: sotto non cambia niente
@@ -96,7 +96,10 @@ final class ColorPanel: FlippedView {
     func refresh() {
         let p = DACPanel.shared, d = UserDefaults.standard
         let i = d.integer(forKey: "dacType")
-        if pop.indexOfSelectedItem != i { pop.selectItem(at: max(0, min(pop.numberOfItems - 1, i))) }
+        // si vede sempre il DAC che suona, chiunque l'abbia scelto
+        let lui = Supervisor.shared.active("DAC"), mi = p.modelIndex
+        let show = mi >= 0 ? DACPanel.typeTitles.count - DACModel.all.count + mi : (i > 0 ? i : (lui ? 0 : -1))
+        if pop.indexOfSelectedItem != show { pop.selectItem(at: show) }
         osPop.selectItem(at: max(0, min(osPop.numberOfItems - 1, d.integer(forKey: "dacOs"))))
         let nos = p.dacSetting().filter == 6
         osPop.isEnabled = !nos
@@ -104,20 +107,25 @@ final class ColorPanel: FlippedView {
         let m = p.model
         let base = p.baseModel
         func set(_ f: NSTextField, _ t: String) { if f.stringValue != t { f.stringValue = t } }
-        if let m = m {
-            set(note, m.note); set(numbers, m.numbers); set(source, "Da dove vengono i numeri: " + m.source)
+        let who = lui ? "Scelto dal Supervisore. " : ""
+        if let m = m ?? base {
+            let own = p.model != nil, fl = DACHint.filters.first { $0.id == d.integer(forKey: "dacFilter") }?.name ?? ""
+            set(note, who + (own ? "" : "Filtro " + fl + ". ") + m.note)
+            set(numbers, m.numbers); set(source, "Da dove vengono i numeri: " + m.source)
         } else {
-            var t = "Un tipo generico di DAC, non un modello preciso."
-            if let b = base { t = "Partito da «" + b.name + "» e poi modificato." }
-            else if i == 0 { t = "Regolazioni libere, oppure scelte dal Supervisore. Scegli un DAC qui sopra: il Supervisore lo lascia com'è." }
-            set(note, t)
+            set(note, i > 0 ? "Un tipo generico di DAC, non un modello preciso." : lui ? "Il Supervisore sceglie il DAC appena riconosce il brano." : "Su misura: regolazioni fatte a mano in «Tutti i controlli del DAC».")
             set(numbers, ""); set(source, "")
         }
         source.toolTip = source.stringValue
-        filtPop.selectItem(at: DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0)
+        filtPop.selectItem(at: 1 + (DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0))
+        filtPop.item(at: 0)?.state = p.filterAuto ? .mixed : .off
         filtPop.isEnabled = p.dacOn
     }
-    @objc private func filtPicked() { DACPanel.shared.chooseFilter(DACHint.filters[max(0, filtPop.indexOfSelectedItem)].id); refresh() }
+    @objc private func filtPicked() {
+        let i = filtPop.indexOfSelectedItem
+        if i <= 0 { DACPanel.shared.onLui?("filtro") } else { DACPanel.shared.chooseFilter(DACHint.filters[i - 1].id) }
+        refresh()
+    }
     @objc private func picked() { DACPanel.shared.choose(pop.indexOfSelectedItem); refresh() }
     @objc private func osPicked() { DACPanel.shared.chooseOs(osPop.indexOfSelectedItem); refresh() }
     @objc private func toggled() { DACPanel.shared.chooseOn(onBox.state == .on); refresh() }

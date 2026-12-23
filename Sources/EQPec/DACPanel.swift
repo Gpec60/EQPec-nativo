@@ -44,7 +44,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     private let timKeys = ["timColore", "timAttacco", "timAria", "timScena"]
     // Tipo di DAC: filtro, convertitore, difetti, noise shaping, dither, stadio d'uscita, filtro analogico | Timbro: colore, attacco, aria, scena
     private let types: [(String, [Int], [Double])] = [
-        ("Personalizzato", [], []),
+        ("Decide lui (Supervisore)", [], []),   // 0.26.0 prima si chiamava Personalizzato
         ("R2R (multibit a scala, NOS)", [6, 0, 1, 0, 0, 3, 1], [0.5, 0.5, 0.0, 1.0]),
         ("Delta-sigma moderno", [0, 2, 1, 2, 0, 1, 2], [0.0, 1.0, 1.0, 0.5]),
         ("1 bit (DSD)", [5, 2, 0, 2, 1, 4, 1], [0.5, 0.0, 1.5, 1.5]),
@@ -69,7 +69,22 @@ final class DACPanel: NSObject, NSWindowDelegate {
         let i = d.integer(forKey: "dacType")
         return i > 0 && i < types.count ? types[i].0 : baseModel != nil ? baseModel!.name + ", modificato" : "personalizzato o scelto dal Supervisore"
     }
-    func choose(_ i: Int) { onUserTouch?("dacType"); pickType(i); pops["dacType"]?.selectItem(at: i) }
+    /// 0 = lo sceglie il Supervisore; gli altri sono tuoi
+    func choose(_ i: Int) {
+        if i == 0 { onLui?("dac"); return }
+        onUserTouch?("dacType"); pickType(i); pops["dacType"]?.selectItem(at: i)
+    }
+    var onLui: ((String) -> Void)?
+    /// posto del DAC famoso in uso, anche se ha un filtro diverso dal suo (-1: nessuno)
+    var modelIndex: Int {
+        let t = d.integer(forKey: "dacType") - types.count, b = d.integer(forKey: "dacBase") - 1
+        if t >= 0 && t < DACModel.all.count { return t }
+        return d.integer(forKey: "dacType") == 0 && b >= 0 && b < DACModel.all.count ? b : -1
+    }
+    /// il filtro lo sceglie il Supervisore? (finche' non lo dici, segue il DAC)
+    var filterAuto: Bool { Supervisor.shared.on && (d.object(forKey: "filtAuto") as? Bool ?? Supervisor.shared.active("DAC")) }
+    func supModel(_ i: Int) { pickType(types.count + i); pops["dacType"]?.selectItem(at: types.count + i) }
+    func supFilter(_ i: Int) { d.set(i, forKey: "dacFilter"); pops["dacFilter"]?.selectItem(at: i); resetType(); apply() }
     func chooseOs(_ i: Int) { onUserTouch?("dacOs"); d.set(i, forKey: "dacOs"); pops["dacOs"]?.selectItem(at: i); apply() }
     func chooseOn(_ on: Bool) { onUserTouch?("dacOn"); d.set(on, forKey: "dacOn"); checks["dacOn"]?.state = on ? .on : .off; apply() }
     /// 0.22.0 manopole del frontale
@@ -492,6 +507,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
 
     @objc private func popped(_ b: NSPopUpButton) {
         let k = key(b)
+        if k == "dacType" && b.indexOfSelectedItem == 0 { onLui?("dac"); return }
         onUserTouch?(k)
         if k == "dacType" { pickType(b.indexOfSelectedItem); return }
         d.set(b.indexOfSelectedItem, forKey: k)

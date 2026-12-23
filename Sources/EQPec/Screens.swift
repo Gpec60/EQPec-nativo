@@ -447,7 +447,7 @@ extension AppController {
         if cut > 0.25 { r.append(("Volume", "tolti " + Front.num(cut) + " dB per non distorcere", "lavora", Front.amber)) }
         else { r.append(("Volume", "i picchi hanno spazio", "fermo", Front.dim)) }
         let mine = !sup.active("DAC")
-        r.append(("DAC", dacName(), mine ? "tuo" : "suo", mine ? Front.blue : Front.green))
+        r.append(("DAC", dacName() + (DACPanel.shared.dacOn ? ", " + (DACHint.filters.first { $0.id == d.integer(forKey: "dacFilter") }?.name ?? "") : ""), mine ? "tuo" : "suo", mine ? Front.blue : Front.green))
         return r
     }
     /// copertina e testo da Musica, una volta per brano

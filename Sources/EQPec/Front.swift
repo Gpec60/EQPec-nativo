@@ -712,6 +712,8 @@ extension AppController {
         if k == "dac" { frontDACMenu(kn) }
         if k == "dacFilter" {
             let m = NSMenu(), now = d.integer(forKey: "dacFilter")
+            let lui = NSMenuItem(title: "Decide lui (Supervisore)", action: #selector(filterPicked(_:)), keyEquivalent: "")
+            lui.target = self; lui.tag = -1; lui.state = DACPanel.shared.filterAuto ? .on : .off; m.addItem(lui); m.addItem(.separator())
             for x in DACHint.filters {
                 let it = NSMenuItem(title: x.name + ": " + x.what, action: #selector(filterPicked(_:)), keyEquivalent: "")
                 it.target = self; it.tag = x.id; it.state = x.id == now ? .on : .off; m.addItem(it)
@@ -726,7 +728,10 @@ extension AppController {
         }
         m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: kn)
     }
-    @objc func filterPicked(_ it: NSMenuItem) { DACPanel.shared.chooseFilter(it.tag); frontRefresh() }
+    @objc func filterPicked(_ it: NSMenuItem) {
+        if it.tag < 0 { DACPanel.shared.onLui?("filtro") } else { DACPanel.shared.chooseFilter(it.tag) }
+        frontRefresh()
+    }
     @objc func harmTypePicked(_ it: NSMenuItem) { DACPanel.shared.chooseHarmType(it.tag); frontRefresh() }
 
     // ---- 0.23.0 DAC cambiato: si vede, e si dice che cosa aspettarsi ----
@@ -740,7 +745,7 @@ extension AppController {
         if let m = DACPanel.shared.model ?? DACPanel.shared.baseModel { return m.name.components(separatedBy: " (").first ?? m.name }
         let dt = d.integer(forKey: "dacType"), all = DACPanel.typeTitles
         if dt > 0 && dt < all.count { return all[dt].components(separatedBy: " (").first ?? "" }
-        return sup.on ? "lo sceglie lui" : "su misura"
+        return sup.active("DAC") ? "sta scegliendo" : "su misura"
     }
     func dacNotice() {
         let now = dacName(), fi = DACPanel.shared.dacOn ? d.integer(forKey: "dacFilter") : -1
@@ -810,13 +815,15 @@ extension AppController {
         let x = FrontFn.of(k.fn)
         if x.key == "dac" {
             let n = max(1, DACPanel.typeTitles.count - 1)
-            k.frac = Double(dacIndex()) / Double(n); k.text = dacName()
+            k.frac = Double(dacIndex()) / Double(n)
+            let nm = dacName()
+            k.text = (sup.active("DAC") && DACPanel.shared.modelIndex >= 0 && nm != "spento" ? "lui: " : "") + nm
             return
         }
         if x.key == "dacFilter" {
             let i = DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0
             k.frac = Double(i) / Double(DACHint.filters.count - 1)
-            k.text = DACPanel.shared.dacOn ? DACHint.filters[i].name : "DAC spento"
+            k.text = DACPanel.shared.dacOn ? (DACPanel.shared.filterAuto ? "lui: " : "") + DACHint.filters[i].name : "DAC spento"
             return
         }
         let v = frontValue(x.key)
@@ -856,10 +863,10 @@ extension AppController {
     /// il Consigliere ripensa ai filtri fra pochi secondi (tono cambiato a mano)
     func advRethink() { advLockTargets = nil; advLockAt = Date(timeIntervalSinceNow: -22) }
     func frontDACMenu(_ kn: FrontKnob) {
-        let m = NSMenu(), now = d.integer(forKey: "dacType")
+        let m = NSMenu(), now = dacIndex(), lui = sup.active("DAC")
         for (i, t) in DACPanel.typeTitles.enumerated() {
             let it = NSMenuItem(title: t, action: #selector(frontDACPicked(_:)), keyEquivalent: "")
-            it.target = self; it.tag = i; it.state = i == now ? .on : .off
+            it.target = self; it.tag = i; it.state = i == 0 ? (lui ? .on : .off) : i == now ? (lui ? .mixed : .on) : .off
             m.addItem(it)
         }
         m.popUp(positioning: m.item(withTag: now), at: NSPoint(x: 10, y: 60), in: kn)
