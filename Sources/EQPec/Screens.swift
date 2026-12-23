@@ -5,7 +5,8 @@ import EQCore
 /// tutto quello che gli schermi mostrano; si riempie da AppController
 struct ScreenData {
     var dist: [Double] = []                    // % aggiunta, una misura ogni 2 s (-1 = nessuna misura)
-    var dyn: [(Double, Double)] = []           // picchi IN e OUT in dB, uno ogni mezzo secondo
+    var dyn: [(Double, Double, Double)] = []   // picchi IN e OUT in dB, e quanto schiaccia il limitatore; uno ogni mezzo secondo
+    var press = "", pressBad = false           // 0.25.1 compressione, in parole
     var cover: NSImage?, lyrics = "", song: [(String, String)] = []
     var who: [(String, String, String, NSColor)] = []
     var events: [(String, String)] = []
@@ -124,7 +125,7 @@ final class ScreenView: FlippedView {
         } else { t("serve musica, con EQPec acceso", 182, 20, 12, Front.dim) }
     }
     private func drawDyn() {
-        t("I picchi nel tempo", 18, 20, 12.5, Front.dim); t("grigio IN · blu OUT", 182, 20, 12, Front.dim)
+        t("Compressione", 18, 20, 12.5, Front.dim); t(data.press, 116, 20, 12.5, data.pressBad ? Front.amber : Front.green, .left, 250)
         grid([(0, "0"), (0.25, "−12"), (0.5, "−24"), (0.75, "−36"), (1, "−48")])
         let r = plot, n = 240, v = data.dyn
         func y(_ d: Double) -> CGFloat { r.minY + r.height * CGFloat(max(0, min(1, -d / 48))) }
@@ -133,6 +134,10 @@ final class ScreenView: FlippedView {
         for (i, d) in v.enumerated() {
             let x = r.maxX - CGFloat(v.count - 1 - i) / CGFloat(n - 1) * r.width
             NSRect(x: x - 0.6, y: y(d.0), width: 1.2, height: r.maxY - y(d.0)).fill(using: .sourceOver)
+            if d.2 > 0.3 {   // qui il limitatore ha schiacciato: segno ambra dall'alto, lungo quanto ha tolto
+                Front.amber.setFill(); NSRect(x: x - 1, y: r.minY, width: 2, height: max(3, r.height * CGFloat(min(12, d.2) / 48))).fill()
+                Front.ivory.withAlphaComponent(0.26).setFill()
+            }
             let q = NSPoint(x: x, y: y(d.1))
             if i == 0 { p.move(to: q) } else { p.line(to: q) }
         }
@@ -257,7 +262,7 @@ extension AppController {
         scrPkIn = max(scrPkIn, pk[0], pk[1]); scrPkOut = max(scrPkOut, pk[2], pk[3]); scrTicks += 1
         guard scrTicks >= 10 else { return }
         func db(_ v: Float) -> Double { v > 0.00001 ? 20 * log10(Double(v)) : -100 }
-        scr.dyn.append((db(scrPkIn), db(scrPkOut)))
+        scr.dyn.append((db(scrPkIn), db(scrPkOut), powered && !bypass ? limRed : 0))
         if scr.dyn.count > 240 { scr.dyn.removeFirst(scr.dyn.count - 240) }
         scrPkIn = 0; scrPkOut = 0; scrTicks = 0
     }
@@ -294,6 +299,13 @@ extension AppController {
         let ff: String = fmt.isEmpty ? "Musica non lo dice" : fmt, onn: String = act.isEmpty ? "niente" : act.joined(separator: " · ")
         let dd: String = DACPanel.shared.dacOn ? dacName() + ", " + fl : "spento"
         scr.song = [("Disco", alb), ("Genere", gen), ("Formato", ff), ("Dinamica", dr), ("DAC", dd), ("Acceso", onn)]
+        // compressione: quanto ha schiacciato il limitatore negli ultimi 10 s, se no il confronto della dinamica
+        let hit: Double = scr.dyn.suffix(20).map { $0.2 }.max() ?? 0
+        scr.pressBad = false
+        if bypass || !powered { scr.press = "EQPec non agisce" }
+        else if hit > 0.3 { scr.pressBad = true; scr.press = "sì: picchi giù di " + Front.num(hit) + " dB, abbassa il Livello" }
+        else if drIn < 0 { scr.press = "nessuna finora · grigio IN, blu OUT" }
+        else { scr.press = String(format: "nessuna · DR %.0f → %.0f", drIn, drOut); if drIn - drOut >= 2.5 { scr.pressBad = true; scr.press = String(format: "DR %.0f → %.0f: qualcosa comprime", drIn, drOut) } }
         scr.who = screenWho()
         let hm = DateFormatter(); hm.dateFormat = "H:mm"
         scr.events = DiaryWindow.shared.events.suffix(2).reversed().map { (hm.string(from: $0.t), $0.who + ": " + $0.text) }
