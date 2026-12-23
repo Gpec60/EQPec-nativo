@@ -1,7 +1,5 @@
 name: build
 on:
-  push:
-    branches-ignore: [foto-ci]
   workflow_dispatch:
 concurrency:
   group: build-${{ github.ref }}
