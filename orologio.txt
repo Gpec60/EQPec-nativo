@@ -1,0 +1,23 @@
+uscita a +100 ppm: 0
+ponte EQPec 2ch, uscita BlackHole 16ch
+ 10 s  scarto    -4.04   +107.55 ppm  si sta agganciando (scarto -4 campioni)
+ 20 s  scarto    -1.01   +106.49 ppm  agganciato (scarto -1 campioni, +106.5 ppm)
+ 30 s  scarto     1.34   +103.75 ppm  agganciato (scarto 1 campioni, +103.7 ppm)
+ 40 s  scarto     2.14   +101.40 ppm  agganciato (scarto 2 campioni, +101.4 ppm)
+ 50 s  scarto     2.96    +98.90 ppm  agganciato (scarto 3 campioni, +98.9 ppm)
+ 60 s  scarto     2.00    +98.53 ppm  agganciato (scarto 2 campioni, +98.5 ppm)
+ 70 s  scarto     1.01    +98.68 ppm  agganciato (scarto 1 campioni, +98.7 ppm)
+ 80 s  scarto     0.99    +98.21 ppm  agganciato (scarto 1 campioni, +98.2 ppm)
+ 90 s  scarto    -0.02    +99.06 ppm  agganciato (scarto -0 campioni, +99.1 ppm)
+100 s  scarto    -0.01    +99.20 ppm  agganciato (scarto -0 campioni, +99.2 ppm)
+110 s  scarto    -1.01   +100.53 ppm  agganciato (scarto -1 campioni, +100.5 ppm)
+120 s  scarto    -0.45   +100.11 ppm  agganciato (scarto -0 campioni, +100.1 ppm)
+130 s  scarto     0.01    +99.84 ppm  agganciato (scarto 0 campioni, +99.8 ppm)
+140 s  scarto    -0.01    +99.94 ppm  agganciato (scarto -0 campioni, +99.9 ppm)
+150 s  scarto    -0.01    +99.98 ppm  agganciato (scarto -0 campioni, +100.0 ppm)
+ok: agganciato dopo 16 s, perso 0 volte, scarto massimo 3.06 campioni, 100.0 ppm
+2026-12-23 03:07:20 +0000 orologio agganciato: pronto
+2026-12-23 03:07:20 +0000 orologio agganciato: avvio ponte 0 uscita 0
+2026-12-23 03:07:22 +0000 orologio agganciato: scarto -2.0 campioni, 2.13 ppm, uscita 48000.0000 Hz
+2026-12-23 03:08:22 +0000 orologio agganciato: scarto 2.0 campioni, 98.76 ppm, uscita 48004.8069 Hz
+2026-12-23 03:09:22 +0000 orologio agganciato: scarto -0.0 campioni, 99.55 ppm, uscita 48004.8038 Hz

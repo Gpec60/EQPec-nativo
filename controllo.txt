@@ -1,0 +1,74 @@
+finestra: «» copre «+1 dB» 32x12
+finestra: «» copre «−1 dB» 34x12
+finestra: «» copre «Leviga» 48x12
+finestra: «» copre «Disegna» 74x12
+finestra: «ingresso» copre «uscita» 10x12
+finestra: «» copre «PRESET» 78x6
+dsp: «50 Hz (Italia)» copre «» 56x14
+dsp: «Nessuna» copre «» 56x14
+dsp: «Scegli…» copre «» 56x14
+dsp: «Dolce» copre «» 56x14
+dsp: «Automatico» copre «» 56x14
+dsp: «Medio» copre «» 56x14
+dsp: «Nessuno» copre «» 56x14
+dsp: «Nessuno» copre «» 56x14
+dsp: «Valvola» copre «» 56x14
+dsp: «Sala» copre «» 56x14
+dsp: «Valvolare caldo» copre «» 56x14
+dsp: «Asprezza voce · 3 kHz» copre «» 56x14
+dsp: «EQ solo al centro (Mid)» copre «» 56x14
+dsp: «24 bit + noise shaping» copre «» 56x14
+dsp: «Automatico» copre «» 56x14
+dsp: «nessun file» copre «» 56x14
+analisi: «ingresso» copre «uscita» 10x12
+analisi: «» copre «PRESET» 78x6
+analisi: «Nuovo test» copre «chiudi ✕» 18x14
+analisi-chiusa: «ingresso» copre «uscita» 10x12
+analisi-chiusa: «» copre «PRESET» 78x6
+scheda0: «» copre «+1 dB» 32x12
+scheda0: «» copre «−1 dB» 34x12
+scheda0: «» copre «Leviga» 48x12
+scheda0: «» copre «Disegna» 74x12
+scheda0: «ingresso» copre «uscita» 10x12
+scheda0: «» copre «PRESET» 78x6
+scheda1: «ingresso» copre «uscita» 10x12
+scheda1: «» copre «PRESET» 78x6
+scheda1: «50 Hz (Italia)» copre «» 56x14
+scheda1: «Nessuna» copre «» 56x14
+scheda1: «Scegli…» copre «» 56x14
+scheda1: «Dolce» copre «» 56x14
+scheda1: «Automatico» copre «» 56x14
+scheda1: «Medio» copre «» 56x14
+scheda1: «Nessuno» copre «» 56x14
+scheda1: «Nessuno» copre «» 56x14
+scheda1: «Valvola» copre «» 56x14
+scheda1: «Sala» copre «» 56x14
+scheda1: «Valvolare caldo» copre «» 56x14
+scheda1: «Asprezza voce · 3 kHz» copre «» 56x14
+scheda1: «EQ solo al centro (Mid)» copre «» 56x14
+scheda1: «24 bit + noise shaping» copre «» 56x14
+scheda1: «Automatico» copre «» 56x14
+scheda1: «nessun file» copre «» 56x14
+scheda2: «ingresso» copre «uscita» 10x12
+scheda2: «» copre «PRESET» 78x6
+scheda2: «I MIEI FILTRI» copre «fino a 7 · separati da bande, profilo cuffia e preset» 12x12
+scheda3: «ingresso» copre «uscita» 10x12
+scheda3: «» copre «PRESET» 78x6
+scheda4: «ingresso» copre «uscita» 10x12
+scheda4: «» copre «PRESET» 78x6
+scheda5: «ingresso» copre «uscita» 10x12
+scheda5: «» copre «PRESET» 78x6
+scheda6: «ingresso» copre «uscita» 10x12
+scheda6: «» copre «PRESET» 78x6
+scheda6: «Nuovo test» copre «chiudi ✕» 18x14
+scheda8: «ingresso» copre «uscita» 10x12
+scheda8: «» copre «PRESET» 78x6
+scheda9: «ingresso» copre «uscita» 10x12
+scheda9: «» copre «PRESET» 78x6
+scheda9: «Nessuna» copre «» 56x14
+scheda9: «Scegli…» copre «» 56x14
+scheda9: «Medio» copre «» 56x14
+scheda10: «ingresso» copre «uscita» 10x12
+scheda10: «» copre «PRESET» 78x6
+scheda12: «ingresso» copre «uscita» 10x12
+scheda12: «» copre «PRESET» 78x6
