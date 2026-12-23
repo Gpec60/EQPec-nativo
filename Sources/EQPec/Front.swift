@@ -545,7 +545,9 @@ final class PlayKey: FlippedView {
 final class FrontTrack: FlippedView {
     var title = "" { didSet { if title != oldValue { needsDisplay = true } } }
     var artist = "" { didSet { if artist != oldValue { needsDisplay = true } } }
-    var pos = 0 { didSet { if pos != oldValue { needsDisplay = true } } }
+    /// secondi; si ridisegna solo quando la barra si sposta davvero (un quarto di punto) o cambia la cifra
+    var pos = 0.0 { didSet { let k = Double(bar.width) / Double(max(1, len)); if abs(pos - drawnPos) * k > 0.25 || Int(pos) != Int(drawnPos) { needsDisplay = true } } }
+    private var drawnPos = -1.0
     var len = 0 { didSet { if len != oldValue { needsDisplay = true } } }
     var onSeek: ((Int) -> Void)?, onText: (() -> Void)?
     private var bar: NSRect { NSRect(x: 44, y: 51, width: bounds.width - 88, height: 3) }
@@ -554,8 +556,9 @@ final class FrontTrack: FlippedView {
         Front.text(title, 0, 12, Theme.font(20, .regular), Front.ivory, .left, maxWidth: bounds.width)
         Front.text(artist, 0, 34, Theme.font(13.5, .regular), Front.dim, .left, maxWidth: bounds.width)
         guard len > 0 else { return }
-        let b = bar, f = CGFloat(max(0, min(1, Double(pos) / Double(len))))
-        Front.text(FrontTrack.time(pos), 0, b.midY, Theme.font(11.5, .regular), Front.dim, .left)
+        drawnPos = pos
+        let b = bar, f = CGFloat(max(0, min(1, pos / Double(len))))
+        Front.text(FrontTrack.time(Int(pos)), 0, b.midY, Theme.font(11.5, .regular), Front.dim, .left)
         Front.text(FrontTrack.time(len), bounds.width, b.midY, Theme.font(11.5, .regular), Front.dim, .right)
         Front.rgb(0.20, 0.21, 0.23).setFill(); NSBezierPath(roundedRect: b, xRadius: 1.5, yRadius: 1.5).fill()
         Front.blue.setFill(); NSBezierPath(roundedRect: NSRect(x: b.minX, y: b.minY, width: b.width * f, height: b.height), xRadius: 1.5, yRadius: 1.5).fill()
@@ -565,7 +568,7 @@ final class FrontTrack: FlippedView {
         let p = convert(e.locationInWindow, from: nil)
         if len > 0 && p.y > 43 {
             let f = Double(max(0, min(1, (p.x - bar.minX) / bar.width)))
-            pos = Int(f * Double(len)); onSeek?(pos)
+            pos = f * Double(len); onSeek?(Int(pos))
         } else if let t = onText, p.y <= 43 { t() } else { super.mouseDown(with: e) }
     }
 }
@@ -601,10 +604,12 @@ final class FrontPanel: FlippedView {
     let knobs = [FrontKnob(), FrontKnob(), FrontKnob(), FrontKnob()]
     let outText = FrontText(), genre = FrontText(), diary = FrontText()
     /// 0.23.0 testata (player) e tasti: gli stessi su tutte le pagine
-    let head = FlippedView(frame: NSRect(x: 250, y: 30, width: 794, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
+    let head = FlippedView(frame: NSRect(x: 176, y: 30, width: 868, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
     let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("Colore", tip: "Palette, toni, armoniche, nastro, scena"), FrontKey("DAC", tip: "DAC famosi, filtro e grafici"),
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
+    let keyScr = FrontKey("Schermi", tip: "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra")
+    let scrL = ScreenView([.dist, .dyn, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
     let keyOrig = FrontKey("Originale", tip: "Ascolta il brano senza EQPec, allo stesso volume"), keyOn = FrontKey("Acceso", tip: "Accende o spegne EQPec")
     let track = FrontTrack()
@@ -619,6 +624,7 @@ final class FrontPanel: FlippedView {
         func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x, y: y, width: w, height: h); addSubview(v) }
         left.frame = mL; right.frame = mR; curve.frame = cv
         for v in [left, right, curve] as [NSView] { addSubview(v) }
+        scrL.frame = mL; scrR.frame = mR; addSubview(scrL); addSubview(scrR)
         for (k, x) in zip(knobs, [CGFloat(132), 272, 828, 968]) { put(k, x - 66, 470, 132, 150) }
         put(dial, 450, 446, 200, 192)
         outText.right = true; outText.bigColor = Front.amber
@@ -630,9 +636,10 @@ final class FrontPanel: FlippedView {
         for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
         for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 5 }
-        on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 115, 41); on(bar, keyOn, 927, 648, 115, 41)
+        on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 91, 41); on(bar, keyScr, 849, 648, 81, 41); on(bar, keyOn, 934, 648, 108, 41)
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
+        on(head, mini, 180, 34, 72, 64)
         on(head, kDisc, 262, 45, 38, 38); on(head, track, 316, 32, 540, 64)   // dall'inizio del disco: a sinistra del titolo
         on(head, kPrev, 880, 43, 42, 42); on(head, kPlay, 933, 36, 56, 56); on(head, kNext, 1000, 43, 42, 42)   // simmetrici attorno al play
     }
@@ -657,7 +664,7 @@ extension AppController {
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
         f.kPlay.onClick = { [weak self] in self?.musicPlayPause() }
         f.kNext.onClick = { [weak self] in self?.musicNext() }
-        f.track.onSeek = { [weak self] s in self?.musicCommand("set player position to \(s)") }
+        f.track.onSeek = { [weak self] s in self?.posClock = Double(s); self?.posAt = Date(); self?.musicCommand("set player position to \(s)") }
         host.addSubview(f); host.addSubview(f.head); host.addSubview(f.bar)
         for (i, k) in f.groups.enumerated() { k.onClick = { [weak self] in self?.openGroup(i) } }
         needleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.needleTick() }
@@ -678,6 +685,7 @@ extension AppController {
             wire(k)
         }
         f.isHidden = curTab != 7
+        buildScreens()
         frontRefresh()
     }
     // ---- 0.22.1 manopole a scelta ----
@@ -865,8 +873,17 @@ extension AppController {
         frontPanel.left.move(dt); frontPanel.right.move(dt)
     }
     /// 20 volte al secondo: dove vanno le lancette, curva, livello vero
+    /// lettura da Musica (una al secondo): se e' vicina al nostro orologio lo corregge piano, se no lo rimette
+    func songClock(_ p: Double) {
+        let mine = posClock + (Date().timeIntervalSince(posAt))
+        posClock = abs(mine - p) > 0.8 ? p : mine + (p - mine) * 0.15
+        posAt = Date()
+    }
     func frontFast(_ pk: [Float]) {
         let f = frontPanel
+        f.track.pos = nowPlaying.isEmpty ? 0 : min(Double(max(0, trackLen)), posClock + Date().timeIntervalSince(posAt))
+        screensFast(pk)
+        if !colorePage.isHidden && colorePage.curve.spectrum != spec { colorePage.curve.spectrum = spec }
         guard !f.isHidden else { return }
         if pk.count >= 4 { f.left.feed(pk[0], pk[2]); f.right.feed(pk[1], pk[3]) }
         f.dial.live = dial.live
@@ -878,14 +895,14 @@ extension AppController {
         guard window.isVisible else { return }
         let np = nowPlaying.components(separatedBy: "  —  ")
         var t1 = np[0], t2 = np.count > 1 ? np[1] : ""
-        if !nowPlaying.isEmpty && !lastAlbum.isEmpty { t2 += (t2.isEmpty ? "" : "  ·  ") + lastAlbum }
+        if !nowPlaying.isEmpty && !lastAlbum.isEmpty { t2 = lastAlbum + (t2.isEmpty ? "" : "  ·  " + t2) }
         let denied = musicErr && musicErrCode == -1743
         if nowPlaying.isEmpty {
             let sound = audio.running && outPeakHold > 0.003   // suona qualcosa che non viene da Musica: un video, il browser
             t1 = sound ? "Audio del Mac" : "Nessun brano"
             t2 = denied ? "Per vedere i titoli di Musica serve il permesso Automazione: clicca qui" : (sound ? "un video, il browser o un'altra app" : "")
         }
-        f.track.title = t1; f.track.artist = t2; f.track.pos = trackPos; f.track.len = trackLen
+        f.track.title = t1; f.track.artist = t2; f.track.len = trackLen
         f.track.onText = nil
         if denied {
             f.track.onText = {
@@ -903,6 +920,10 @@ extension AppController {
         if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }
         dacNotice()
         coloreRefresh()
+        f.mini.isHidden = curTab != 11   // dove la manopola grande non c'e'
+        if f.mini.value != cur.level { f.mini.value = cur.level }
+        f.keyScr.on = screensOn && curTab == 7
+        screensRefresh()
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered

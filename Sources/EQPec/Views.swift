@@ -617,7 +617,7 @@ final class DialView: FlippedView, NSTextFieldDelegate {
         field = nil; f.abortEditing(); f.removeFromSuperview(); needsDisplay = true
         return true
     }
-    private static func metal(_ r: CGFloat) -> NSImage {
+    static func metal(_ r: CGFloat) -> NSImage {
         let side: CGFloat = 2 * (r + 16)
         return NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
             let c = NSPoint(x: side / 2, y: side / 2)

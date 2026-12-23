@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.24.0"
+let appVersion = "0.25.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -184,6 +184,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let colorePage = ColorePage(frame: .zero), colorProbe = ColorProbe()   // 0.24.0
     let pultecPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var pultecKnobs: [FrontKnob] = []
+    var scr = ScreenData(), scrTrack = "\u{1}", scrDistAt = Date.distantPast, scrHarmKey = ""   // 0.25.0 schermi
+    var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0
+    var posClock = 0.0, posAt = Date.distantPast   // 0.25.0 il tempo del brano scorre da solo fra una lettura e l'altra
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
     var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
     let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
@@ -307,7 +310,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     set pp to 0
                     set du to 0
                     try
-                        set pp to ((player position) as integer)
+                        set pp to ((player position) * 1000 as integer)
                         set du to ((duration of t) as integer)
                     end try
                     return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text) & tab & (pp as text) & tab & (du as text)
@@ -2237,7 +2240,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let pr = r.components(separatedBy: "\t")
             let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             asRate = sr
-            trackPos = (!musicErr && pr.count >= 7) ? (Int(pr[5].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
+            trackPos = (!musicErr && pr.count >= 7) ? (Int(pr[5].trimmingCharacters(in: .whitespaces)) ?? 0) : 0   // millesimi
+            songClock(Double(trackPos) / 1000)
             trackLen = (!musicErr && pr.count >= 7) ? (Int(pr[6].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); drBlocks = []; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
             updateTrackFormat()

@@ -100,6 +100,7 @@ final class ColorProbe {
 final class ColorCurveView: FlippedView {
     struct Line { let name: String, color: NSColor, dash: [CGFloat], main: Bool, values: [Double] }
     var lines: [Line] = [] { didSet { needsDisplay = true } }
+    var spectrum: [Double] = [] { didSet { needsDisplay = true } }   // la musica, dietro: 20 Hz - Axis.fMax
     var freqs: [Double] = []
     var title = "", marks: [(Double, String)] = [], floorDb = 6.0, topDb = 6.0, auto = true
     override func draw(_ dirtyRect: NSRect) {
@@ -115,6 +116,15 @@ final class ColorCurveView: FlippedView {
         let span = log10(f1 / f0)
         func x(_ f: Double) -> CGFloat { x0 + CGFloat(log10(f / f0) / span) * (x1 - x0) }
         func y(_ v: Double) -> CGFloat { y0 + CGFloat((top - max(-low, min(top, v))) / (top + low)) * (y1 - y0) }
+        if !spectrum.isEmpty {
+            Front.rgb(0.42, 0.60, 0.85, 0.12).setFill()
+            for (i, db) in spectrum.enumerated() {
+                let a = Axis.f(Double(i) / Double(spectrum.count)), b = Axis.f(Double(i + 1) / Double(spectrum.count))
+                if a < f0 || b > f1 * 1.02 { continue }
+                let h = CGFloat(max(0, min(1, (db + 84) / 78))) * (y1 - y0)
+                if h > 0.5 { NSRect(x: x(a) + 0.5, y: y1 - h, width: max(1, x(b) - x(a) - 1), height: h).fill(using: .sourceOver) }
+            }
+        }
         let step: Double = (top + low) / 4
         for i in 0...4 {
             let v = top - Double(i) * step
@@ -257,7 +267,7 @@ extension AppController {
         for k in p.knobs { frontShow(k) }
         let a = DACPanel.shared.analogSetting(), t = DACPanel.shared.timbreSetting()
         let fs = audio.sampleRate > 0 ? audio.sampleRate : 44100
-        let key = "\(a) \(t) \(fs)"
+        let key = colorKey(a, t, fs)   // 0.25.0 prima la stampa delle strutture del motore era sempre uguale: il grafico restava fermo
         guard key != p.shown, Date().timeIntervalSince(p.at) > 0.12 else { return }   // si rimisura solo se qualcosa e' cambiato
         p.shown = key; p.at = Date()
         var pal = a, ton = a
