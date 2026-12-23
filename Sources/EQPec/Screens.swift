@@ -74,7 +74,7 @@ final class ScreenView: FlippedView {
         Front.text(s, x, y, Theme.font(size, .regular), c, a, maxWidth: w)
     }
     override func draw(_ dirtyRect: NSRect) {
-        Front.window(bounds)
+        Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()   // la cornice c'e' gia' nel vetro
         switch page {
         case .dist: drawDist()
         case .dyn: drawDyn()
@@ -382,18 +382,25 @@ extension AppController {
             if drIn >= 14 { dr += ", molto aperta" } else if drIn >= 11 { dr += ", aperta" } else if drIn >= 9 { dr += ", compressa" } else { dr += ", schiacciata" }
         }
         let fl = DACHint.filters.first { $0.id == d.integer(forKey: "dacFilter") }?.name ?? ""
-        let act = DACPanel.shared.activeNames().filter { !$0.hasPrefix("DAC ") }
-        let alb: String = lastAlbum.isEmpty ? "–" : lastAlbum, gen: String = lastGenre.isEmpty ? "–" : lastGenre
+        let names = DACPanel.shared.activeNames()
+        let tim = names.first { $0.hasPrefix("Timbro (") }.map { String($0.dropFirst(8).dropLast()) } ?? "niente"
+        let act = names.filter { !$0.hasPrefix("DAC ") && !$0.hasPrefix("Timbro (") }
+        let gen: String = lastGenre.isEmpty ? "–" : lastGenre
         let ff: String = fmt.isEmpty ? "Musica non lo dice" : fmt, onn: String = act.isEmpty ? "niente" : act.joined(separator: " · ")
         let dd: String = DACPanel.shared.dacOn ? dacName() + ", " + fl : "spento"
-        scr.song = [("Disco", alb), ("Genere", gen), ("Formato", ff), ("Dinamica", dr), ("DAC", dd), ("Acceso", onn)]
-        // compressione: quanto ha schiacciato il limitatore negli ultimi 10 s, se no il confronto della dinamica
-        let hit: Double = scr.dyn.suffix(20).map { $0.2 }.max() ?? 0
+        scr.song = [("Genere", gen), ("Formato", ff), ("Dinamica", dr), ("DAC", dd), ("Timbro", tim), ("Altro", onn)]
+        // compressione: tutto quello che si vede nel grafico (2 minuti), non solo l'ultimo momento
+        let red = scr.dyn.map { $0.2 }, hit: Double = red.max() ?? 0
+        var times = 0, inside = false
+        for v in red { if v > 0.3 { if !inside { times += 1 }; inside = true } else { inside = false } }
         scr.pressBad = false
         if bypass || !powered { scr.press = "EQPec non agisce" }
-        else if hit > 0.3 { scr.pressBad = true; scr.press = "sì: picchi giù di " + Front.num(hit) + " dB, abbassa il Livello" }
+        else if times > 0 {
+            scr.pressBad = true
+            scr.press = (times == 1 ? "una volta" : "\(times) volte") + ", fino a " + Front.num(hit) + " dB: abbassa il Livello"
+        } else if drIn >= 0 && drIn - drOut >= 2.5 { scr.pressBad = true; scr.press = String(format: "DR %.0f → %.0f: qualcosa comprime", drIn, drOut) }
         else if drIn < 0 { scr.press = "nessuna finora · grigio IN, blu OUT" }
-        else { scr.press = String(format: "nessuna · DR %.0f → %.0f", drIn, drOut); if drIn - drOut >= 2.5 { scr.pressBad = true; scr.press = String(format: "DR %.0f → %.0f: qualcosa comprime", drIn, drOut) } }
+        else { scr.press = String(format: "nessuna · DR %.0f → %.0f", drIn, drOut) }
         scr.who = screenWho()
         let hm = DateFormatter(); hm.dateFormat = "H:mm"
         scr.events = DiaryWindow.shared.events.suffix(2).reversed().map { (hm.string(from: $0.t), $0.who + ": " + $0.text) }
@@ -430,7 +437,7 @@ extension AppController {
             if m >= 1.5 { st = "troppa"; c = Front.red } else if m >= 0.3 { st = "al limite"; c = Front.amber }
             r.append(("Controllo", "distorsione aggiunta " + p + "%", st, c))
         } else { r.append(("Controllo", "aspetta la musica", "fermo", Front.dim)) }
-        let cut: Double = cur.level - (dial.live ?? cur.level)
+        let cut: Double = cur.level + lastPre - (dial.live ?? cur.level + lastPre)
         if cut > 0.25 { r.append(("Volume", "tolti " + Front.num(cut) + " dB per non distorcere", "lavora", Front.amber)) }
         else { r.append(("Volume", "i picchi hanno spazio", "fermo", Front.dim)) }
         let mine = !sup.active("DAC")

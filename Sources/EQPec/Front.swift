@@ -886,6 +886,7 @@ extension AppController {
         if !colorePage.isHidden && colorePage.curve.spectrum != spec { colorePage.curve.spectrum = spec }
         guard !f.isHidden else { return }
         if pk.count >= 4 { f.left.feed(pk[0], pk[2]); f.right.feed(pk[1], pk[3]) }
+        dial.fixed = lastPre; f.dial.fixed = lastPre
         f.dial.live = dial.live
         if f.curve.spectrum != spec { f.curve.spectrum = spec }
     }
@@ -930,7 +931,7 @@ extension AppController {
         // solo quando EQPec toglie volume da solo: quanto, e chi
         let parts: [(Double, String)] = [(limRed, "limitatore"), (-eqc_protect_db(audio.dsp), "anti-distorsione"), (-eqc_headroom_db(audio.dsp), "tetto volume")]
         let who = parts.max { $0.0 < $1.0 }
-        let cut: Double = cur.level - (dial.live ?? cur.level)
+        let cut: Double = cur.level + lastPre - (dial.live ?? cur.level + lastPre)
         if !powered || bypass { f.outText.big = powered ? "originale" : "spento"; f.outText.small = "" }
         else if cut > 0.25 { f.outText.big = "−" + Front.num(cut) + " dB"; f.outText.small = "tolti: " + (who?.1 ?? "") }
         else { f.outText.big = ""; f.outText.small = "" }

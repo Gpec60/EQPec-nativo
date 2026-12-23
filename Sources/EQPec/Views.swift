@@ -489,6 +489,8 @@ final class DialView: FlippedView, NSTextFieldDelegate {
     /// 0.16.0 livello vero in uscita (si muove con tetto, anti-distorsione e limitatore): pallino ambra sull'anello
     var live: Double? = nil { didSet { if let a = live, let b = drawnLive, abs(a - b) < 0.02 { return }; needsDisplay = true } }
     private var drawnLive: Double? = nil   // 0.20.1 confronto col valore disegnato: prima gli ultimi passetti si perdevano e la cifra restava vecchia
+    /// 0.25.3 parte fissa (profilo cuffia): non conta come volume tolto da solo
+    var fixed = 0.0 { didSet { if abs(fixed - oldValue) > 0.01 { needsDisplay = true } } }
     let minV = -24.0, maxV = 12.0
     var onChange: ((Double) -> Void)?
     /// 0.18.0 frecce curve a LED blu: -1 il volume automatico sta abbassando, +1 sta alzando. Restano accese un attimo e si spengono piano
@@ -550,7 +552,8 @@ final class DialView: FlippedView, NSTextFieldDelegate {
         }
         // blu: il livello scelto, sulla manopola. Ambra: quello che esce davvero, sul bordo
         dot((135 + frac * 270) * .pi / 180, r - 13, 3.4, ledBlue)
-        if let lv = live, lv < value - 0.25 {   // 0.23.0 si vede solo quando EQPec frena
+        if let raw = live, raw - fixed < value - 0.25 {   // 0.23.0 si vede solo quando EQPec frena
+            let lv = raw - fixed
             let lf = (max(minV, min(maxV, lv)) - minV) / (maxV - minV)
             dot((135 + lf * 270) * .pi / 180, r + 4.5, 3.2, ledAmber)
         }
