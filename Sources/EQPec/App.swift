@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.32.0"
+let appVersion = "0.33.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -269,6 +269,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
     var dacPgLens = false
+    var dacOutItem: NSMenuItem? = nil
     var dacPgKey = "", dacPgBusy = false, dacPgName = "", dacPgOldName = ""
     var dacPgRep: eqc_dac_report? = nil, dacPgOld: eqc_dac_report? = nil
     var dacReport = eqc_dac_report(), dacReportKey = "", dacReportBusy = false
@@ -3705,6 +3706,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let ck = au.addItem(withTitle: "Orologio agganciato (senza ricalcolo)", action: #selector(toggleClockLock(_:)), keyEquivalent: "")   // 0.19.0
         ck.target = self; ck.state = d.bool(forKey: "clockLock") ? .on : .off
         ck.toolTip = "Il ponte EQPec segue l'orologio delle cuffie: macOS non deve più ricalcolare il segnale (bit perfect anche sull'orologio). Se non regge, EQPec torna da solo alla correzione di macOS."
+        let dx = au.addItem(withTitle: "Escludi i DAC virtuali (anche da Demiurgo e Tiranno)", action: #selector(toggleDacOut(_:)), keyEquivalent: "")
+        dx.target = self; dx.state = DACPanel.shared.excluded ? .on : .off; dacOutItem = dx
         do {   // 0.16.3
             let li = au.addItem(withTitle: "Loudness automatico a volume basso", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
             li.target = self; li.state = loudOn ? .on : .off; loudItem = li

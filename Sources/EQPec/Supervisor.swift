@@ -319,10 +319,16 @@ extension AppController {
     }
     /// hai mosso tu un controllo della finestra DAC e Timbro: quello scenario e' tuo
     // ---- 0.26.0 DAC e filtro: decide lui, o tu ----
+    /// 0.33.0 col Demiurgo il DAC si accende solo se il suo carattere si sente; col Tiranno, o col filtro scelto da te, sempre
+    func dacWorth(_ plan: SupPlan) -> Bool {
+        if !demiurgo || tiranno || !DACPanel.shared.filterAuto { return true }
+        guard let t = DACHint.table[plan.dac] else { return true }
+        return t[0] >= 0.01 || t[1] > -96 || t[2] < -1
+    }
     func supDacApply(_ plan: SupPlan) {
         guard sup.on else { return }
         let p = DACPanel.shared
-        if sup.active("DAC"), plan.dacOn || sup.mode("DAC") == .dose, let i = DACModel.all.firstIndex(where: { $0.name.hasPrefix(plan.dac) }), p.modelIndex != i {
+        if sup.active("DAC"), (plan.dacOn && dacWorth(plan)) || sup.mode("DAC") == .dose, let i = DACModel.all.firstIndex(where: { $0.name.hasPrefix(plan.dac) }), p.modelIndex != i {
             p.supModel(i)
             sup.log("DAC: scelgo " + DACModel.all[i].name)
         }
@@ -336,7 +342,7 @@ extension AppController {
         sup.log(name + ": torna a me")
         if supScene >= 0 {
             let pl = Supervisor.plan(supScene)
-            if what == "dac" && pl.dacOn && !DACPanel.shared.dacOn { DACPanel.shared.supSet(["dacOn": true]) }
+            if what == "dac" && pl.dacOn && dacWorth(pl) && !DACPanel.shared.dacOn { DACPanel.shared.supSet(["dacOn": true]) }
             supDacApply(pl)
         }
         flash(name + (supScene >= 0 ? " lo ha scelto il Supervisore per questo brano" : " lo sceglie il Supervisore appena riconosce il brano"))
@@ -491,7 +497,7 @@ extension AppController {
         // DAC
         let mDac = sup.mode("DAC")
         if mDac == .auto || mDac == .dose {
-            flag("dacOn", mDac == .dose ? true : plan.dacOn)
+            flag("dacOn", mDac == .dose ? true : plan.dacOn && dacWorth(plan))
         }
         supDacApply(plan)   // 0.26.0 un DAC della lista e un filtro, col loro nome
         // 0.18.0 Analogico: Pultec e Baxandall, piccoli tocchi che salgono e scendono piano
@@ -567,7 +573,7 @@ extension AppController {
         // cosa sta facendo, in parole
         var parts: [String] = []
         func m(_ s: String) -> SupMode { sup.mode(s) }
-        if m("DAC") != .off && d.bool(forKey: "dacOn") {
+        if m("DAC") != .off && DACPanel.shared.dacOn {
             let fl = ["breve", "WTA 2048", "WTA 8192", "sinc", "fase minima", "lento", "NOS"][max(0, min(6, d.integer(forKey: "dacFilter")))]
             let st = ["", ", op-amp", ", transistor A", ", valvola", ", trasformatore"][max(0, min(4, d.integer(forKey: "dacStage")))]
             let ch = ["", ", caldo", ", incisivo", ", morbido"][max(0, min(3, d.integer(forKey: "dacChar")))]
@@ -637,7 +643,7 @@ extension AppController {
     /// e' acceso davvero? (per il rapporto)
     func supModuleOn(_ s: String) -> Bool {
         switch s {
-        case "DAC": return d.bool(forKey: "dacOn")
+        case "DAC": return DACPanel.shared.dacOn
         case "Timbro": return d.bool(forKey: "timOn") && (d.double(forKey: "timColore") + d.double(forKey: "timAria") + d.double(forKey: "timAttacco") + abs(d.double(forKey: "timScena") - 1)) > 0.05
         case "Armoniche": return d.integer(forKey: "harmType") > 0 && d.double(forKey: "harmAmount") > 0.05
         case "Nastro": return d.bool(forKey: "tapeOn")

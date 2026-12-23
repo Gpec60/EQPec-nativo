@@ -866,6 +866,7 @@ extension AppController {
         m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: kn)
     }
     @objc func filterPicked(_ it: NSMenuItem) {
+        if dacBarred() { return }
         if it.tag < 0 { DACPanel.shared.onLui?("filtro") } else { DACPanel.shared.chooseFilter(it.tag) }
         frontRefresh()
     }
@@ -878,6 +879,7 @@ extension AppController {
         return t == 0 && b > 0 ? min(DACPanel.typeTitles.count - 1, DACPanel.typeTitles.count - DACModel.all.count + b - 1) : t
     }
     func dacName() -> String {
+        if DACPanel.shared.excluded { return "escluso" }
         guard DACPanel.shared.dacOn else { return "spento" }
         if let m = DACPanel.shared.model ?? DACPanel.shared.baseModel { return m.name.components(separatedBy: " (").first ?? m.name }
         let dt = d.integer(forKey: "dacType"), all = DACPanel.typeTitles
@@ -922,6 +924,7 @@ extension AppController {
     }
     func frontKnobTurn(_ kn: FrontKnob, _ dv: Double) {
         let x = FrontFn.of(kn.fn)
+        if x.key.hasPrefix("dac"), dacBarred() { return }
         if x.key == "dacFilter" {
             if frontKey != x.key { frontKey = x.key; frontAcc = 0 }
             frontAcc += dv
@@ -964,13 +967,13 @@ extension AppController {
             let n = max(1, DACPanel.typeTitles.count - 1)
             k.frac = Double(dacIndex()) / Double(n)
             let nm = dacName()
-            k.text = (sup.active("DAC") && DACPanel.shared.modelIndex >= 0 && nm != "spento" ? "lui: " : "") + nm
+            k.text = (sup.active("DAC") && DACPanel.shared.modelIndex >= 0 && DACPanel.shared.dacOn ? "lui: " : "") + nm
             return
         }
         if x.key == "dacFilter" {
             let i = DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0
             k.frac = Double(i) / Double(DACHint.filters.count - 1)
-            k.text = DACPanel.shared.dacOn ? (DACPanel.shared.filterAuto ? "lui: " : "") + DACHint.filters[i].name : "DAC spento"
+            k.text = DACPanel.shared.dacOn ? (DACPanel.shared.filterAuto ? "lui: " : "") + DACHint.filters[i].name : (DACPanel.shared.excluded ? "DAC escluso" : "DAC spento")
             return
         }
         if x.key == "dacOs" {
@@ -1036,7 +1039,20 @@ extension AppController {
         }
         m.popUp(positioning: m.item(withTag: now), at: NSPoint(x: 10, y: 60), in: kn)
     }
-    @objc func frontDACPicked(_ i: NSMenuItem) { DACPanel.shared.choose(i.tag); frontRefresh() }
+    @objc func toggleDacOut(_ m: Any?) {
+        let on = !DACPanel.shared.excluded
+        DACPanel.shared.exclude(on); dacOutItem?.state = on ? .on : .off
+        diaryEvent(on ? "DAC virtuali esclusi" : "DAC virtuali riammessi", who: "Tu")
+        flash(on ? "DAC virtuali esclusi: suona solo il DAC vero. Vale anche per Demiurgo e Tiranno" : "DAC virtuali riammessi")
+        refreshCurve(); frontRefresh()
+    }
+    /// 0.33.0 esclusi: nessuna scelta li riaccende
+    func dacBarred() -> Bool {
+        guard DACPanel.shared.excluded else { return false }
+        if Date() > flashUntil { flash("I DAC sono esclusi: per usarli premi «DAC esclusi» nella pagina DAC") }
+        return true
+    }
+    @objc func frontDACPicked(_ i: NSMenuItem) { if dacBarred() { return }; DACPanel.shared.choose(i.tag); frontRefresh() }
 
     func needleTick() {
         let now = CACurrentMediaTime(), dt = needleAt > 0 ? now - needleAt : 1.0 / 60
@@ -1179,7 +1195,7 @@ enum DACHint {
         "dCS Bartók APEX": [4e-05, -118, -0.36],
         "iFi nano iDSD Black Label": [0.00409, -109.4, -0.62]]
     static func expect(from a: String, to b: String) -> String {
-        if b == "spento" { return "Senza DAC virtuale: resta solo quello vero del Mac" }
+        if b == "spento" || b == "escluso" { return "Senza DAC virtuale: resta solo quello vero del Mac" }
         guard let y = table[b] else { return "Impostazioni su misura: i numeri li trovi nella pagina DAC" }
         let x = table[a] ?? [0, -140, 0]   // dal DAC spento, o su misura: confronto con un DAC perfetto
         let dh = y[2] - x[2]

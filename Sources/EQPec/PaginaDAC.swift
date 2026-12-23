@@ -197,6 +197,7 @@ final class DacPage: FlippedView {
     let road = DacRoad(), map = DacMap(), traits = DacTraits(), hit = DacHit()
     let words = NSTextField(wrappingLabelWithString: "")
     let toAnalyze = FrontText(), toAll = FrontText(), toHear = FrontText()
+    let keyOut = FrontKey("Escludi i DAC", tip: "Toglie del tutto i DAC virtuali: suona solo quello vero. Vince su Demiurgo, Tiranno e su ogni scelta. Resta così finché non lo ripremi.")
     var knobs: [FrontKnob] = []
     var version = "", wrote = "", roadKey = "", traitsKey = ""
     private var back: NSImage?
@@ -205,7 +206,8 @@ final class DacPage: FlippedView {
         road.frame = NSRect(x: 57, y: 107, width: 986, height: 124)
         map.frame = NSRect(x: 57, y: 241, width: 446, height: 236)
         traits.frame = NSRect(x: 513, y: 241, width: 530, height: 236)
-        hit.frame = NSRect(x: 437, y: 489, width: 236, height: 148)
+        hit.frame = NSRect(x: 437, y: 489, width: 236, height: 102)
+        keyOut.frame = NSRect(x: 440, y: 599, width: 230, height: 38); keyOut.lamp = Front.amber; addSubview(keyOut)
         map.toolTip = "Ogni punto è un DAC della lista. A destra quelli con meno distorsione, in alto quelli più silenziosi. In blu quello che suona adesso, misurato da EQPec; in arancione quello di prima."
         traits.toolTip = "Misure del DAC virtuale che suona adesso. «Si sente?» è una stima per un orecchio normale a volume normale."
         hit.toolTip = "Un colpo secco che passa nel DAC. Le onde prima del colpo sono l'eco del filtro. In grigio il DAC di prima."
@@ -240,13 +242,14 @@ extension AppController {
         p.build()
         for k in p.knobs { wire(k) }
         p.map.onPick = { [weak self] i in
-            guard let self = self else { return }
+            guard let self = self, !self.dacBarred() else { return }
             DACPanel.shared.choose(DACPanel.typeTitles.count - DACModel.all.count + i); self.frontRefresh()
         }
         p.toAnalyze.onClick = { [weak self] in guard let self = self else { return }; DACPanel.shared.open(tab: 5, beside: self.window) }
         p.toAll.onClick = { [weak self] in guard let self = self else { return }; DACPanel.shared.open(tab: 4, beside: self.window) }
+        p.keyOut.onClick = { [weak self] in self?.toggleDacOut(nil) }
         p.toHear.onClick = { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, !self.dacBarred() else { return }
             let on = !DACPanel.shared.lens
             if on { _ = self.leaveOriginal() }
             DACPanel.shared.setLens(on); self.frontRefresh()
@@ -267,6 +270,9 @@ extension AppController {
         let hear: String = lens ? "Torna normale" : "Fammi sentire"
         if p.toHear.small != hear { p.toHear.small = hear; p.toHear.smallColor = lens ? Front.amber : Front.blue }
         for k in p.knobs { frontShow(k) }
+        let out = DACPanel.shared.excluded, face: String = out ? "DAC esclusi" : "Escludi i DAC"
+        p.keyOut.on = out
+        if p.keyOut.title != face { p.keyOut.title = face }
         dacGraphRefresh()
         if p.hit.now != colorPanel.impulse.now { p.hit.now = colorPanel.impulse.now }
         if p.hit.before != colorPanel.impulse.before { p.hit.before = colorPanel.impulse.before }
@@ -288,7 +294,7 @@ extension AppController {
             }
         }
         let fresh = s.on != 0 && key == dacPgKey
-        let show: String = s.on == 0 ? "off" : (fresh ? key : "wait")
+        let show: String = s.on == 0 ? "off " + name : (fresh ? key : "wait")
         if show != p.traitsKey {
             p.traitsKey = show
             p.traits.wait = s.on == 0 ? "DAC spento: il suono passa intatto" : "lo sto misurando…"
@@ -331,7 +337,11 @@ extension AppController {
     }
     private func dacWords(_ p: DacPage, _ s: eqc_dac, _ name: String, _ fresh: Bool) {
         var body = "", versus = "", diff = ""
-        if s.on == 0 { body = "Il DAC virtuale è spento: senti solo quello vero. Gira Archita, o clicca un punto della mappa, per accenderne uno." }
+        if s.on == 0 {
+            body = "Il DAC virtuale è spento: senti solo quello vero. Gira Archita, o clicca un punto della mappa, per accenderne uno."
+            if demiurgo && sup.active("DAC") && supScene >= 0 { body = "Il Demiurgo lo tiene spento: in questo brano un DAC virtuale non aggiungerebbe niente che si senta. Suona solo quello vero." }
+            if DACPanel.shared.excluded { body = "I DAC virtuali sono esclusi, anche per Demiurgo e Tiranno. Suona solo quello vero. Per riaverli premi «DAC esclusi»." }
+        }
         else if fresh, let r = dacPgRep {
             body = DACJudge.overall(r, filter: Int(s.filter), stage: Int(s.stage), char: Int(s.character))
             if DACPanel.shared.lens { body = "LENTE ACCESA. Stai sentendo una caricatura: i difetti di questo DAC sono ingranditi, con le stesse proporzioni. Clicca altri punti della mappa e senti come cambia il carattere." }

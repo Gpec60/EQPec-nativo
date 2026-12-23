@@ -26,7 +26,10 @@ final class DACPanel: NSObject, NSWindowDelegate {
     let lights = LiveLights(frame: .zero)   // 0.16.3
     /// la finestra e' aperta sulla scheda DAC? (le luci si aggiornano solo allora)
     var lightsVisible: Bool { (window?.isVisible ?? false) && d.integer(forKey: "dacTab") == 4 }
-    var dacOn: Bool { d.bool(forKey: "dacOn") }
+    var dacOn: Bool { d.bool(forKey: "dacOn") && !excluded }
+    /// 0.33.0 DAC esclusi: vince su tutti (Demiurgo, Tiranno, Supervisore e scelte a mano). Lo toglie solo Giuseppe
+    var excluded: Bool { d.bool(forKey: "dacExcluded") }
+    func exclude(_ on: Bool) { d.set(on, forKey: "dacExcluded"); if on { lens = false }; apply() }
     /// 0.16.0 il Consigliere decide anche il Timbro
     var aiOn: Bool { d.bool(forKey: "aiTimbre") }
     /// per il tasto della scheda Analisi: lo stesso volume nel Bypass vale anche per il pulsante principale?
@@ -219,7 +222,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     /// 0.18.0 le impostazioni del DAC come le riceve il motore (anche per l'analizzatore)
     func dacSetting() -> eqc_dac {
         var s = eqc_dac()
-        s.on = d.bool(forKey: "dacOn") ? 1 : 0
+        s.on = dacOn ? 1 : 0
         s.listen = Int32(listenSeg.selectedSegment < 0 ? 0 : listenSeg.selectedSegment)
         s.filter = int("dacFilter"); s.converter = int("dacConv")
         s.amount = amounts[max(0, min(amounts.count - 1, d.integer(forKey: "dacAmount")))]
@@ -281,7 +284,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         let ht = d.integer(forKey: "harmType")
         if ht > 0 && num("harmAmount") > 0 { r.append("Armoniche " + ["", "pari", "dispari", "miste"][min(3, ht)]) }
         if d.bool(forKey: "tapeOn") { r.append("Nastro") }
-        if d.bool(forKey: "dacOn") {
+        if dacOn {
             let st = d.integer(forKey: "dacStage")
             if let m = model, max(m.set.h2, m.set.h3) >= 0.002 { r.append("DAC " + m.name) }
             if st > 0 { r.append("stadio d'uscita " + ["", "op-amp", "transistor", "valvola", "trasformatore"][min(4, st)]) }
