@@ -631,6 +631,7 @@ final class FrontPanel: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         if back == nil { back = Front.glass(bounds, [mL, mR, cv], version) }
         back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        Front.text("LIVELLO", 510, 628, Front.engraved(12.5), Front.ivory, .right, kern: 2)   // nome della manopola grande, accanto al suo numero
     }
 }
 
