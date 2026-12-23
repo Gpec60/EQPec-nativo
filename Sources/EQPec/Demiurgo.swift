@@ -41,6 +41,7 @@ extension AppController {
     func demiFilters(_ t: [UserFilter]) -> [UserFilter] {
         var o = t
         if tiranno { for i in o.indices where o[i].hasGain && o[i].gain > 0 && o[i].freq < 400 { o[i].gain = 0 } }   // 0.36.1 niente calore
+        if tiranno { for i in o.indices where o[i].hasGain && o[i].gain < 0 && o[i].freq >= 4000 { o[i].gain = airScene ? 0 : max(-1, o[i].gain) } }   // 0.36.2 niente tagli in alto: allontanavano i musicisti
         if airScene { for i in o.indices where o[i].hasGain && o[i].gain < -1.5 && o[i].freq >= 2000 && o[i].freq <= 9500 { o[i].gain = -1.5 } }   // 0.31.0
         if demiHas("Niente") { for i in o.indices where o[i].hasGain { o[i].gain = 0 }; return o }
         guard demiHas("Palette") || demiHas("Pultec") else { return o }

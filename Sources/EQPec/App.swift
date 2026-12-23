@@ -1653,7 +1653,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if airScene { for k in ["pal3", "pal4"] { if let v = want[k] { want[k] = max(-1, v) } } }   // 0.31.0
         if tiranno {   // 0.36.1 i musicisti avanti: niente calore in basso, un po' di presenza a 2,5 kHz
             for (k, v) in want where k.hasPrefix("pal") { want[k] = min(["pal0", "pal1", "pal2"].contains(k) ? 0 : 2, v) }
-            want["pal3"] = max(1.5, want["pal3"] ?? 0)
+            let bg: [Double] = cur.gains
+            let mine: Double = bg.count > 22 ? (bg[20] + bg[21] + bg[22]) / 3 : 0
+            want["pal3"] = mine >= 3 ? 0 : max(1.5, want["pal3"] ?? 0)   // 0.36.2 se la presenza c'e' gia' nelle bande (Gara) non si somma
+            for k in ["pal4", "pal5"] { want[k] = max(airScene ? 0 : -1, want[k] ?? 0) }   // 0.36.2 gli alti non scendono
         }
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
