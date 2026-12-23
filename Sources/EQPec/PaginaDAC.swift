@@ -68,7 +68,7 @@ final class DacMap: FlippedView {
             let old = n == before
             (old ? Front.amber : Front.dim).setFill()
             NSBezierPath(ovalIn: NSRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)).fill()
-            if old { Front.text(n, p.x, p.y - 11, Theme.font(10.5, .regular), Front.amber) }
+            if old { let left = p.x > W - 110; Front.text(n, left ? p.x - 8 : p.x + 8, p.y + 1, Theme.font(10.5, .regular), Front.amber, left ? .right : .left) }
             else if let l = DacMap.labels[n] { Front.text(l, p.x, p.y - 10, Theme.font(9.5, .regular), Front.dim) }
         }
         if let h = here {
@@ -179,7 +179,8 @@ final class DacHit: FlippedView {
         Front.window(bounds)
         let W = bounds.width, H = bounds.height
         Front.text("Un colpo, da vicino", 18, 20, Theme.font(12, .regular), Front.ivory, .left)
-        let y0: CGFloat = H * 0.66, k: CGFloat = H * 0.42
+        let y0: CGFloat = H * 0.66, k: CGFloat = min(H * 0.42, H * 0.66 - 36)   // il picco resta sotto il titolo
+        if a.isEmpty { Front.text("DAC spento", bounds.midX, H * 0.55, Theme.font(12, .regular), Front.dim); return }
         for (v, c, w) in [(b, Front.dim, CGFloat(1.1)), (a, Front.blue, CGFloat(1.9))] where v.count > 2 {
             let p = NSBezierPath(); p.lineJoinStyle = .round; p.lineWidth = w
             for (i, z) in v.enumerated() {
@@ -274,8 +275,10 @@ extension AppController {
         p.keyOut.on = out
         if p.keyOut.title != face { p.keyOut.title = face }
         dacGraphRefresh()
-        if p.hit.now != colorPanel.impulse.now { p.hit.now = colorPanel.impulse.now }
-        if p.hit.before != colorPanel.impulse.before { p.hit.before = colorPanel.impulse.before }
+        let live = DACPanel.shared.dacOn
+        let w0: [Double] = live ? colorPanel.impulse.now : [], w1: [Double] = live ? colorPanel.impulse.before : []
+        if p.hit.now != w0 { p.hit.now = w0 }
+        if p.hit.before != w1 { p.hit.before = w1 }
         let s = DACPanel.shared.lensed(DACPanel.shared.dacSetting()), fs = audio.sampleRate > 0 ? audio.sampleRate : 44100
         let key = dacMeasureKey(s, fs), name = dacName()
         // misura: fuori dal suono, una volta per ogni impostazione
