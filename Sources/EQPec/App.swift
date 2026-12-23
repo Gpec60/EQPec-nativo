@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.35.1"
+let appVersion = "0.35.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -264,7 +264,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// rialzo massimo dei filtri del Consigliere. 0.20.0 liberi anche col Supervisore (12 dB); scala giu' solo se la somma e' troppa o il limitatore comprime
     var supFilterCap: Double { (tiranno ? 3.0 : demiClean ? 4.0 : 12.0) * supBoostScale }   // 0.31.0 col Tiranno si sommano in tanti: ognuno fa meno
     var autoSumCap: Double { tiranno ? 6.0 : Self.autoSumMax }
-    var airHP: Bool { d.object(forKey: "airHP") as? Bool ?? true }
+    /// 0.35.2 per ogni cuffia la sua scelta: di serie solo la CMF, le altre seguono la misura per intero
+    var airKey: String { "airHP_" + cur.profile.name }
+    var airHP: Bool { d.object(forKey: airKey) as? Bool ?? cur.profile.name.uppercased().contains("CMF") }
+    var airItem: NSMenuItem? = nil
     var hpMute = false
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
@@ -1068,6 +1071,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         hpLabel.stringValue = (cur.profile.filters.isEmpty ? "Nessun profilo cuffia" : "Cuffia: \(cur.profile.name)\(isMine ? " (mio)" : "")")
             + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
         hpLabel.toolTip = hpLabel.stringValue
+        airItem?.state = airHP ? .on : .off
     }
 
     func refreshCurve() {
@@ -1994,8 +1998,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             pkAt0 = max(pkAt0, Double(outPeakHold) * pow(10, (limRed - cur.level) / 20))
             let room: Double = -1 - 20 * log10(max(1e-4, pkAt0)) - cur.level
             let behind: Double = eqc_bypass_match_db(audio.dsp)
-            if anaQuietSec >= 5 && Date() > anaNoRaiseUntil && behind < -0.3 && room >= 0.25 && cur.level < 3 {
-                cur.level = min(3, cur.level + 0.25)
+            if anaQuietSec >= 5 && Date() > anaNoRaiseUntil && behind < -0.3 && room >= 0.25 && cur.level + lastPre < 3 && cur.level < 10 {   // 0.35.2 conta anche quello che toglie il profilo cuffia
+                cur.level = min(10, cur.level + 0.25)
                 eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
                 return
             }
@@ -2114,6 +2118,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var all = Array((loud + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         pre -= max(0, loudBass) * 0.5   // 0.16.3 solo meta': a volume basso c'e' spazio, e il limitatore ferma i rari picchi
         eqc_set_param(audio.dsp, &all, Int32(all.count), pre)
+        if abs(pre - lastPre) > 0.05 { pkAt0 = 0 }   // cuffia diversa: i picchi si rimisurano
         lastPre = pre
         if paramProbe == nil { paramProbe = eqc_create(48000) }   // solo profilo cuffia (+ Suona come): il Consigliere non lo conta nei bassi
         // 0.16.3 anche il loudness va nella sonda: il Consigliere non deve scambiarlo per "bassi gia' alzati" e toglierlo
@@ -3759,7 +3764,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
         let hpAir = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
-        hpAir.target = self; hpAir.state = airHP ? .on : .off
+        hpAir.target = self; hpAir.state = airHP ? .on : .off; airItem = hpAir
         let hpOff = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
         hpOff.target = self; hpOff.state = hpMute ? .on : .off
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
@@ -4128,7 +4133,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         diffLabel.maximumNumberOfLines = 3
         diffLabel.toolTip = "Quanto l'uscita è più alta (+) o più bassa (−) dell'ingresso, in media: EQ, casse, elettronica, livello e limitatore insieme"
-        put(diffLabel, 830, 484, 80, 40)
+        put(diffLabel, 830, 480, 80, 40)
         popup(limPopup, Self.limChoices)
         for (i, it) in limPopup.itemArray.enumerated() { it.toolTip = Self.limInfo[i] }
         limPopup.target = self; limPopup.action = #selector(limiterPicked(_:))
@@ -4151,7 +4156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(volSlider, 910, 494, 160, 20)
 
         // preset
-        section("Preset", 830, 516)
+        section("Preset", 830, 520)
         presetPopup.font = Theme.font(12, .regular)
         put(presetPopup, 826, 529, 248, 26)
         for (i, (t, sel)) in [("Salva", #selector(savePreset)), ("Importa", #selector(importPreset)), ("Esporta", #selector(exportPreset))].enumerated() {

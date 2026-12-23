@@ -49,7 +49,7 @@ extension AppController {
     /// 0.31.0 musica suonata in una stanza vera: respiri, dita e sala stanno fra 2 e 9 kHz, gli automatismi li' tagliano poco
     var airScene: Bool { sup.on && [6, 7, 8, 10].contains(supScene) }
     @objc func toggleAirHP(_ m: NSMenuItem) {
-        d.set(!airHP, forKey: "airHP"); m.state = airHP ? .on : .off
+        d.set(!airHP, forKey: airKey); m.state = airHP ? .on : .off
         applyParam(); refreshCurve()
         flash(airHP ? "Cuffia: più aria, i tagli fra 2,5 e 9,5 kHz valgono un terzo" : "Cuffia: correzione piena")
     }
