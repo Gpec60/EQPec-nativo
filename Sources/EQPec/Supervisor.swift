@@ -669,11 +669,15 @@ extension AppController {
         let mi = zip(st.inL, st.inR).map { ($0 + $1) * 0.5 }, mo = zip(st.outL, st.outR).map { ($0 + $1) * 0.5 }
         mi.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &si, 48, 20, 20000) }
         mo.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &so, 48, 20, 20000) }
+        // 0.26.2 profilo cuffia e bande non sono scelte sue: si tolgono dal conto
+        let fq: [Double] = (0..<48).map { 20 * pow(1000.0, (Double($0) + 0.5) / 48) }
+        var own = [Double](repeating: 0, count: 48)
+        eqc_group_response(audio.dsp, Int32(EQC_GROUP_EQ), fq, &own, 48)
         func band(_ lo: Double, _ hi: Double) -> Double {
             var s = 0.0, c = 0.0
             for i in 0..<48 {
                 let f = 20 * pow(1000.0, (Double(i) + 0.5) / 48)
-                if f >= lo && f < hi && si[i] > -90 { s += Double(so[i] - si[i]); c += 1 }
+                if f >= lo && f < hi && si[i] > -90 { s += Double(so[i] - si[i]) - own[i]; c += 1 }
             }
             return c > 0 ? s / c : 0
         }
@@ -791,9 +795,9 @@ extension AppController {
         // 0.18.1 bassi e alti giudicati insieme al disco: alzare i bassi di un disco che ne ha pochi e' giusto, gonfiarli a uno che ne ha gia' e' troppo
         let b = supBass ?? 0, t = supTreb ?? 0
         let dB = r.dev["bass"] ?? 0, dA = r.dev["air"] ?? 0
-        func disc(_ d: Double, _ what: String) -> String { abs(d) < 1.5 ? "il disco ha \(what) nella norma" : String(format: d < 0 ? "il disco ha %@ sotto il tipico (%+.1f dB)" : "il disco ha già %@ sopra il tipico (%+.1f dB)", what, d) }
+        func disc(_ d: Double, _ what: String) -> String { d < -12 ? "in questo brano quasi non ci sono \(what)" : abs(d) < 1.5 ? "il disco ha \(what) nella norma" : String(format: d < 0 ? "il disco ha %@ sotto il tipico (%+.1f dB)" : "il disco ha già %@ sopra il tipico (%+.1f dB)", what, d) }
         if b >= 1 {
-            let over = b > 3 && dB > -1.5, comp = dB <= -1.5 && b <= -dB + 1.5
+            let over = b > 3 && (dB > -1.5 || dB < -12), comp = dB <= -1.5 && dB >= -12 && b <= -dB + 1.5
             parts.append(String(format: "bassi più pieni (%+.1f dB): ", b) + disc(dB, "bassi") + (comp ? ", quindi giusto" : over ? ", quindi troppo" : b > -dB + 1.5 && dB < 0 ? ", un po' più del necessario" : ""))
             if over { bad += 1 }
         } else if b <= -1 {

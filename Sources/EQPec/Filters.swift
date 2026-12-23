@@ -335,6 +335,11 @@ final class Advisor {
         // 100-250 Hz) fino a -5 dB; senza profilo cuffia 1 dB in piu' quando sono gonfi. 0.16.2: niente tetto prudente, solo ±12 dB di sicurezza.
         let bassDead = sc == Self.classicScene ? 3.5 : min(ref.bassDead, 2)
         var cb = corr(dB, bassDead, 1.0)   // 0.16.2 correzione piena, senza tetto prudente
+        // 0.26.2 se mancano di molto non e' un difetto del disco: in quel brano gli strumenti gravi non ci sono. Correzione piena fino a -9 dB, poi cala, da -15 niente
+        if dB < -9 && cb > 0 {
+            cb = (corr(-9, bassDead, 1.0) * max(0, min(1, (dB + 15) / 6)) * 2).rounded() / 2
+            if dB < -12 { notes.append("quasi senza strumenti gravi: i bassi non li invento") }
+        }
         if cb < 0 && !c.hasProfile { cb -= 1 }
         if cb != 0 {
             t[1].freq = cb < 0 ? 150 : t[1].freq

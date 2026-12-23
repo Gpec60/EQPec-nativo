@@ -208,6 +208,7 @@ final class ColorePage: FlippedView {
     let curve = ColorCurveView(), bars = HarmBarsView()
     var knobs: [FrontKnob] = []
     var version = "", shown = "", at = Date.distantPast
+    var mine: [ColorCurveView.Line] = [], filt: [Double] = []
     private var back: NSImage?
     private let r1 = NSRect(x: 60, y: 108, width: 690, height: 216), r2 = NSRect(x: 776, y: 108, width: 264, height: 216)
     func build() {
@@ -216,7 +217,7 @@ final class ColorePage: FlippedView {
         curve.freqs = (0...160).map { 20 * pow(1000.0, Double($0) / 160) }
         curve.marks = [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")]
         curve.title = "Il colore, in dB"
-        curve.toolTip = "Che cosa fanno alle frequenze Palette, Bassi e Alti, Pultec e nastro (0 = come a 1 kHz)."
+        curve.toolTip = "Blu: che cosa fanno le manopole di questa pagina, più il Pultec (0 = come a 1 kHz). Verde: che cosa fanno i Filtri, cioè il lavoro del Consigliere. Barre dietro: la musica."
         bars.toolTip = "Armoniche che aggiungono Armoniche, Colore, Attacco e Nastro, misurate con un tono a 1 kHz. Pari in ambra: calde. Dispari in avorio: più decise."
         addSubview(curve); addSubview(bars)
         for (i, k) in ColorePage.keys.enumerated() {
@@ -268,17 +269,26 @@ extension AppController {
         let a = DACPanel.shared.analogSetting(), t = DACPanel.shared.timbreSetting()
         let fs = audio.sampleRate > 0 ? audio.sampleRate : 44100
         let key = colorKey(a, t, fs)   // 0.25.0 prima la stampa delle strutture del motore era sempre uguale: il grafico restava fermo
-        guard key != p.shown, Date().timeIntervalSince(p.at) > 0.12 else { return }   // si rimisura solo se qualcosa e' cambiato
-        p.shown = key; p.at = Date()
-        var pal = a, ton = a
-        pal.bax_bass = 0; pal.bax_treble = 0; pal.pul_low_boost = 0; pal.pul_low_atten = 0; pal.pul_high_boost = 0; pal.pul_high_atten = 0; pal.tape_on = 0; pal.harm_type = 0
-        ton.palette = (0, 0, 0, 0, 0, 0); ton.harm_type = 0
-        let v1 = colorProbe.response(pal, fs, p.curve.freqs), v2 = colorProbe.response(ton, fs, p.curve.freqs)
-        let sum = zip(v1, v2).map { $0 + $1 }
-        p.curve.lines = [ColorCurveView.Line(name: "Palette", color: Front.amber, dash: [5, 4], main: false, values: v1),
-                         ColorCurveView.Line(name: "Toni e nastro", color: Front.dim, dash: [2, 3], main: false, values: v2),
-                         ColorCurveView.Line(name: "tutto insieme", color: Front.blue, dash: [], main: true, values: sum)]
-        p.bars.levels = colorProbe.harmonics(a, t, fs)
+        if key != p.shown, Date().timeIntervalSince(p.at) > 0.12 {   // si rimisura solo se qualcosa e' cambiato
+            p.shown = key; p.at = Date()
+            var pal = a, ton = a
+            pal.bax_bass = 0; pal.bax_treble = 0; pal.pul_low_boost = 0; pal.pul_low_atten = 0; pal.pul_high_boost = 0; pal.pul_high_atten = 0; pal.tape_on = 0; pal.harm_type = 0
+            ton.palette = (0, 0, 0, 0, 0, 0); ton.harm_type = 0
+            let v1 = colorProbe.response(pal, fs, p.curve.freqs), v2 = colorProbe.response(ton, fs, p.curve.freqs)
+            let sum = zip(v1, v2).map { $0 + $1 }
+            p.mine = [ColorCurveView.Line(name: "Palette", color: Front.amber, dash: [5, 4], main: false, values: v1),
+                      ColorCurveView.Line(name: "Toni e nastro", color: Front.dim, dash: [2, 3], main: false, values: v2),
+                      ColorCurveView.Line(name: "questa pagina", color: Front.blue, dash: [], main: true, values: sum)]
+            p.bars.levels = colorProbe.harmonics(a, t, fs)
+            p.filt = []
+        }
+        // 0.26.2 quello che fanno i Filtri (Consigliere o tuoi): si aggiorna da solo
+        var fl = [Double](repeating: 0, count: p.curve.freqs.count)
+        eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), p.curve.freqs, &fl, Int32(fl.count))
+        if fl != p.filt {
+            p.filt = fl
+            p.curve.lines = [ColorCurveView.Line(name: advAuto ? "Filtri: lui" : "Filtri", color: Front.green, dash: [], main: false, values: fl)] + p.mine
+        }
     }
     /// pagina DAC: risposta e colpo, con il DAC di prima in grigio
     func dacGraphRefresh() {
