@@ -71,6 +71,7 @@ extension AppController {
         return nil
     }
     @objc func tirannoPressed() {
+        garaEnd(restore: true)
         if tiranno {
             d.set(false, forKey: "tiranno")
             if let v = d.object(forKey: "tirannoLevel") as? Double, cur.level <= -5.9 { cur.level = v; d.set(v, forKey: "userLevel") }
@@ -97,6 +98,7 @@ extension AppController {
     }
     /// spento -> acceso; acceso con qualcosa di tuo -> se lo riprende; acceso del tutto -> spento
     @objc func demiurgoPressed() {
+        garaEnd(restore: true)
         if demiurgo && demiurgoYours().isEmpty { demiurgoOff() }
         else if demiurgo { demiurgoTake(); flash("Demiurgo: ho ripreso tutto io") }
         else { demiurgoSave(); demiurgoTake(); flash("Demiurgo acceso: gestisco tutto io. Ascolto e decido entro 30 secondi. Premi ancora per tornare com'era") }

@@ -443,7 +443,7 @@ extension AppController {
     func supTick(_ r: Advisor.Result) {
         guard sup.on else { return }
         supTicks += 1
-        guard supTicks % 10 == 0, !DACPanel.shared.lens, DACPanel.shared.testSet == nil else { return }
+        guard supTicks % 10 == 0, !DACPanel.shared.lens, DACPanel.shared.testSet == nil, !gara.on else { return }
         guard audio.running, powered, !bypass else { sup.status(hears: bypass ? "Bypass: fermo" : "Fermo: niente musica", doing: ""); return }
         guard r.ready, r.confident else { sup.status(hears: "In ascolto… (" + (r.why.isEmpty ? "riconosco il genere" : r.why) + ")", doing: ""); return }
         // genere: cambia solo se la stima resta uguale per 15 s

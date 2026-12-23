@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.35.4"
+let appVersion = "0.36.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -272,6 +272,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
+    var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
+    let garaSide = GaraCover(frame: .zero), garaMid = GaraCover(frame: .zero)
     var dacPgLens = false
     var dacOutItem: NSMenuItem? = nil
     var dacPgKey = "", dacPgBusy = false, dacPgName = "", dacPgOldName = ""
@@ -862,7 +864,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ n: Notification) { shutdown() }
+    func applicationWillTerminate(_ n: Notification) { garaEnd(restore: true); shutdown() }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
     @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); if window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
 
@@ -926,6 +928,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // MARK: acceso, bypass, A/B
 
     @objc func togglePower() {
+        garaEnd(restore: true)
         powered.toggle()
         d.set(powered, forKey: "powered")
         if powered { errorText = nil; startAudio() } else { stopAndRestore() }
@@ -996,7 +999,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func toggleBypass() {
         bypass.toggle()
-        if bypass { abxDacEnd() }
+        if bypass { abxDacEnd(); garaEnd(restore: true) }
         if bypass { DACPanel.shared.setLens(false); if bitTesting { eqc_set_bypass_matched(audio.dsp, 0) } }
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
         refreshPower()
@@ -1024,6 +1027,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// A/B: ognuno ha la sua impostazione completa. Cambiare non perde niente.
     func selectSlot(_ k: Int, quiet: Bool = false) {
         guard k != active else { return }
+        garaEnd(restore: true)
         slots[active] = cur
         active = k
         cur = slots[k]
@@ -1199,6 +1203,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.18.3 ascolta sempre (serve anche al Diario del suono), ma agisce solo se c'e' qualcosa di acceso
         if audio.running && !bypass && powered {
             let x = audio.recentIn(Spectrum.n)
+            garaFeed(x)
+            if gara.on { return }   // durante la gara nessuno tocca il suono
             advisor.feed(fft.bands(x, rate: audio.sampleRate, count: 160), dt: 0.5)
             // 0.13.6 per «Tutto il DSP»: quanto e' compresso il brano (picco - medio, media lunga) e quanto lavora il limitatore
             var pk: Float = 0, ss = 0.0
@@ -1703,6 +1709,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     func abx(_ act: Int) {   // 0 A, 1 B, 2 X, 3 risposta "X e' A", 4 risposta "X e' B", 5 nuovo test, 10/11 modo
         let p = analysisPanel
+        if act == 13 { abxDacEnd(); abxMode = 3; garaStart(); return }
+        if act >= 10 { garaEnd(restore: true) }
+        if abxMode == 3 && act <= 5 { garaAct(act); return }
         switch act {
         case 10, 11, 12: abxDacEnd(); abxMode = act - 10; abx(5); return
         case 5: abxDacEnd(); abxTrials = 0; abxRight = 0; abxX = Int.random(in: 0...1)
@@ -1988,7 +1997,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func anaAutoLevel() {
         let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardAna
         lastHardAna = hard
-        guard anaAuto, powered, !bypass, audio.running, !diaryFrozen else { anaLimSec = 0; return }
+        guard anaAuto, powered, !bypass, audio.running, !diaryFrozen, !gara.on else { anaLimSec = 0; return }
         if limRed > 0.75 { anaLimSec += 0.5 } else { anaLimSec = max(0, anaLimSec - 0.25) }   // 0.16.3 prima 2,5 dB: il limitatore schiacciava 1-2 dB senza che il volume scendesse
         // 0.16.2 anche in su: EQPec non deve suonare piu' piano dell'originale (piu' piano sembra sempre peggio).
         // Sale di un quarto di dB alla volta finche' l'uscita arriva allo stesso volume dell'ingresso, se il limitatore e' tranquillo.
@@ -2463,7 +2472,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func showTab(_ k: Int) {
-        if k != 6 { abxDacEnd() }   // 0.34.0
+        if k != 6 { abxDacEnd(); garaEnd(restore: true) }   // 0.34.0
         curTab = k; syncTabs(k)
         for v in bandViews { v.isHidden = k != 0 }
         if k == 0 {
@@ -3766,6 +3775,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
+        au.addItem(withTitle: "Gara: trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
         let hpAir = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
         hpAir.target = self; hpAir.state = airHP ? .on : .off; airItem = hpAir
         let hpOff = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")

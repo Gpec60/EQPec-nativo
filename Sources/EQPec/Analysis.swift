@@ -142,7 +142,7 @@ final class AnalysisPanel: FlippedView {
         let tt = label("", 10)
         tt.attributedStringValue = NSAttributedString(string: "TEST ALLA CIECA", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
         put(tt, 4, 398, 130, 14); testTitle = tt
-        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B", "DAC contro DAC"])
+        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B", "DAC contro DAC", "Gara: il tuo suono"])
         abxMode.controlSize = .small
         let mb = box { [weak self] _ in guard let self = self else { return }; self.showPick(); self.onABX?(10 + self.abxMode.indexOfSelectedItem) }
         abxMode.target = mb; abxMode.action = #selector(ActionBox.fire(_:))
@@ -189,12 +189,26 @@ final class AnalysisPanel: FlippedView {
     private var testViews: [NSView] = []
     private var testTitle: NSView?
     private var testHint: NSView?
+    private var garaOver = false
+    func garaFace(done: Bool) { garaOver = done; showPick() }
     let dacA = NSPopUpButton(frame: .zero, pullsDown: false), dacB = NSPopUpButton(frame: .zero, pullsDown: false)
     /// i due elenchi si vedono solo nel modo DAC contro DAC
     func showPick() {
         let closed = abxMode.isHidden, dac = abxMode.indexOfSelectedItem == 2
         dacA.isHidden = closed || !dac; dacB.isHidden = closed || !dac
-        testHint?.isHidden = closed || dac
+        testHint?.isHidden = closed || abxMode.indexOfSelectedItem >= 2
+        // 0.36.0 nella gara gli stessi tasti dicono altro
+        let g = abxMode.indexOfSelectedItem == 3
+        if abxButtons.count == 6 {
+            abxButtons[2].isHidden = closed || g
+            let t = g ? ["A", "B", "X", "Meglio A", "Meglio B", garaOver ? "Ricomincia" : "Uguali"] : ["A", "B", "X", "X è A", "X è B", "Nuovo test"]
+            let xs: [CGFloat] = g ? [322, 364, 406, 418, 502, 586] : [322, 364, 406, 460, 530, 610]
+            for i in 0..<6 {
+                abxButtons[i].title = t[i]
+                abxButtons[i].frame.origin.x = xs[i]
+                abxButtons[i].frame.size.width = i < 3 ? 40 : (g ? (i == 5 ? 98 : 84) : (i == 5 ? 100 : 66))
+            }
+        }
     }
     let testToggle = NSButton(title: "", target: nil, action: nil)
     @objc private func toggleTests() { setTests(hidden: !(testViews.first?.isHidden ?? false)) }

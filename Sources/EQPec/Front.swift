@@ -637,18 +637,43 @@ final class PlayKey: FlippedView {
 
 /// Titolo, artista e barra del tempo: un clic sulla barra va in quel punto del brano
 final class FrontTrack: FlippedView {
-    var title = "" { didSet { if title != oldValue { needsDisplay = true } } }
-    var artist = "" { didSet { if artist != oldValue { needsDisplay = true } } }
+    var title = "" { didSet { if title != oldValue { rollCheck() } } }
+    var artist = "" { didSet { if artist != oldValue { rollCheck() } } }
     /// secondi; si ridisegna solo quando la barra si sposta davvero (un quarto di punto) o cambia la cifra
     var pos = 0.0 { didSet { let k = Double(bar.width) / Double(max(1, len)); if abs(pos - drawnPos) * k > 0.25 || Int(pos) != Int(drawnPos) { needsDisplay = true } } }
     private var drawnPos = -1.0
     var len = 0 { didSet { if len != oldValue { needsDisplay = true } } }
     var onSeek: ((Int) -> Void)?, onText: (() -> Void)?
+    /// 0.36.0 titolo o artisti troppo lunghi: fermi 3 secondi, poi scorrono piano e ricominciano
+    private var rollAt = Date(), rollTimer: Timer?
+    private func wide(_ s: String, _ f: NSFont) -> CGFloat { NSAttributedString(string: s, attributes: [.font: f]).size().width }
+    private func rollCheck() {
+        rollAt = Date(); needsDisplay = true
+        let need = wide(title, Theme.font(20, .regular)) > bounds.width || wide(artist, Theme.font(13.5, .regular)) > bounds.width
+        if !need { rollTimer?.invalidate(); rollTimer = nil; return }
+        guard rollTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self = self, let w = self.window, w.isVisible, w.occlusionState.contains(.visible) else { return }
+            self.setNeedsDisplay(NSRect(x: 0, y: 0, width: self.bounds.width, height: 46))
+        }
+        RunLoop.main.add(t, forMode: .common); rollTimer = t
+    }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); rollCheck() }
+    private func roll(_ s: String, _ y: CGFloat, _ f: NSFont, _ c: NSColor) {
+        let w = wide(s, f)
+        guard w > bounds.width else { Front.text(s, 0, y, f, c, .left, maxWidth: bounds.width); return }
+        let loop = w + 60, run = Double(loop) / 28, t = Date().timeIntervalSince(rollAt).truncatingRemainder(dividingBy: run + 3)
+        let dx = CGFloat(max(0, t - 3) * 28)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: bounds.width, height: 46)).addClip()
+        Front.text(s, -dx, y, f, c, .left); Front.text(s, loop - dx, y, f, c, .left)
+        NSGraphicsContext.restoreGraphicsState()
+    }
     private var bar: NSRect { NSRect(x: 44, y: 51, width: bounds.width - 88, height: 3) }
     private static func time(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
     override func draw(_ dirtyRect: NSRect) {
-        Front.text(title, 0, 12, Theme.font(20, .regular), Front.ivory, .left, maxWidth: bounds.width)
-        Front.text(artist, 0, 34, Theme.font(13.5, .regular), Front.dim, .left, maxWidth: bounds.width)
+        roll(title, 12, Theme.font(20, .regular), Front.ivory)
+        roll(artist, 34, Theme.font(13.5, .regular), Front.dim)
         guard len > 0 else { return }
         drawnPos = pos
         let b = bar, f = CGFloat(max(0, min(1, pos / Double(len))))
@@ -699,7 +724,7 @@ final class FrontPanel: FlippedView {
     let knobs = [FrontKnob(), FrontKnob(), FrontKnob(), FrontKnob()]
     let outText = FrontText(), genre = FrontText(), diary = FrontText()
     /// 0.23.0 testata (player) e tasti: gli stessi su tutte le pagine
-    let head = FlippedView(frame: NSRect(x: 176, y: 30, width: 868, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
+    let head = FlippedView(frame: NSRect(x: 150, y: 30, width: 894, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
     let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("Colore", tip: "Palette, toni, armoniche, nastro, scena"), FrontKey("DAC", tip: "DAC famosi, filtro e grafici"),
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
@@ -738,10 +763,10 @@ final class FrontPanel: FlippedView {
         keyTir.lamp = Front.amber
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
-        on(head, mini, 180, 34, 72, 64)
+        on(head, mini, 372, 34, 72, 64)   // solo dove la manopola grande non c'e'
         // 0.35.4 comandi a sinistra: in alto a destra il Mac ci mette sopra le notifiche
-        on(head, kDisc, 258, 45, 38, 38); on(head, kPrev, 304, 43, 42, 42); on(head, kPlay, 354, 36, 56, 56); on(head, kNext, 418, 43, 42, 42)
-        on(head, track, 480, 32, 562, 64)
+        on(head, kDisc, 160, 45, 38, 38); on(head, kPrev, 206, 43, 42, 42); on(head, kPlay, 256, 36, 56, 56); on(head, kNext, 320, 43, 42, 42)
+        on(head, track, 386, 32, 656, 64)
     }
     override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(nil); window?.performDrag(with: e) }   // si sposta la finestra dal vetro
     override func scrollWheel(with e: NSEvent) {}
@@ -1112,6 +1137,8 @@ extension AppController {
         coloreRefresh()
         dacPageRefresh()
         f.mini.isHidden = curTab != 11 && curTab != 8   // dove la manopola grande non c'e'
+        let tx: CGFloat = (f.mini.isHidden ? 386 : 458) - f.head.frame.minX, tw: CGFloat = f.mini.isHidden ? 656 : 584
+        if f.track.frame.minX != tx { f.track.frame.origin.x = tx; f.track.frame.size.width = tw; f.track.needsDisplay = true }
         if f.mini.value != cur.level { f.mini.value = cur.level }
         f.keyScr.on = screensOn && curTab == 7
         demiurgoShow()
