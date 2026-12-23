@@ -99,17 +99,16 @@ struct Needle {
     var still: Bool { abs(v) < 0.0005 && abs(x - target) < 0.0005 }
 }
 
-/// Le parti che si muovono: due lancette e il perno, disegnate dalla scheda grafica (il quadrante sotto non si ridisegna)
+/// Le parti che si muovono: la lancetta e il segno di IN, disegnate dalla scheda grafica (il quadrante sotto non si ridisegna)
 final class NeedleHost: NSView {
     private let base = CALayer(), nIn = CAShapeLayer(), shade = CAShapeLayer(), nOut = CAShapeLayer()
-    private let hub = CAShapeLayer(), ring = CAShapeLayer(), screw = CAShapeLayer(), slot = CAShapeLayer()
     private var built: CGFloat = 0
     var pivot = NSPoint.zero, length: CGFloat = 100      // coordinate dall'alto, come il quadrante
     override init(frame: NSRect) {
         super.init(frame: frame)
         layer = base; wantsLayer = true
         base.masksToBounds = true
-        for l in [nIn, shade, nOut, hub, ring, screw, slot] { base.addSublayer(l) }
+        for l in [nIn, shade, nOut] { base.addSublayer(l) }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
@@ -120,15 +119,13 @@ final class NeedleHost: NSView {
             p.addLine(to: CGPoint(x: to * k, y: w1 * k / 2)); p.addLine(to: CGPoint(x: from * k, y: w0 * k / 2)); p.closeSubpath()
             l.path = p; l.fillColor = c.cgColor
         }
-        func disc(_ l: CAShapeLayer, _ r: CGFloat, _ c: NSColor) { l.path = CGPath(ellipseIn: CGRect(x: -r * k, y: -r * k, width: 2 * r * k, height: 2 * r * k), transform: nil); l.fillColor = c.cgColor }
-        // ogni lancetta passa per il centro del perno e ha il suo contrappeso dietro
-        line(nIn, -24, length - 2, 2.4, 1.2, Front.rgb(0.10, 0.25, 0.58))
-        line(shade, -24, length + 3, 3.4, 2.2, NSColor.black.withAlphaComponent(0.20))
-        line(nOut, -24, length + 3, 3.0, 1.2, Front.rgb(0.06, 0.05, 0.05))
-        disc(hub, 15, Front.rgb(0.055, 0.055, 0.06)); disc(ring, 9, Front.rgb(0.30, 0.31, 0.33)); disc(screw, 7.6, Front.rgb(0.62, 0.61, 0.58))
-        line(slot, -5.5, 5.5, 1.6, 1.6, Front.rgb(0.10, 0.10, 0.11))
+        // IN: un triangolino blu sotto la scala. OUT: la lancetta
+        let t = CGMutablePath(); t.move(to: CGPoint(x: (length - 2) * k, y: 0)); t.addLine(to: CGPoint(x: (length - 12) * k, y: -5 * k)); t.addLine(to: CGPoint(x: (length - 12) * k, y: 5 * k)); t.closeSubpath()
+        nIn.path = t; nIn.fillColor = Front.rgb(0.10, 0.25, 0.58).cgColor
+        line(shade, 0, length + 3, 3.4, 2.2, NSColor.black.withAlphaComponent(0.20))
+        line(nOut, 0, length + 3, 2.6, 1.2, Front.rgb(0.06, 0.05, 0.05))
         let sc = max(2, (window?.backingScaleFactor ?? 2) * 1.5)
-        for l in [nIn, shade, nOut, hub, ring, screw, slot] { l.contentsScale = sc }
+        for l in [nIn, shade, nOut] { l.contentsScale = sc }
         built = k
     }
     /// angoli in radianti, dall'alto verso il basso come nel quadrante
@@ -140,27 +137,67 @@ final class NeedleHost: NSView {
         if k != built { build(k) }
         let y: CGFloat = down ? pivot.y * k : (bounds.height - pivot.y) * k
         let o = CGPoint(x: pivot.x * k, y: y), sg: CGFloat = down ? 1 : -1
-        for l in [nIn, nOut, hub, ring, screw, slot] { l.position = o }
+        for l in [nIn, nOut] { l.position = o }
         shade.position = CGPoint(x: o.x + 3 * k, y: o.y + 3 * k * sg)
         nIn.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aIn) * sg))
         nOut.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
         shade.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
-        slot.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
         CATransaction.commit()
     }
 }
 
-/// Strumento a due lancette: picchi di un canale in dB sotto il massimo (0 = fondo scala). Nera = uscita, blu = ingresso
+/// La copertura del perno, sopra la lancetta: campana nera, boccola in ottone, vite
+final class HubView: FlippedView {
+    private var img: NSImage?
+    override func hitTest(_ p: NSPoint) -> NSView? { nil }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); img = nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 10 else { return }
+        if img == nil { img = HubView.make(bounds.size) }
+        img?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+    /// larga 200, alta 58; il perno e' a 22 dal fondo
+    private static func make(_ z: NSSize) -> NSImage {
+        Front.baked(z) {
+            let h = z.height, o = NSPoint(x: z.width / 2, y: z.height - 22)
+            func v(_ a: Double, _ b: Double) -> NSGradient? { NSGradient(starting: Front.rgb(a, a, a * 1.05), ending: Front.rgb(b, b, b * 1.1)) }
+            func bell(_ e: CGFloat, _ dy: CGFloat) -> NSBezierPath {
+                let r = 30 - e, p = NSBezierPath()
+                p.move(to: NSPoint(x: o.x - 92 + e, y: h + 6))
+                p.curve(to: NSPoint(x: o.x - r, y: o.y + dy), controlPoint1: NSPoint(x: o.x - 52, y: h - 2 + e + dy), controlPoint2: NSPoint(x: o.x - r, y: o.y + 20 + dy))
+                p.appendArc(withCenter: NSPoint(x: o.x, y: o.y + dy), radius: r, startAngle: 180, endAngle: 360)
+                p.curve(to: NSPoint(x: o.x + 92 - e, y: h + 6), controlPoint1: NSPoint(x: o.x + r, y: o.y + 20 + dy), controlPoint2: NSPoint(x: o.x + 52, y: h - 2 + e + dy))
+                p.close()
+                return p
+            }
+            func disc(_ r: CGFloat, _ g: NSGradient?) {
+                Front.fill(NSBezierPath(ovalIn: NSRect(x: o.x - r, y: o.y - r, width: 2 * r, height: 2 * r)), g, NSPoint(x: 0, y: o.y - r), NSPoint(x: 0, y: o.y + r))
+            }
+            for i in 0..<6 { NSColor.black.withAlphaComponent(0.05).setFill(); bell(-CGFloat(i) * 0.8, 1.5).fill() }
+            let a = NSPoint(x: 0, y: o.y - 30), b = NSPoint(x: 0, y: h)
+            Front.fill(bell(0, 0), v(0.38, 0.05), a, b)
+            Front.fill(bell(1.2, 0), v(0.14, 0.03), a, b)
+            disc(17, v(0.02, 0.22)); disc(15.8, v(0.10, 0.05))
+            disc(10.5, NSGradient(starting: Front.rgb(0.80, 0.66, 0.42), ending: Front.rgb(0.36, 0.27, 0.14)))
+            disc(9, NSGradient(starting: Front.rgb(0.50, 0.39, 0.22), ending: Front.rgb(0.72, 0.58, 0.36)))
+            disc(7, v(0.84, 0.40))
+            let s = NSBezierPath(); s.move(to: NSPoint(x: o.x - 5.2, y: o.y - 2.8)); s.line(to: NSPoint(x: o.x + 5.2, y: o.y + 2.8)); s.lineWidth = 1.7
+            Front.rgb(0.12, 0.11, 0.10).setStroke(); s.stroke()
+        }
+    }
+}
+
+/// Strumento a lancetta: picchi di un canale in dB sotto il massimo (0 = fondo scala). Lancetta = uscita, triangolino blu = ingresso
 final class NeedleMeter: FlippedView {
     private let name: String
-    private var nIn = Needle(), nOut = Needle(), host = NeedleHost(frame: .zero), shown = false
+    private var nIn = Needle(), nOut = Needle(), host = NeedleHost(frame: .zero), hub = HubView(frame: .zero), shown = false
     private var holdIn = 0.0, holdOut = 0.0, count = 0, tIn = "−∞", tOut = "−∞", hot = false
     private var face: NSImage?
     init(_ n: String) {
         name = n; super.init(frame: .zero)
-        addSubview(host)
+        addSubview(host); addSubview(hub)
         setAccessibilityElement(true); setAccessibilityRole(.levelIndicator); setAccessibilityLabel("Livello, canale " + n.lowercased())
-        toolTip = "Canale " + n.lowercased() + ". Lancetta blu: IN, il brano prima di EQPec. Lancetta nera: OUT, dopo EQPec. I picchi, in dB sotto il massimo: lo 0 è il limite."
+        toolTip = "Canale " + n.lowercased() + ". Lancetta: OUT, quello che va alle cuffie. Triangolino blu: IN, il brano prima di EQPec. I picchi, in dB sotto il massimo: lo 0 è il limite."
     }
     required init?(coder: NSCoder) { fatalError() }
     /// ogni 50 ms: dove devono andare le lancette
@@ -235,7 +272,7 @@ final class NeedleMeter: FlippedView {
     }
     override func setFrameSize(_ s: NSSize) {
         super.setFrameSize(s); face = nil; shown = false
-        host.frame = bounds; host.pivot = pivot; host.length = radius
+        host.frame = bounds; hub.frame = NSRect(x: bounds.midX - 100, y: bounds.height - 58, width: 200, height: 58); host.pivot = pivot; host.length = radius
     }
     override func draw(_ dirtyRect: NSRect) {
         guard bounds.width > 10 else { return }
@@ -250,11 +287,12 @@ final class NeedleMeter: FlippedView {
 /// 0.22.1 le funzioni che si possono mettere sulle quattro manopole piccole
 struct FrontFn {
     let key: String, title: String, lo: Double, hi: Double, step: Double, off: String, tip: String
-    static let start = ["dac", "advTone", "harmAmount", "timScena"]
+    static let start = ["dac", "dacFilter", "harmAmount", "timScena"]
     static let all: [FrontFn] = {
         var a: [FrontFn] = []
         func add(_ k: String, _ t: String, _ lo: Double, _ hi: Double, _ st: Double, _ off: String, _ tip: String) { a.append(FrontFn(key: k, title: t, lo: lo, hi: hi, step: st, off: off, tip: tip)) }
         add("dac", "DAC", 0, 1, 1, "spento", "Clic: l'elenco dei DAC famosi. Trascina su o giù per passare da uno all'altro.")
+        add("dacFilter", "Filtro", 0, 1, 1, "", "Il filtro digitale del DAC, dal più dolce al più preciso. Clic: l'elenco. Il resto del DAC non cambia.")
         add("advTone", "Tono", -2, 2, 0.5, "neutro", "Dove punta il Consigliere: a sinistra più caldo, a destra più chiaro. Doppio clic: neutro.")
         add("harmAmount", "Armoniche", 0, 4, 0.1, "spente", "Quante armoniche aggiunge EQPec (calore). Doppio clic: nessuna.")
         add("timScena", "Scena", 0, 4, 0.1, "spenta", "Stereo più largo e profondo. Doppio clic: spenta.")
@@ -574,7 +612,7 @@ final class FrontPanel: FlippedView {
         for (k, x) in zip(knobs, [CGFloat(132), 272, 828, 968]) { put(k, x - 66, 470, 132, 150) }
         put(dial, 450, 446, 200, 192)
         outText.right = true; outText.bigColor = Front.amber
-        put(outText, 340, 528, 104, 44); put(genre, 656, 528, 108, 44)
+        put(outText, 312, 528, 132, 44); put(genre, 656, 528, 108, 44)
         genre.toolTip = "Il genere deciso dal Supervisore. Clic: apre il Supervisore."
         func on(_ host: NSView, _ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x - host.frame.minX, y: y - host.frame.minY, width: w, height: h); host.addSubview(v) }
         for h in [head, bar] { h.appearance = appearance }
@@ -583,8 +621,8 @@ final class FrontPanel: FlippedView {
         on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 115, 41); on(bar, keyOn, 927, 648, 115, 41)
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
-        on(head, track, 256, 32, 566, 64)
-        on(head, kDisc, 838, 43, 42, 42); on(head, kPrev, 886, 43, 42, 42); on(head, kPlay, 934, 36, 56, 56); on(head, kNext, 996, 43, 42, 42)
+        on(head, kDisc, 262, 45, 38, 38); on(head, track, 316, 32, 540, 64)   // dall'inizio del disco: a sinistra del titolo
+        on(head, kPrev, 880, 43, 42, 42); on(head, kPlay, 933, 36, 56, 56); on(head, kNext, 1000, 43, 42, 42)   // simmetrici attorno al play
     }
     override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(nil); window?.performDrag(with: e) }   // si sposta la finestra dal vetro
     override func scrollWheel(with e: NSEvent) {}
@@ -634,7 +672,7 @@ extension AppController {
     func frontFnMenu(_ i: Int) {
         let m = NSMenu(), now = frontPanel.knobs[i].fn
         for (n, x) in FrontFn.all.enumerated() {
-            if n == 4 || n == 8 || n == 10 || n == 16 { m.addItem(.separator()) }
+            if n == 5 || n == 9 || n == 11 || n == 17 { m.addItem(.separator()) }
             let it = NSMenuItem(title: x.title, action: #selector(frontFnPicked(_:)), keyEquivalent: "")
             it.target = self; it.tag = i * 100 + n; it.state = x.key == now ? .on : .off; it.toolTip = x.tip
             m.addItem(it)
@@ -652,6 +690,14 @@ extension AppController {
     func frontKnobClick(_ i: Int) {
         let k = frontPanel.knobs[i].fn
         if k == "dac" { frontDACMenu(i) }
+        if k == "dacFilter" {
+            let m = NSMenu(), now = d.integer(forKey: "dacFilter")
+            for x in DACHint.filters {
+                let it = NSMenuItem(title: x.name + ": " + x.what, action: #selector(filterPicked(_:)), keyEquivalent: "")
+                it.target = self; it.tag = x.id; it.state = x.id == now ? .on : .off; m.addItem(it)
+            }
+            m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
+        }
         guard k == "harmAmount" else { return }
         let m = NSMenu(), now = d.integer(forKey: "harmType")
         for (n, t) in ["Spente", "Pari: calde, come la valvola", "Dispari: decise, come il transistor", "Miste"].enumerated() {
@@ -660,19 +706,35 @@ extension AppController {
         }
         m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
     }
+    @objc func filterPicked(_ it: NSMenuItem) { DACPanel.shared.chooseFilter(it.tag); frontRefresh() }
     @objc func harmTypePicked(_ it: NSMenuItem) { DACPanel.shared.chooseHarmType(it.tag); frontRefresh() }
 
     // ---- 0.23.0 DAC cambiato: si vede, e si dice che cosa aspettarsi ----
+    /// posto nell'elenco; se hai ritoccato un DAC famoso resta il suo
+    func dacIndex() -> Int {
+        let t = d.integer(forKey: "dacType"), b = d.integer(forKey: "dacBase")
+        return t == 0 && b > 0 ? min(DACPanel.typeTitles.count - 1, DACPanel.typeTitles.count - DACModel.all.count + b - 1) : t
+    }
     func dacName() -> String {
         guard DACPanel.shared.dacOn else { return "spento" }
-        if let m = DACPanel.shared.model { return m.name.components(separatedBy: " (").first ?? m.name }
+        if let m = DACPanel.shared.model ?? DACPanel.shared.baseModel { return m.name.components(separatedBy: " (").first ?? m.name }
         let dt = d.integer(forKey: "dacType"), all = DACPanel.typeTitles
         if dt > 0 && dt < all.count { return all[dt].components(separatedBy: " (").first ?? "" }
         return sup.on ? "lo sceglie lui" : "su misura"
     }
     func dacNotice() {
-        let now = dacName()
-        guard now != dacShown else { return }
+        let now = dacName(), fi = DACPanel.shared.dacOn ? d.integer(forKey: "dacFilter") : -1
+        let fWas = filterShown; filterShown = fi
+        guard now != dacShown else {
+            if fi != fWas, fi >= 0, fWas >= 0, let x = DACHint.filters.first(where: { $0.id == fi }) {   // cambiato solo il filtro
+                frontPanel.curve.announce("Filtro del DAC:  " + x.name, x.what)
+                for k in frontPanel.knobs where k.fn == "dacFilter" {
+                    k.lit = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self, weak k] in if self?.filterShown == fi { k?.lit = false } }
+                }
+            }
+            return
+        }
         // passando in fretta da uno all'altro, il confronto resta con quello da cui sei partito
         if Date().timeIntervalSince(dacAt) > 3 { dacFrom = dacShown }
         let was = dacFrom
@@ -692,15 +754,25 @@ extension AppController {
     }
     func frontKnobReset(_ i: Int) {
         let k = frontPanel.knobs[i].fn
-        if k == "dac" || k == "volume" { return }
+        if k == "dac" || k == "dacFilter" || k == "volume" { return }
         frontSet(k, 0); frontRefresh()
     }
     func frontKnobTurn(_ i: Int, _ dv: Double) {
         let x = FrontFn.of(frontPanel.knobs[i].fn)
+        if x.key == "dacFilter" {
+            if frontKey != x.key { frontKey = x.key; frontAcc = 0 }
+            frontAcc += dv
+            guard abs(frontAcc) >= 0.14 else { return }
+            let now = DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0
+            let to = max(0, min(DACHint.filters.count - 1, now + (frontAcc > 0 ? 1 : -1)))
+            frontAcc = 0
+            if to != now { DACPanel.shared.chooseFilter(DACHint.filters[to].id); frontRefresh() }
+            return
+        }
         if x.key != "dac" { frontTurn(x.key, dv, x.lo, x.hi, x.step) { self.frontSet(x.key, $0) }; return }
         if frontKey != "dac" { frontKey = "dac"; frontAcc = 0 }
         frontAcc += dv
-        let n = DACPanel.typeTitles.count, now = d.integer(forKey: "dacType")
+        let n = DACPanel.typeTitles.count, now = dacIndex()
         guard n > 0, abs(frontAcc) >= 0.10 else { return }
         let to = max(0, min(n - 1, now + (frontAcc > 0 ? 1 : -1)))
         frontAcc = 0
@@ -718,7 +790,13 @@ extension AppController {
         let x = FrontFn.of(k.fn)
         if x.key == "dac" {
             let n = max(1, DACPanel.typeTitles.count - 1)
-            k.frac = Double(d.integer(forKey: "dacType")) / Double(n); k.text = dacName()
+            k.frac = Double(dacIndex()) / Double(n); k.text = dacName()
+            return
+        }
+        if x.key == "dacFilter" {
+            let i = DACHint.filters.firstIndex { $0.id == d.integer(forKey: "dacFilter") } ?? 0
+            k.frac = Double(i) / Double(DACHint.filters.count - 1)
+            k.text = DACPanel.shared.dacOn ? DACHint.filters[i].name : "DAC spento"
             return
         }
         let v = frontValue(x.key)
@@ -814,10 +892,14 @@ extension AppController {
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
-        // solo quando EQPec toglie qualcosa rispetto a quello che hai scelto
-        let brake: Double = cur.level - (dial.live ?? cur.level)
-        f.outText.big = !powered ? "spento" : bypass ? "originale" : brake > 0.25 ? "frena " + Front.num(brake) : ""
-        f.outText.small = powered && !bypass && brake > 0.25 ? "dB, da solo" : ""
+        // solo quando EQPec toglie volume da solo: quanto, e chi
+        let parts: [(Double, String)] = [(limRed, "limitatore"), (-eqc_protect_db(audio.dsp), "anti-distorsione"), (-eqc_headroom_db(audio.dsp), "tetto volume")]
+        let who = parts.max { $0.0 < $1.0 }
+        let cut: Double = cur.level - (dial.live ?? cur.level)
+        if !powered || bypass { f.outText.big = powered ? "originale" : "spento"; f.outText.small = "" }
+        else if cut > 0.25 { f.outText.big = "−" + Front.num(cut) + " dB"; f.outText.small = "tolti: " + (who?.1 ?? "") }
+        else { f.outText.big = ""; f.outText.small = "" }
+        f.outText.toolTip = cut > 0.25 ? "EQPec sta abbassando il volume da solo, per non distorcere. Se succede spesso, abbassa un po' il Livello." : nil
         // Supervisore
         var g = "Supervisore", s = "spento", tip = "Il Supervisore è spento: le regolazioni restano come le hai messe tu. Clic: apre il Supervisore."
         if sup.on {
@@ -838,6 +920,16 @@ extension AppController {
 
 /// 0.23.0 che cosa cambia da un DAC all'altro, coi numeri misurati sui nostri modelli (Tests/famosi_test.cpp, brano a 44,1 kHz)
 enum DACHint {
+    struct Filter { let id: Int, name: String, what: String }
+    /// dal piu' dolce al piu' preciso; i dB sono misurati (brano a 44,1 kHz)
+    static let filters: [Filter] = [
+        Filter(id: 5, name: "Lento", what: "−23 dB a 20 kHz, alti morbidi, quasi niente eco prima dei colpi"),
+        Filter(id: 6, name: "NOS", what: "−3,1 dB a 20 kHz, alti dolci, come i DAC senza sovracampionamento"),
+        Filter(id: 4, name: "Fase minima", what: "alti interi, i colpi partono puliti; la fase cambia un po'"),
+        Filter(id: 0, name: "Breve", what: "alti interi; differenza minima dagli altri filtri dritti"),
+        Filter(id: 1, name: "WTA 2048", what: "alti interi, taglio ripido; differenza minima dal Breve"),
+        Filter(id: 2, name: "WTA 8192", what: "alti interi, taglio ancora più ripido; differenza minima"),
+        Filter(id: 3, name: "Sinc", what: "alti interi, il taglio più ripido; differenza minima")]
     /// distorsione %, rumore dBFS, livello a 20 kHz in dB
     static let table: [String: [Double]] = [
         "Philips CD100 / CD104": [0.00186, -104.4, -0.38],

@@ -98,15 +98,15 @@ final class AnalysisPanel: FlippedView {
 
     func build(auto: Bool) {
         let t = label("", 10)
-        t.attributedStringValue = NSAttributedString(string: "ANALISI", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
-        put(t, 4, 6, 90, 14)
+        t.attributedStringValue = NSAttributedString(string: "DISTORSIONE", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
+        put(t, 4, 6, 116, 14)
         let pb = box { [weak self] _ in guard let self = self else { return }; self.spec.showPeak = self.peakCheck.state == .on; self.spec.peakDb = []; self.spec.needsDisplay = true }
         peakCheck.state = .on; peakCheck.target = pb; peakCheck.action = #selector(ActionBox.fire(_:))
         what.addItems(withTitles: ["Tutto EQPec", "Solo il DAC"]); what.controlSize = .small
         what.toolTip = "Tutto EQPec: cosa cambia fra il brano e quello che esce. Solo il DAC: cosa entra nel DAC virtuale e cosa ne esce, e cosa aggiunge lui."
         let wb = box { [weak self] _ in self?.whatChanged() }
         what.target = wb; what.action = #selector(ActionBox.fire(_:))
-        put(what, 96, 0, 138, 22)
+        put(what, 118, 0, 118, 22)
         put(peakCheck, 240, 2, 66, 20)
         let ib = box { [weak self] _ in guard let self = self else { return }; self.spec.showIn = self.inCheck.state == .on; self.spec.needsDisplay = true }
         inCheck.state = .on; inCheck.target = ib; inCheck.action = #selector(ActionBox.fire(_:))

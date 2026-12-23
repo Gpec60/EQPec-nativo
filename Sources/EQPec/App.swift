@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.23.0"
+let appVersion = "0.23.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -182,7 +182,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var frontAcc = 0.0, frontKey = ""
     weak var pageView: NSView?
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
-    var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast
+    var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
     let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let spacePanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // solo i gruppi Cuffia e Spazio
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))

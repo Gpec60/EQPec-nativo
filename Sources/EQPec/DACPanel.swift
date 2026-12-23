@@ -88,6 +88,12 @@ final class DACPanel: NSObject, NSWindowDelegate {
         setSlider(k, v)
         apply()
     }
+    /// 0.23.1 filtro di ricostruzione del DAC; il resto del DAC scelto rimane (armoniche, rumore, jitter)
+    func chooseFilter(_ i: Int) {
+        onUserTouch?("dacFilter"); d.set(i, forKey: "dacFilter"); pops["dacFilter"]?.selectItem(at: i)
+        if !d.bool(forKey: "dacOn") { d.set(true, forKey: "dacOn"); checks["dacOn"]?.state = .on }
+        resetType(); apply()
+    }
     /// 0 spente, 1 pari, 2 dispari, 3 miste
     func chooseHarmType(_ i: Int) {
         onUserTouch?("harmType"); d.set(i, forKey: "harmType"); pops["harmType"]?.selectItem(at: i)

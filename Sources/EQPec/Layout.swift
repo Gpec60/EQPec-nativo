@@ -31,12 +31,12 @@ struct DACModel {
 }
 
 struct TabGroup { let title: String; let width: CGFloat; let pages: [(String, Int)] }
-/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Suoni nuovi, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac
+/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Distorsione, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac
 let tabGroups: [TabGroup] = [
     TabGroup(title: "Ascolto", width: 115, pages: [("Ascolto", 7)]),
     TabGroup(title: "Equalizzatore", width: 135, pages: [("Bande", 0), ("Filtri", 2)]),
     TabGroup(title: "DAC", width: 95, pages: [("DAC", 8)]),
-    TabGroup(title: "Verifica", width: 107, pages: [("Suoni nuovi", 6), ("Prima/dopo", 4)]),
+    TabGroup(title: "Verifica", width: 107, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
     TabGroup(title: "Avanzate", width: 107, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Audio Mac", 10)])]
 
 /// Scheda DAC e colore: i DAC famosi in primo piano, sotto il colore (armoniche, nastro, palette, timbro)
