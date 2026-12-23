@@ -13,7 +13,8 @@ struct ScreenData {
 }
 
 private final class ScreenDots: FlippedView {
-    var n = 1, k = 0 { didSet { needsDisplay = true } }
+    var n = 1
+    var k = 0 { didSet { needsDisplay = true } }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         for i in 0..<n {
