@@ -429,7 +429,7 @@ enum Antichi {
         "Colore": ("Empedocle", "Agrigento. Tutto nasce mescolando quattro elementi."),
         "DAC": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
         "Verifica": ("Archimede", "Siracusa. Misurava tutto."),
-        "Avanzate": ("Achille", "nel paradosso di Zenone di Elea avanza sempre e non raggiunge mai la tartaruga."),
+        "Avanzate": ("Odisseo", "Itaca. L'uomo dai mille ingegni, passato anche dalla Sicilia."),
         "Originale": ("Parmenide", "Elea. L'essere che non cambia."),
         "Demiurgo": ("Demiurgo", "Nel Timeo di Platone mette ordine nel mondo."),
         "Tiranno": ("Tiranno", "come Dionisio di Siracusa, che comandava su tutti.")]
