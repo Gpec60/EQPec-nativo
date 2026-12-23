@@ -1156,7 +1156,7 @@ extension AppController {
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
-        if bypass { for k in f.groups + [f.keyA, f.keyB, f.keyScr, f.keyAll, f.keyTir] { k.on = false } }   // 0.32.0 con Parmenide si spengono tutti
+        if bypass { for k in [f.keyA, f.keyB, f.keyAll, f.keyTir] { k.on = false } }   // 0.33.1 con Parmenide si spegne chi tocca il suono; le pagine e gli Schermi no
         for k in f.knobs { frontShow(k) }
     }
 }
