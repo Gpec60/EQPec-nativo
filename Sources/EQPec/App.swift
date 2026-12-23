@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.22.0"
+let appVersion = "0.22.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -299,13 +299,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     try
                         set sr to sample rate of t
                     end try
-                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text)
+                    set pp to 0
+                    set du to 0
+                    try
+                        set pp to ((player position) as integer)
+                        set du to ((duration of t) as integer)
+                    end try
+                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text) & tab & (pp as text) & tab & (du as text)
                 end if
             end tell
         end if
         return ""
         """)
-    var nowPlaying = "", musicErr = false
+    var nowPlaying = "", musicErr = false, musicErrCode = 0, trackPos = 0, trackLen = 0   // 0.22.1 posizione e durata, in secondi
     let trackLabel = MarqueeLabel()
     let limPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     static let limChoices = ["Limitatore spento", "Morbido (soft knee)", "True-peak (trasparente)", "Valvolare", "Nastro",
@@ -2211,7 +2217,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var g = ""
             if err != nil {
                 if !musicErr { Log.write("Musica non risponde (permesso Automazione?) \(err ?? [:])") }
-                musicErr = true; nowPlaying = ""
+                musicErr = true; nowPlaying = ""; musicErrCode = (err?["NSAppleScriptErrorNumber"] as? Int) ?? 0
             } else {
                 musicErr = false
                 let parts = r.components(separatedBy: "\t")
@@ -2226,6 +2232,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let pr = r.components(separatedBy: "\t")
             let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             asRate = sr
+            trackPos = (!musicErr && pr.count >= 7) ? (Int(pr[5].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
+            trackLen = (!musicErr && pr.count >= 7) ? (Int(pr[6].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); drBlocks = []; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
             updateTrackFormat()
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying

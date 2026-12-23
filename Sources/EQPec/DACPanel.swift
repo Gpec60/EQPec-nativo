@@ -73,9 +73,19 @@ final class DACPanel: NSObject, NSWindowDelegate {
     func chooseOs(_ i: Int) { onUserTouch?("dacOs"); d.set(i, forKey: "dacOs"); pops["dacOs"]?.selectItem(at: i); apply() }
     func chooseOn(_ on: Bool) { onUserTouch?("dacOn"); d.set(on, forKey: "dacOn"); checks["dacOn"]?.state = on ? .on : .off; apply() }
     /// 0.22.0 manopole del frontale
-    func chooseHarm(_ v: Double) {
-        onUserTouch?("harmAmount"); setSlider("harmAmount", v)
-        if v > 0.05, d.integer(forKey: "harmType") == 0 { d.set(1, forKey: "harmType"); pops["harmType"]?.selectItem(at: 1) }
+    func chooseSlider(_ k: String, _ v: Double) {
+        onUserTouch?(k)
+        if timKeys.contains(k) {
+            if !d.bool(forKey: "timOn") {   // si accende solo quello che hai girato: gli altri tre partono da zero
+                for o in timKeys where o != k { setSlider(o, 0) }
+                d.set(true, forKey: "timOn"); checks["timOn"]?.state = .on
+            }
+            resetType()
+        }
+        if timKeys.contains(k) || k.hasPrefix("pal"), aiOn { d.set(false, forKey: "aiTimbre"); checks["aiTimbre"]?.state = .off; aiLabel.stringValue = "Hai preso tu il comando del Timbro: il Consigliere non lo tocca più." }
+        if k == "tapeDrive" { let on = v > 0.05; d.set(on, forKey: "tapeOn"); checks["tapeOn"]?.state = on ? .on : .off }
+        if k == "harmAmount", v > 0.05, d.integer(forKey: "harmType") == 0 { d.set(1, forKey: "harmType"); pops["harmType"]?.selectItem(at: 1) }
+        setSlider(k, v)
         apply()
     }
     func chooseTone(_ v: Double) { d.set(v, forKey: "advTone"); toneSlider?.doubleValue = v; if window != nil { toneLabel.stringValue = toneText(v) } }
