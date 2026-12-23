@@ -332,6 +332,7 @@ extension AppController {
         guard pk.count >= 4 else { return }
         let v = frontPanel.scrL
         scrFast += 1
+        if powered && !bypass { scrLim = max(scrLim, limRed) }   // 0.25.4 il massimo del mezzo secondo: prima i colpi brevi si perdevano
         if screensOn && !frontPanel.isHidden {
             if v.page == .freq && scrFast % 2 == 0 {   // dieci volte al secondo; le punte scendono piano
                 let n = Spectrum.n, x = audio.recentIn(n), y = audio.recent(n)
@@ -350,9 +351,9 @@ extension AppController {
         scrPkIn = max(scrPkIn, pk[0], pk[1]); scrPkOut = max(scrPkOut, pk[2], pk[3]); scrTicks += 1
         guard scrTicks >= 10 else { return }
         func db(_ v: Float) -> Double { v > 0.00001 ? 20 * log10(Double(v)) : -100 }
-        scr.dyn.append((db(scrPkIn), db(scrPkOut), powered && !bypass ? limRed : 0))
+        scr.dyn.append((db(scrPkIn), db(scrPkOut), scrLim))
         if scr.dyn.count > 240 { scr.dyn.removeFirst(scr.dyn.count - 240) }
-        scrPkIn = 0; scrPkOut = 0; scrTicks = 0
+        scrPkIn = 0; scrPkOut = 0; scrTicks = 0; scrLim = 0
     }
     /// due volte al secondo, solo se gli schermi si vedono
     func screensRefresh() {
@@ -379,14 +380,15 @@ extension AppController {
         var dr = "la misuro…"
         if drIn >= 0 {
             dr = String(format: "DR %.0f", drIn)
-            if drIn >= 14 { dr += ", molto aperta" } else if drIn >= 11 { dr += ", aperta" } else if drIn >= 9 { dr += ", compressa" } else { dr += ", schiacciata" }
+            if drBlocks.count / 8 < 25 { dr += ", provvisoria" }   // meno di 75 s di musica: presto per giudicare
+            else if drIn >= 14 { dr += ", molto aperta" } else if drIn >= 11 { dr += ", aperta" } else if drIn >= 9 { dr += ", compressa" } else { dr += ", schiacciata" }
         }
         let fl = DACHint.filters.first { $0.id == d.integer(forKey: "dacFilter") }?.name ?? ""
         let names = DACPanel.shared.activeNames()
         let tim = names.first { $0.hasPrefix("Timbro (") }.map { String($0.dropFirst(8).dropLast()) } ?? "niente"
         let act = names.filter { !$0.hasPrefix("DAC ") && !$0.hasPrefix("Timbro (") }
         let gen: String = lastGenre.isEmpty ? "–" : lastGenre
-        let ff: String = fmt.isEmpty ? "Musica non lo dice" : fmt, onn: String = act.isEmpty ? "niente" : act.joined(separator: " · ")
+        let ff: String = fmt.isEmpty ? (nowPlaying.isEmpty ? "–" : "in streaming, non dichiarato") : fmt, onn: String = act.isEmpty ? "niente" : act.joined(separator: " · ")
         let dd: String = DACPanel.shared.dacOn ? dacName() + ", " + fl : "spento"
         scr.song = [("Genere", gen), ("Formato", ff), ("Dinamica", dr), ("DAC", dd), ("Timbro", tim), ("Altro", onn)]
         // compressione: tutto quello che si vede nel grafico (2 minuti), non solo l'ultimo momento
