@@ -650,16 +650,25 @@ final class LiveLights: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let names = ["Livello", "Bassi", "Alti"]
         let base: [NSColor] = [Self.levelColor(level), NSColor(calibratedRed: 1, green: 0.45, blue: 0.15, alpha: 1), NSColor(calibratedRed: 0.75, green: 0.9, blue: 1, alpha: 1)]
-        let glow = on ? [0.35 + 0.65 * level, 0.15 + 0.85 * bass, 0.15 + 0.85 * treble] : [0.0, 0.0, 0.0]
-        let d = min(bounds.height - 18, 46.0), gap = (bounds.width - 3 * d) / 3
+        // 0.26.4 luci accese davvero: sfera piccola, cuore quasi bianco, alone largo che cresce con la musica
+        let glow = on ? [0.55 + 0.45 * level, 0.30 + 0.70 * bass, 0.30 + 0.70 * treble] : [0.0, 0.0, 0.0]
+        let room = bounds.height - 16, d = min(room * 0.52, 34), cy = 16 + room / 2, col = bounds.width / 3
         for i in 0..<3 {
-            let x = gap / 2 + CGFloat(i) * (d + gap), r = NSRect(x: x, y: bounds.height - d - 2, width: d, height: d)
-            let g = CGFloat(glow[i]), c = on ? base[i] : NSColor.darkGray
+            let c0 = NSPoint(x: col * (CGFloat(i) + 0.5), y: cy), x = c0.x - d / 2
+            let r = NSRect(x: x, y: c0.y - d / 2, width: d, height: d)
+            let g = CGFloat(max(0, min(1, glow[i]))), c = base[i]
             NSGraphicsContext.saveGraphicsState()
-            if on && g > 0.05 { let sh = NSShadow(); sh.shadowColor = c.withAlphaComponent(min(1, g)); sh.shadowBlurRadius = 6 + 16 * g; sh.shadowOffset = .zero; sh.set() }
-            let lit = c.blended(withFraction: on ? 1 - g : 0, of: NSColor(calibratedWhite: 0.18, alpha: 1)) ?? c
-            NSGradient(starting: lit.blended(withFraction: 0.5 * g, of: .white) ?? lit, ending: lit.blended(withFraction: 0.45, of: .black) ?? lit)?
-                .draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: NSPoint(x: -0.3, y: 0.35))
+            if on {
+                let vivid = c.blended(withFraction: 0.15, of: .white) ?? c
+                for (rad, al) in [(room * 0.5, 0.55 * g), (room * 0.5 * 0.72, 0.60 * g)] as [(CGFloat, CGFloat)] {
+                    NSGradient(starting: vivid.withAlphaComponent(al), ending: vivid.withAlphaComponent(0))?.draw(fromCenter: c0, radius: d * 0.32, toCenter: c0, radius: max(d * 0.5, rad), options: [])
+                }
+                let edge = c.blended(withFraction: 0.45 * (1 - g), of: .black) ?? c
+                let core = c.blended(withFraction: 0.35 + 0.60 * g, of: .white) ?? c
+                NSGradient(colorsAndLocations: (core, 0), (vivid, 0.55), (edge, 1))?.draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: NSPoint(x: -0.12, y: 0.15))
+            } else {
+                NSGradient(starting: NSColor(calibratedWhite: 0.30, alpha: 1), ending: NSColor(calibratedWhite: 0.12, alpha: 1))?.draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: NSPoint(x: -0.3, y: 0.35))
+            }
             NSGraphicsContext.restoreGraphicsState()
             let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor]
             let s = NSAttributedString(string: names[i], attributes: a)

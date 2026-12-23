@@ -434,7 +434,12 @@ final class FrontKey: FlippedView {
         let top = sunk ? Front.rgb(0.075, 0.08, 0.09) : Front.rgb(0.115, 0.12, 0.13), bot = sunk ? Front.rgb(0.10, 0.105, 0.118) : Front.rgb(0.065, 0.068, 0.076)
         Front.fill(NSBezierPath(roundedRect: k, xRadius: 4, yRadius: 4), NSGradient(starting: top, ending: bot), NSPoint(x: 0, y: k.minY), NSPoint(x: 0, y: k.maxY))
         NSColor.white.withAlphaComponent(sunk ? 0.04 : 0.14).setFill(); NSRect(x: k.minX + 4, y: k.minY + 0.5, width: k.width - 8, height: 0.7).fill(using: .sourceOver)
-        (on ? lamp : Front.rgb(0.20, 0.21, 0.23)).setFill(); NSRect(x: b.midX - 9, y: k.minY + 5, width: 18, height: 2).fill()
+        if on {   // 0.26.4 lucina accesa: alone e cuore chiaro
+            for (w, h, a) in [(CGFloat(34), CGFloat(9), CGFloat(0.10)), (28, 6.5, 0.18), (22, 4, 0.35)] {
+                lamp.withAlphaComponent(a).setFill(); NSBezierPath(roundedRect: NSRect(x: b.midX - w / 2, y: k.minY + 6 - h / 2, width: w, height: h), xRadius: h / 2, yRadius: h / 2).fill()
+            }
+            (lamp.blended(withFraction: 0.45, of: .white) ?? lamp).setFill(); NSBezierPath(roundedRect: NSRect(x: b.midX - 9, y: k.minY + 4.8, width: 18, height: 2.4), xRadius: 1.2, yRadius: 1.2).fill()
+        } else { Front.rgb(0.20, 0.21, 0.23).setFill(); NSRect(x: b.midX - 9, y: k.minY + 5, width: 18, height: 2).fill() }
         Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), on ? Front.ivory : Front.dim)
     }
     override func mouseDown(with e: NSEvent) { down = true }
