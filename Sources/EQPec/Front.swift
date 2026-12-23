@@ -101,15 +101,15 @@ struct Needle {
 
 /// Le parti che si muovono: due lancette e il perno, disegnate dalla scheda grafica (il quadrante sotto non si ridisegna)
 final class NeedleHost: NSView {
-    private let base = CALayer(), nIn = CAShapeLayer(), shadow = CAShapeLayer(), nOut = CAShapeLayer()
+    private let base = CALayer(), nIn = CAShapeLayer(), shade = CAShapeLayer(), nOut = CAShapeLayer()
     private let hub = CAShapeLayer(), ring = CAShapeLayer(), screw = CAShapeLayer(), slot = CAShapeLayer()
-    private var built: CGFloat = 0, up = true
+    private var built: CGFloat = 0
     var pivot = NSPoint.zero, length: CGFloat = 100      // coordinate dall'alto, come il quadrante
     override init(frame: NSRect) {
         super.init(frame: frame)
         layer = base; wantsLayer = true
         base.masksToBounds = true
-        for l in [nIn, shadow, nOut, hub, ring, screw, slot] { base.addSublayer(l) }
+        for l in [nIn, shade, nOut, hub, ring, screw, slot] { base.addSublayer(l) }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
@@ -123,12 +123,12 @@ final class NeedleHost: NSView {
         func disc(_ l: CAShapeLayer, _ r: CGFloat, _ c: NSColor) { l.path = CGPath(ellipseIn: CGRect(x: -r * k, y: -r * k, width: 2 * r * k, height: 2 * r * k), transform: nil); l.fillColor = c.cgColor }
         // ogni lancetta passa per il centro del perno e ha il suo contrappeso dietro
         line(nIn, -24, length - 2, 2.4, 1.2, Front.rgb(0.10, 0.25, 0.58))
-        line(shadow, -24, length + 3, 3.4, 2.2, NSColor.black.withAlphaComponent(0.20))
+        line(shade, -24, length + 3, 3.4, 2.2, NSColor.black.withAlphaComponent(0.20))
         line(nOut, -24, length + 3, 3.0, 1.2, Front.rgb(0.06, 0.05, 0.05))
         disc(hub, 15, Front.rgb(0.055, 0.055, 0.06)); disc(ring, 9, Front.rgb(0.30, 0.31, 0.33)); disc(screw, 7.6, Front.rgb(0.62, 0.61, 0.58))
         line(slot, -5.5, 5.5, 1.6, 1.6, Front.rgb(0.10, 0.10, 0.11))
         let sc = max(2, (window?.backingScaleFactor ?? 2) * 1.5)
-        for l in [nIn, shadow, nOut, hub, ring, screw, slot] { l.contentsScale = sc }
+        for l in [nIn, shade, nOut, hub, ring, screw, slot] { l.contentsScale = sc }
         built = k
     }
     /// angoli in radianti, dall'alto verso il basso come nel quadrante
@@ -141,10 +141,10 @@ final class NeedleHost: NSView {
         let y: CGFloat = down ? pivot.y * k : (bounds.height - pivot.y) * k
         let o = CGPoint(x: pivot.x * k, y: y), sg: CGFloat = down ? 1 : -1
         for l in [nIn, nOut, hub, ring, screw, slot] { l.position = o }
-        shadow.position = CGPoint(x: o.x + 3 * k, y: o.y + 3 * k * sg)
+        shade.position = CGPoint(x: o.x + 3 * k, y: o.y + 3 * k * sg)
         nIn.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aIn) * sg))
         nOut.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
-        shadow.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
+        shade.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
         slot.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
         CATransaction.commit()
     }
