@@ -27,7 +27,7 @@ private final class ScreenDots: FlippedView {
 
 /// Uno schermo: clic = pagina dopo
 final class ScreenView: FlippedView {
-    enum Page { case dist, dyn, harm, hit, song, lyrics, who, switches }
+    enum Page { case dist, dyn, freq, wave, harm, hit, song, lyrics, who, switches }
     let pages: [Page]
     var data = ScreenData() { didSet { needsDisplay = true } }
     var onPage: ((Int) -> Void)?, onSwitch: ((Int) -> Void)?
@@ -78,6 +78,8 @@ final class ScreenView: FlippedView {
         switch page {
         case .dist: drawDist()
         case .dyn: drawDyn()
+        case .freq: drawFreq()
+        case .wave: drawWave()
         case .song: drawSong()
         case .lyrics: drawLyrics()
         case .who: drawWho()
@@ -124,6 +126,75 @@ final class ScreenView: FlippedView {
             t(s, 182, 20, 13, Front.blue); t(l < 0.3 ? "non si sente" : l < 1.5 ? "si sente appena" : "si sente", 230, 20, 12.5, c)
         } else { t("serve musica, con EQPec acceso", 182, 20, 12, Front.dim) }
     }
+    // ---- 0.25.2 dB e frequenze ----
+    /// 120 bande da 20 Hz a 20 kHz, in dB: brano (IN) e dopo EQPec (OUT)
+    var fIn: [Float] = [], fOut: [Float] = []
+    /// una colonna ogni quarto di secondo, l'ultimo minuto (valori 0-255)
+    var columns: [[UInt8]] = []
+    private static let marks: [(Double, String)] = [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")]
+    private static func hz(_ f: Double) -> String { f >= 1000 ? String(format: "%.1f kHz", f / 1000).replacingOccurrences(of: ".", with: ",") : String(format: "%.0f Hz", f) }
+    private func drawFreq() {
+        t("dB e frequenze", 18, 20, 12.5, Front.dim)
+        let r = plot
+        func y(_ v: Double) -> CGFloat { r.minY + r.height * CGFloat(max(0, min(1, -v / 84))) }
+        for v in [0.0, -20, -40, -60, -80] {
+            let p = NSBezierPath(); p.move(to: NSPoint(x: r.minX, y: y(v))); p.line(to: NSPoint(x: r.maxX, y: y(v))); p.lineWidth = 0.7
+            Front.ivory.withAlphaComponent(0.10).setStroke(); p.stroke()
+            t(v == 0 ? "0" : "−" + String(format: "%.0f", -v), r.minX - 7, y(v), 10, Front.dim, .right)
+        }
+        for (f, l) in ScreenView.marks { t(l, r.minX + r.width * CGFloat(log10(f / 20) / 3), bounds.height - 15, 10, Front.dim, .center) }
+        func path(_ v: [Float]) -> NSBezierPath {
+            let p = NSBezierPath()
+            for (i, d) in v.enumerated() {
+                let q = NSPoint(x: r.minX + r.width * (CGFloat(i) + 0.5) / CGFloat(v.count), y: y(Double(d)))
+                if i == 0 { p.move(to: q) } else { p.line(to: q) }
+            }
+            return p
+        }
+        guard fIn.count > 1, fOut.count == fIn.count else { return }
+        let a = path(fIn); a.lineWidth = 1.2; a.lineJoinStyle = .round; Front.dim.setStroke(); a.stroke()
+        stroke(path(fOut), Front.blue)
+        var best = 0
+        for i in fOut.indices where fOut[i] > fOut[best] { best = i }
+        if fOut[best] > -70 {
+            let f = 20 * pow(1000.0, (Double(best) + 0.5) / Double(fOut.count))
+            t("grigio IN · blu OUT · più forte: " + ScreenView.hz(f), 124, 20, 12, Front.dim)
+        }
+    }
+    private func drawWave() {
+        t("Frequenze nel tempo", 18, 20, 12.5, Front.dim); t("più chiaro = più forte", 158, 20, 12, Front.dim)
+        let r = plot, w = 240, h = columns.last?.count ?? 0
+        guard h > 1 else { return }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        for (c, col) in columns.enumerated() where col.count == h {
+            let x = w - columns.count + c
+            if x < 0 { continue }
+            for b in 0..<h {
+                let k = ((h - 1 - b) * w + x) * 4, i = Int(col[b]) * 3
+                px[k] = ScreenView.ramp[i]; px[k + 1] = ScreenView.ramp[i + 1]; px[k + 2] = ScreenView.ramp[i + 2]; px[k + 3] = 255
+            }
+        }
+        if let pr = CGDataProvider(data: Data(px) as CFData),
+           let im = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: pr, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
+            NSImage(cgImage: im, size: NSSize(width: w, height: h)).draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        for (f, l) in ScreenView.marks where l != "50" && l != "2k" && l != "200" { t(l, r.minX - 7, r.maxY - r.height * CGFloat(Axis.t(f)), 10, Front.dim, .right) }
+        t("−1 min", r.minX, bounds.height - 15, 10, Front.dim); t("adesso", r.maxX, bounds.height - 15, 10, Front.dim, .right)
+    }
+    /// dal nero al blu, all'avorio, all'ambra: 256 colori
+    private static let ramp: [UInt8] = {
+        let stops: [[Double]] = [[0, 6, 7, 10], [0.35, 18, 44, 88], [0.65, 84, 150, 214], [0.88, 226, 216, 192], [1, 236, 170, 84]]
+        var out: [UInt8] = []
+        for i in 0..<256 {
+            let v = Double(i) / 255
+            var s = 0
+            while s < stops.count - 2 && v > stops[s + 1][0] { s += 1 }
+            let a = stops[s], b = stops[s + 1], k = (v - a[0]) / (b[0] - a[0])
+            for c in 1...3 { out.append(UInt8(max(0, min(255, a[c] + (b[c] - a[c]) * k)))) }
+        }
+        return out
+    }()
     private func drawDyn() {
         t("Compressione", 18, 20, 12.5, Front.dim); t(data.press, 116, 20, 12.5, data.pressBad ? Front.amber : Front.green, .left, 250)
         grid([(0, "0"), (0.25, "−12"), (0.5, "−24"), (0.75, "−36"), (1, "−48")])
@@ -259,6 +330,23 @@ extension AppController {
     /// 20 volte al secondo: raccoglie i picchi; un punto ogni mezzo secondo
     func screensFast(_ pk: [Float]) {
         guard pk.count >= 4 else { return }
+        let v = frontPanel.scrL
+        scrFast += 1
+        if screensOn && !frontPanel.isHidden {
+            if v.page == .freq && scrFast % 2 == 0 {   // dieci volte al secondo; le punte scendono piano
+                let n = Spectrum.n, x = audio.recentIn(n), y = audio.recent(n)
+                var a = [Float](repeating: -160, count: 120), b = a
+                x.withUnsafeBufferPointer { p in eqc_spectrum(p.baseAddress, Int32(p.count), audio.sampleRate, &a, 120, 20, 20000) }
+                y.withUnsafeBufferPointer { p in eqc_spectrum(p.baseAddress, Int32(p.count), audio.sampleRate, &b, 120, 20, 20000) }
+                if v.fIn.count == 120 && v.fOut.count == 120 { for i in 0..<120 { a[i] = max(a[i], v.fIn[i] - 2.5); b[i] = max(b[i], v.fOut[i] - 2.5) } }
+                v.fIn = a; v.fOut = b; v.needsDisplay = true
+            }
+            if scrFast % 5 == 0 && !spec.isEmpty {
+                v.columns.append(spec.map { UInt8(max(0, min(255, ($0 + 84) / 78 * 255))) })
+                if v.columns.count > 240 { v.columns.removeFirst(v.columns.count - 240) }
+                if v.page == .wave { v.needsDisplay = true }
+            }
+        }
         scrPkIn = max(scrPkIn, pk[0], pk[1]); scrPkOut = max(scrPkOut, pk[2], pk[3]); scrTicks += 1
         guard scrTicks >= 10 else { return }
         func db(_ v: Float) -> Double { v > 0.00001 ? 20 * log10(Double(v)) : -100 }

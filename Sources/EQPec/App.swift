@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.25.1"
+let appVersion = "0.25.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -185,7 +185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let pultecPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     var pultecKnobs: [FrontKnob] = []
     var scr = ScreenData(), scrTrack = "\u{1}", scrDistAt = Date.distantPast, scrHarmKey = ""   // 0.25.0 schermi
-    var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0
+    var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0, scrFast = 0
     var posClock = 0.0, posAt = Date.distantPast   // 0.25.0 il tempo del brano scorre da solo fra una lettura e l'altra
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
     var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
