@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.30.2"
+let appVersion = "0.31.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -261,7 +261,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
     var autoTotalTicks = 0
     /// rialzo massimo dei filtri del Consigliere. 0.20.0 liberi anche col Supervisore (12 dB); scala giu' solo se la somma e' troppa o il limitatore comprime
-    var supFilterCap: Double { 12.0 * supBoostScale }
+    var supFilterCap: Double { (tiranno ? 3.0 : 12.0) * supBoostScale }   // 0.31.0 col Tiranno si sommano in tanti: ognuno fa meno
+    var autoSumCap: Double { tiranno ? 6.0 : Self.autoSumMax }
+    var airHP: Bool { d.object(forKey: "airHP") as? Bool ?? true }
+    var hpMute = false
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
@@ -1231,7 +1234,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let resp = graph.response, fr = graph.freqs
         guard resp.count == fr.count, let mi = resp.indices.max(by: { resp[$0] < resp[$1] }) else { return }
         let peak = resp[mi]
-        if peak > Self.autoSumMax {
+        if peak > autoSumCap {
             var f = [fr[mi]], o = [0.0]
             eqc_group_response(audio.dsp, Int32(EQC_GROUP_FILTERS), &f, &o, 1)
             let pal = graph.colorResp.count == fr.count && (supPaletteActive || DACPanel.shared.aiOn) ? graph.colorResp[mi] : 0
@@ -1241,7 +1244,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 let msg = String(format: "la somma arriva a %+.1f dB a %@: abbasso i rialzi automatici (%d%%)", peak, DSPPanel.hz(fr[mi]), Int(supBoostScale * 100))
                 Log.write(msg); if sup.on { sup.log(commaNum(msg)) }
             }
-        } else if peak < Self.autoSumMax - 1 && supBoostScale < 1 && autoTotalTicks % 60 == 0 {
+        } else if peak < autoSumCap - 1 && supBoostScale < 1 && autoTotalTicks % 60 == 0 {
             supBoostScale = min(1, supBoostScale + 0.05)
         }
     }
@@ -1620,6 +1623,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                                       "pal1": half(bass), "pal3": half(pres), "pal4": half(sib), "pal5": half(air)]
         if bySup { for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil } }
         for k in ["pal1", "pal3", "pal4", "pal5"] { if let v = want[k], v > 0 { want[k] = (v * supBoostScale * 2).rounded() / 2 } }   // 0.18.1 somma entro +6 dB
+        if airScene { for k in ["pal3", "pal4"] { if let v = want[k] { want[k] = max(-1, v) } } }   // 0.31.0
+        if tiranno { for (k, v) in want where k.hasPrefix("pal") { want[k] = min(2, v) } }
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
@@ -2006,8 +2011,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let pa = max(0, min(1, cur.dsp.profAmount))   // quanto vale il profilo cuffia (si abbassa se si sovrappone all'elettronica)
         var filters = cur.profile.filters.map { (g: Filter) -> Filter in var f = g; f.gain *= pa; return f }
         var pre = cur.profile.preamp * pa
+        if airHP {   // 0.31.0 fra 2,5 e 9,5 kHz ci sono respiri, dita e sala: i tagli della cuffia li' valgono un terzo. Il profilo salvato non cambia
+            for i in filters.indices where filters[i].type == "peaking" && filters[i].gain < 0 && filters[i].freq >= 2500 && filters[i].freq <= 9500 { filters[i].gain *= 0.35 }
+        }
+        if hpMute { filters = []; pre = 0 }   // solo per confronto, si riaccende alla riapertura
         let t = cur.dsp.slTarget
-        if cur.dsp.slOn && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
+        if cur.dsp.slOn && !hpMute && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
             let fit = slFitOwn[t] == cur.profile.name ? slFit[t] : nil
             if fit == nil && slFitOwn[t] != cur.profile.name { slFitOwn[t] = cur.profile.name; loadSoundLikeFit(t) }
             if fit != nil || slProfiles[t] != nil {
@@ -3694,6 +3703,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
+        let ah = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
+        ah.target = self; ah.state = airHP ? .on : .off
+        let hm = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
+        hm.target = self; hm.state = hpMute ? .on : .off
         au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
         au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
         au.addItem(.separator())

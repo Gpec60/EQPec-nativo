@@ -88,20 +88,20 @@ final class Supervisor: NSObject, NSWindowDelegate {
         case 6:   // Jazz / Blues
             p.dac = "MSB Discrete DAC"
             p.dacFilter = 2; p.dacStage = 3; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.8
-            p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 1.2
+            p.tapeOn = true; p.tapeDrive = 0.6; p.tapeSpeed = 0; p.colore = 0.8; p.aria = 0.5; p.scena = 0.6
             p.dacShape = 3; p.pulLowF = 2; p.pulLowBoost = 1.0; p.pulLowAtten = 1.0; p.pulHighF = 4; p.pulHighBoost = 0.5
             p.attacco = 0.4
-            p.why = "jazz: calore (valvola, armoniche pari), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, scena un po' più ampia"
+            p.why = "jazz: calore (valvola, armoniche pari), piatti e pizzicati più netti (Attacco), nastro 15 ips leggero, la sala è quella del disco"
         case 7:   // Classica
             p.dac = "Chord DAVE"
-            p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 1.5
+            p.dacFilter = 2; p.harmType = 1; p.harmAmount = 0.4; p.colore = 0.3; p.aria = 0.5; p.scena = 0.5
             p.dacShape = 4; p.pulHighF = 6; p.pulHighBoost = 1.0; p.pulHighBw = 8
             p.attacco = 0.3
-            p.why = "classica: filtro lungo, sala ampia, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
+            p.why = "classica: filtro lungo, la sala è quella del disco, un velo di armoniche pari, pianoforte e pizzicati un filo più netti"
         case 8:   // Acustica / Folk
             p.dac = "Denafrips Terminator Plus"
             p.dacFilter = 6; p.dacStage = 2; p.dacChar = 1; p.harmType = 1; p.harmAmount = 0.6; p.harmBand = 2
-            p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 1.2
+            p.tapeOn = true; p.tapeDrive = 0.5; p.tapeSpeed = 1; p.colore = 0.6; p.aria = 0.6; p.scena = 0.5
             p.dacShape = 3; p.pulHighF = 4; p.pulHighBoost = 1.0
             p.attacco = 0.5
             p.why = "acustica: legno contro legno (NOS, classe A, Attacco), armoniche pari sui medi, nastro 30 ips"
@@ -110,9 +110,9 @@ final class Supervisor: NSObject, NSWindowDelegate {
             p.why = "parlato: niente colore, voce chiara"
         case 10:  // Cinema
             p.dac = "McIntosh DS200"
-            p.dacFilter = 2; p.colore = 0; p.aria = 0.5; p.scena = 1.8
+            p.dacFilter = 2; p.colore = 0; p.aria = 0.5; p.scena = 1.0
             p.dacStage = 4; p.dacShape = 3; p.pulLowF = 1; p.pulLowBoost = 1.5; p.pulLowAtten = 0.5
-            p.why = "cinema: scena molto larga, filtro lungo, bassi densi (trasformatore)"
+            p.why = "cinema: scena appena più larga, filtro lungo, bassi densi (trasformatore)"
         default:
             p.why = "musica senza genere chiaro: DAC pulito e poco altro"
         }
@@ -509,7 +509,7 @@ extension AppController {
             }
             let empty = p2.pulLowBoost == 0 && p2.pulHighBoost == 0 && p2.baxBass == 0 && p2.baxTreble == 0
             if mAna == .dose && empty { p2.pulHighF = 4; p2.pulHighBoost = 0.5; p2.pulHighBw = 6 }
-            let f = supDose["Analogico"] ?? 1
+            let f = (supDose["Analogico"] ?? 1) * (tiranno ? 0.5 : 1)
             pick("pulLowF", p2.pulLowF); pick("pulHighF", p2.pulHighF)
             ramp("pulLowBoost", p2.pulLowBoost * f, 0.25); ramp("pulLowAtten", p2.pulLowAtten * f, 0.25)
             ramp("pulHighBoost", p2.pulHighBoost * f, 0.25); ramp("pulHighBw", p2.pulHighBw, 0.5)

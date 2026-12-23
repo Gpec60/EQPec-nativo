@@ -44,10 +44,23 @@ extension AppController {
     }
     /// se il tono lo fa un altro, i filtri larghi vanno a zero; resta quello delle sibilanti
     func demiFilters(_ t: [UserFilter]) -> [UserFilter] {
-        guard demiHas("Palette") || demiHas("Pultec") else { return t }
         var o = t
+        if airScene { for i in o.indices where o[i].hasGain && o[i].gain < -1.5 && o[i].freq >= 2000 && o[i].freq <= 9500 { o[i].gain = -1.5 } }   // 0.31.0
+        guard demiHas("Palette") || demiHas("Pultec") else { return o }
         for i in o.indices where i != 4 && o[i].hasGain { o[i].gain = 0 }
         return o
+    }
+    /// 0.31.0 musica suonata in una stanza vera: respiri, dita e sala stanno fra 2 e 9 kHz, gli automatismi li' tagliano poco
+    var airScene: Bool { sup.on && [6, 7, 8, 10].contains(supScene) }
+    @objc func toggleAirHP(_ m: NSMenuItem) {
+        d.set(!airHP, forKey: "airHP"); m.state = airHP ? .on : .off
+        applyParam(); refreshCurve()
+        flash(airHP ? "Cuffia: più aria, i tagli fra 2,5 e 9,5 kHz valgono un terzo" : "Cuffia: correzione piena")
+    }
+    @objc func toggleHpMute(_ m: NSMenuItem) {
+        hpMute = !hpMute; m.state = hpMute ? .on : .off
+        applyParam(); refreshCurve()
+        flash(hpMute ? "Correzione della cuffia spenta: solo per confronto" : "Correzione della cuffia accesa")
     }
     /// scritta di una manopola a zero nella pagina Colore
     func demiZero(_ key: String) -> String? {
