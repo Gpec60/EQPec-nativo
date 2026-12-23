@@ -76,8 +76,8 @@ enum Front {
                 let o = r.insetBy(dx: -5, dy: -5)
                 Front.fill(NSBezierPath(roundedRect: o, xRadius: 9, yRadius: 9), NSGradient(starting: Front.rgb(0.005, 0.005, 0.007), ending: Front.rgb(0.16, 0.165, 0.175)), NSPoint(x: 0, y: o.minY), NSPoint(x: 0, y: o.maxY))
             }
-            Front.text("EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3)
-            Front.text(ver, 60, 84, Theme.font(10, .regular), Front.dim, .left)
+            Front.text(Antichi.on ? "Tales" : "EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3)
+            Front.text(Antichi.on ? "EQPec " + ver : ver, 60, 84, Theme.font(10, .regular), Front.dim, .left)
         }
     }
     static func num(_ v: Double) -> String { (abs(v) < 0.05 ? "0,0" : String(format: "%.1f", v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
@@ -659,6 +659,7 @@ final class FrontText: FlippedView {
 final class PageBack: FlippedView {
     var version = ""
     private var back: NSImage?
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); back = nil }
     override func draw(_ dirtyRect: NSRect) {
         if back == nil { back = Front.glass(bounds, [], version) }
         back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
@@ -796,7 +797,8 @@ extension AppController {
         for k in f.knobs + colorePage.knobs + dacPage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
         f.keyScr.toolTip = "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra" + Antichi.tip(Antichi.keys["Schermi"])
         f.keyOrig.toolTip = "Ascolta il brano senza EQPec, allo stesso volume" + Antichi.tip(Antichi.keys["Originale"])
-        f.needsDisplay = true
+        for v in [f, colorePage, dacPage] as [NSView] { v.setFrameSize(v.frame.size); v.needsDisplay = true }   // il nome in alto fa parte dello sfondo: si ridisegna
+        if let v = pageView { v.setFrameSize(v.frame.size); v.needsDisplay = true }
         syncTabs(curTab)
         sup.nameTitle()
     }
