@@ -31,7 +31,7 @@ final class SoloView: FlippedView {
     private func plays(_ w: Int) -> Bool { wins[w].use && (listen < 0 || listen == w) }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        Front.window(bounds)
         let top: CGFloat = 12, base = bounds.height - 22
         for (f, l) in Axis.labels {
             Theme.line.setFill(); NSRect(x: x(f), y: top, width: 0.5, height: base - top).fill()

@@ -31,14 +31,13 @@ struct DACModel {
 }
 
 struct TabGroup { let title: String; let width: CGFloat; let pages: [(String, Int)] }
-/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Impianto, 4 Confronto, 5 Solo, 6 Analisi, 7 Ascolto, 8 DAC e colore, 9 Cuffia e spazio
+/// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Suoni nuovi, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac
 let tabGroups: [TabGroup] = [
-    TabGroup(title: "Ascolto", width: 56, pages: [("Ascolto", 7)]),
-    TabGroup(title: "Equalizzatore", width: 86, pages: [("Bande", 0), ("Filtri", 2)]),
-    TabGroup(title: "DAC", width: 50, pages: [("DAC", 8)]),
-    TabGroup(title: "Spazio", width: 50, pages: [("Cuffia", 9), ("Casse", 3)]),
-    TabGroup(title: "Verifica", width: 54, pages: [("Suoni nuovi", 6), ("Prima/dopo", 4), ("Solo", 5)]),
-    TabGroup(title: "Avanzate", width: 62, pages: [("DSP", 1)])]
+    TabGroup(title: "Ascolto", width: 115, pages: [("Ascolto", 7)]),
+    TabGroup(title: "Equalizzatore", width: 135, pages: [("Bande", 0), ("Filtri", 2)]),
+    TabGroup(title: "DAC", width: 95, pages: [("DAC", 8)]),
+    TabGroup(title: "Verifica", width: 107, pages: [("Suoni nuovi", 6), ("Prima/dopo", 4)]),
+    TabGroup(title: "Avanzate", width: 107, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Audio Mac", 10)])]
 
 /// Scheda DAC e colore: i DAC famosi in primo piano, sotto il colore (armoniche, nastro, palette, timbro)
 final class ColorPanel: FlippedView {
@@ -147,7 +146,7 @@ extension AppController {
             let v: Double = d.bool(forKey: "timOn") ? d.double(forKey: "timScena") : 0
             sceneSlider.doubleValue = v; sceneValue.stringValue = String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")
         }
-        if curTab == 7 { frontRefresh() }
+        frontRefresh()
     }
     @objc func sceneSlid(_ s: NSSlider) {
         let v = (s.doubleValue * 10).rounded() / 10
@@ -165,9 +164,9 @@ extension AppController {
         tabSeg.selectedSegment = gi
         subSeg.isHidden = g.pages.count < 2
         subSeg.segmentCount = g.pages.count
-        for (i, p) in g.pages.enumerated() { subSeg.setLabel(p.0, forSegment: i); subSeg.setWidth(g.pages.count > 2 ? 72 : 60, forSegment: i) }
+        for (i, p) in g.pages.enumerated() { subSeg.setLabel(p.0, forSegment: i); subSeg.setWidth(82, forSegment: i) }
         subSeg.selectedSegment = g.pages.firstIndex { $0.1 == k } ?? 0
         d.set(k, forKey: "tabLast\(gi)")
-        subSeg.frame.size.width = CGFloat(g.pages.count) * (g.pages.count > 2 ? 74 : 62) + 4
+        subSeg.frame.size.width = CGFloat(g.pages.count) * 84 + 4
     }
 }

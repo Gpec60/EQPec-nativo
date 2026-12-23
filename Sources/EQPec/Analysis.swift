@@ -11,8 +11,7 @@ final class AnaGraph: FlippedView {
     var note = ""
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.panel.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        Front.window(bounds)
         let L: CGFloat = 40, R: CGFloat = 12, T: CGFloat = 22, B: CGFloat = 22
         let w = bounds.width - L - R, h = bounds.height - T - B
         let top: Double = 0, bot: Double = mode == 0 ? -120 : -90

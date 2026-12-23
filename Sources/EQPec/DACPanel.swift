@@ -88,6 +88,12 @@ final class DACPanel: NSObject, NSWindowDelegate {
         setSlider(k, v)
         apply()
     }
+    /// 0 spente, 1 pari, 2 dispari, 3 miste
+    func chooseHarmType(_ i: Int) {
+        onUserTouch?("harmType"); d.set(i, forKey: "harmType"); pops["harmType"]?.selectItem(at: i)
+        if i > 0, d.double(forKey: "harmAmount") < 0.05 { setSlider("harmAmount", 0.5) }
+        apply()
+    }
     func chooseTone(_ v: Double) { d.set(v, forKey: "advTone"); toneSlider?.doubleValue = v; if window != nil { toneLabel.stringValue = toneText(v) } }
     private weak var toneSlider: NSSlider?
     /// 0.21.0 Scena dalla scheda Spazio

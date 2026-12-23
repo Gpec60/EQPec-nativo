@@ -187,7 +187,7 @@ final class PointsView: FlippedView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        Front.window(bounds)
         let pr = plot
         for gv in [-12.0, -6, 0, 6, 12] {
             (gv == 0 ? Theme.c(90, 92, 98) : Theme.line).setStroke()

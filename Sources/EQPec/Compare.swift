@@ -10,7 +10,7 @@ final class CompareView: FlippedView {
     private func x(_ f: Double) -> CGFloat { 20 + CGFloat(Axis.t(f)) * (bounds.width - 40) }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.panel.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        Front.window(bounds)
         let topH = bounds.height * 0.62, botY = topH + 8, botH = bounds.height - botY - 18
         // griglia frequenze
         for (f, l) in Axis.labels {

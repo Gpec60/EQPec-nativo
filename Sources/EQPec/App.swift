@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.22.1"
+let appVersion = "0.23.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -181,6 +181,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let frontPanel = FrontPanel(frame: .zero)   // 0.22.0 la scheda Ascolto
     var frontAcc = 0.0, frontKey = ""
     weak var pageView: NSView?
+    let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
+    var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast
     let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let spacePanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // solo i gruppi Cuffia e Spazio
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
@@ -448,7 +450,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
             analysisPanel.setTests(hidden: false)
             // 0.20.0 tutte le schede: niente deve coprire altro (i -1/+1 dB restavano visibili fuori dalle Bande)
-            for k in 0..<10 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            for k in 0..<11 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
             showTab(6)
             // 0.18.3 Diario del suono con dati finti
             let t0 = Date().addingTimeInterval(-290)
@@ -569,7 +571,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             latencyLabel.stringValue = "EQPec 22 ms"; latencyDetail.stringValue = "BT 191 · video +40"
             statusLabel.stringValue = "In funzione · ingresso 48 kHz → 48 kHz · 32 bit float (Bluetooth) · nessun fermo"
             shot(window.contentView!, "bande-bluetooth")
-            showSync(syncButton); syncSlider.doubleValue = 40; syncValue.stringValue = "+40 ms"
+            showTab(10); showSync(syncButton); syncSlider.doubleValue = 40; syncValue.stringValue = "+40 ms"
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             if let v = syncPopover.contentViewController?.view { shot(v, "sincronia-video"); var c6: [String] = []; cutTexts(in: v, &c6); report += c6.map { "sincronia: \($0)" } }
             syncPopover.close()
@@ -2389,7 +2391,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
-        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -2402,9 +2404,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         d.set(k, forKey: "tab5")
         layoutTick()
     }
-    @objc func tabPicked(_ s: NSSegmentedControl) {
-        let g = tabGroups[max(0, min(tabGroups.count - 1, s.selectedSegment))]
-        let last = d.object(forKey: "tabLast\(s.selectedSegment)") as? Int   // si torna alla pagina usata l'ultima volta
+    /// si torna alla pagina usata l'ultima volta
+    func openGroup(_ i: Int) {
+        let g = tabGroups[i], last = d.object(forKey: "tabLast\(i)") as? Int
         showTab(g.pages.contains { $0.1 == last } ? last! : g.pages[0].1)
     }
     // ---- 0.13.4 modo Punti ----
@@ -3699,11 +3701,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         audioItem.submenu = au
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let vm = NSMenu(title: "Vista")
-        let light = NSMenuItem(title: "Stile chiaro (zen)", action: #selector(styleLight), keyEquivalent: "")
-        light.target = self; light.state = Theme.dark ? .off : .on; vm.addItem(light)
-        let dk = NSMenuItem(title: "Stile scuro", action: #selector(styleDark), keyEquivalent: "")
-        dk.target = self; dk.state = Theme.dark ? .on : .off; vm.addItem(dk)
-        vm.addItem(.separator())
         specItems = [NSMenuItem(title: "Spettro a 1/3 d'ottava (calmo)", action: #selector(spec3), keyEquivalent: ""),
                      NSMenuItem(title: "Spettro a 1/12 d'ottava (dettagliato)", action: #selector(spec12), keyEquivalent: "")]
         for it in specItems { it.target = self; vm.addItem(it) }
@@ -3738,22 +3735,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Log.write("ponte scelto: \(audio.bridgeName)")
         flash("Ponte: \(audio.bridgeName)")
     }
-    @objc func styleLight() { setStyle(dark: false) }
-    @objc func styleDark() { setStyle(dark: true) }
-    /// Lo stile vale da quando EQPec si riapre: lo riapro subito (il suono si ferma un attimo).
-    func setStyle(dark: Bool) {
-        guard dark != Theme.dark else { return }
-        d.set(dark, forKey: "styleDark")
-        saveState()
-        let path = Bundle.main.bundlePath
-        shutdown()
-        let p = Process()
-        p.launchPath = "/bin/sh"
-        p.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$0\"", path]
-        try? p.run()
-        NSApp.terminate(nil)
-    }
-
     @objc func showGuida() { Guida.show() }
 
     @objc func about() {
@@ -3784,7 +3765,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.bg
         window.delegate = self
-        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        let v = PageBack(frame: NSRect(x: 0, y: 0, width: W, height: H)); v.version = appVersion
         // 0.13.9: pallino verde funzionante (schermo intero; Opzione+clic = zoom), contenuto scalato in proporzione
         let root = FlippedView(frame: v.frame)   // 0.22.0 due strati: le pagine e il frontale; si vede sempre uno solo dei due
         root.addSubview(v); pageView = v
@@ -3805,72 +3786,54 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             p.addItems(withTitles: titles); p.controlSize = .small; p.font = Theme.font(11, .regular)
         }
 
-        // fascia chiara in alto
-        let head = PanelView(); head.fill = Theme.paper; head.radius = 0
-        head.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
-        put(head, 0, 0, W, 96)
-        put(label("EQPec", 30, Theme.ink, weight: .thin), 30, 38, 110, 40, in: head)
-        put(label(appVersion, 11, Theme.inkDim), 130, 54, 60, 16, in: head)
-        pillA.onClick = { [weak self] in self?.selectA() }
-        pillB.onClick = { [weak self] in self?.selectB() }
-        pillBypass.onClick = { [weak self] in self?.toggleBypass() }
-        pillOn.onClick = { [weak self] in self?.togglePower() }
-        put(pillA, 216, 44, 56, 30, in: head)
-        put(pillB, 276, 44, 56, 30, in: head)
-        put(pillBypass, 342, 44, 90, 30, in: head)
-        put(label("USCITA", 9, Theme.inkDim), 452, 38, 100, 12, in: head)
-        outputPopup.isBordered = false
-        outputPopup.font = Theme.font(13, .regular)
+        // 0.23.0 l'audio del Mac (uscita, frequenza, ritardo, driver): una pagina sola, sotto Avanzate
+        func sysRow(_ s: String, _ y: CGFloat) { put(label(s, 13, Theme.text), 4, y, 150, 18, in: sysPanel) }
+        sysRow("Uscita", 10)
+        outputPopup.font = Theme.font(12, .regular)
         outputPopup.target = self; outputPopup.action = #selector(outputPicked(_:))
-        put(outputPopup, 446, 52, 240, 26, in: head)
-        put(label("RITARDO", 9, Theme.inkDim), 704, 38, 100, 12, in: head)
-        put(latencyLabel, 704, 56, 80, 18, in: head)
-        put(latencyDetail, 704, 76, 90, 12, in: head)
-        syncButton.target = self; syncButton.action = #selector(showSync(_:))   // 0.13.7 clic sul ritardo: Sincronia video
-        syncButton.isBordered = false; syncButton.isTransparent = true; syncButton.toolTip = "Sincronia video: clic per regolare"
-        put(syncButton, 700, 34, 88, 56, in: head)
-        put(label("PONTE", 9, Theme.inkDim), 792, 38, 120, 12, in: head)
-        driverButton.isBordered = false
+        put(outputPopup, 160, 6, 300, 26, in: sysPanel)
+        sysRow("Frequenza", 52)
+        popup(ratePopup, Self.rateChoices)
+        ratePopup.selectItem(at: rateMode)
+        ratePopup.target = self; ratePopup.action = #selector(ratePicked(_:))
+        put(ratePopup, 160, 49, 300, 24, in: sysPanel)
+        sysRow("Ritardo", 94)
+        popup(latencyPopup, Self.latencyChoices.map { $0.0 })
+        latencyPopup.selectItem(at: min(2, max(0, d.object(forKey: "latency") == nil ? 1 : d.integer(forKey: "latency"))))
+        if d.object(forKey: "latency") == nil { d.set(1, forKey: "latency") }
+        latencyPopup.target = self; latencyPopup.action = #selector(latencyPicked(_:))
+        put(latencyPopup, 160, 91, 140, 24, in: sysPanel)
+        put(latencyLabel, 314, 94, 110, 18, in: sysPanel)
+        latencyDetail.font = Theme.font(11, .regular); put(latencyDetail, 430, 96, 330, 16, in: sysPanel)
+        sysRow("Video fuori tempo", 136)
+        syncButton.title = "Sincronia video…"; syncButton.bezelStyle = .rounded; syncButton.controlSize = .small
+        syncButton.target = self; syncButton.action = #selector(showSync(_:)); syncButton.toolTip = "Se la voce non va insieme alle labbra: clic per regolare"
+        put(syncButton, 156, 132, 150, 26, in: sysPanel)
+        sysRow("Driver", 178)
+        driverButton.isBordered = false; driverButton.alignment = .left
         driverButton.target = self; driverButton.action = #selector(driverClicked)
-        put(driverButton, 788, 52, 150, 24, in: head)
-        put(clockLabel, 802, 76, 150, 12, in: head)   // 0.20.0 orologio agganciato: si vede qui
-        put(pillOn, W - 150, 40, 118, 36, in: head)
+        put(driverButton, 158, 175, 230, 24, in: sysPanel)
+        clockLabel.font = Theme.font(11, .regular); put(clockLabel, 400, 180, 340, 16, in: sysPanel)
+        sysRow("Prova", 220)
+        let tb = NSButton(title: "Suona un tono", target: self, action: #selector(testTone)); tb.bezelStyle = .rounded; tb.controlSize = .small
+        put(tb, 156, 216, 150, 26, in: sysPanel)
+        sysRow("All'accensione", 262)
+        loginCheck.target = self; loginCheck.action = #selector(toggleLogin)
+        loginCheck.state = LoginItem.enabled ? .on : .off
+        loginCheck.font = Theme.font(12, .regular)
+        put(loginCheck, 160, 261, 220, 20, in: sysPanel)
+        put(sysPanel, 32, 138, 768, 480)
 
         // curva e spettro
-        put(graph, 32, 128, 768, 274)   // 0.20.0 piu' alto di 38
+        put(graph, 32, 128, 768, 260)   // 0.20.0 piu' alto di 38
 
         // bande / DSP
-        tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
-        tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
-        for (i, g) in tabGroups.enumerated() { tabSeg.setWidth(g.width, forSegment: i) }
-        put(tabSeg, 32, 102, 384, 22)
         subSeg.target = self; subSeg.action = #selector(subPicked(_:))
         subSeg.controlSize = .small; subSeg.font = Theme.font(11, .regular)
-        put(subSeg, 412, 102, 220, 22)
+        put(subSeg, 32, 102, 220, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 392 + CGFloat(i) * 80, 102, 76, 22); m.isHidden = true   // 0.21.0 al loro posto c'e' il secondo menu
-        }
-        put(trackLabel, 634, 105, 94, 18)   // 0.18.1 piu' stretta: c'e' il pulsante dall'inizio del disco
-        for (i, (t, sel, tip)) in [("⏮", #selector(musicPrev), "Brano precedente (app Musica)"), ("⏯", #selector(musicPlayPause), "Play / pausa (app Musica)"),
-                                   ("⏭", #selector(musicNext), "Brano successivo (app Musica)")].enumerated() {
-            let b = NSButton(title: "", target: self, action: sel)
-            b.isBordered = false
-            let sym = ["backward.fill", "playpause.fill", "forward.fill"][i]
-            if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: sym, accessibilityDescription: tip) {
-                b.image = img; b.imagePosition = .imageOnly; b.contentTintColor = Theme.accent
-            } else { b.title = t }
-            b.toolTip = tip
-            put(b, 748 + CGFloat(i) * 18, 104, 18, 20)
-        }
-        do {   // 0.18.1 dall'inizio del disco
-            let b = NSButton(title: "", target: self, action: #selector(musicAlbumStart))
-            b.isBordered = false
-            if #available(macOS 11.0, *), let img = NSImage(systemSymbolName: "backward.end.fill", accessibilityDescription: "Dall'inizio del disco") {
-                b.image = img; b.imagePosition = .imageOnly; b.contentTintColor = Theme.accent
-            } else { b.title = "⏮" }
-            b.toolTip = "Dall'inizio del disco: fa partire il primo brano del disco scelto in Musica (o di quello che suona). Il disco deve essere nella libreria."
-            put(b, 730, 104, 18, 20)
         }
         modeSeg.controlSize = .small; modeSeg.font = Theme.font(11, .regular)
         modeSeg.target = self; modeSeg.action = #selector(bandModePicked(_:))
@@ -3952,7 +3915,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         sliders.onLabelClick = { [weak self] i, p in guard let self = self else { return }; self.bandQMenu(i, self.sliders, p) }
         bandViews = [bandsPopup, qPopup, reset, sliders, drawCheck, smooth, downB, upB, undoB, redoB, modeSeg, bandsNote, smoothSeg, gl, gh] + groupButtons + pointsOnly
         var moved = Set<ObjectIdentifier>()   // 0.20.0 il grafico e' piu' alto: tutto quello che sta sotto scende
-        for v in bandViews where v.frame.origin.y >= 370 && moved.insert(ObjectIdentifier(v)).inserted { v.frame.origin.y += 38 }
+        for v in bandViews where v.frame.origin.y >= 370 && moved.insert(ObjectIdentifier(v)).inserted { v.frame.origin.y += 24 }
         sliders.onBegin = { [weak self] in self?.pushUndo() }
         // scheda DSP: al posto di curva e cursori
         dspPanel.onChange = { [weak self] st, end in self?.dspChanged(st, end) }
@@ -4040,7 +4003,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.flash(on ? "Livello adattato da solo: se il limitatore schiaccia o l'uscita taglia, EQPec abbassa il Livello" : "Livello: lo decidi tu")
         }
         put(analysisPanel, 32, 138, 768, 480)
-        showTab(max(0, min(9, savedTab)))
+        showTab(max(0, min(10, savedTab)))
 
         // livello
         section("Livello", 830, 110)
@@ -4052,7 +4015,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.saveState()
         }
         put(dial, 846, 120, 200, 156)
-        dial.toolTip = "Puntino blu: il Livello che scegli tu. Clicca il numero per scriverlo. Puntino ambra: il livello che esce davvero (profilo cuffia, tetto, anti-distorsione, limitatore): si muove con la musica."
+        dial.toolTip = "Puntino blu: il Livello che scegli tu. Clicca il numero per scriverlo. Puntino ambra: compare solo quando EQPec toglie volume da solo (cuffia, tetto, anti-distorsione, limitatore). Frecce blu: il Livello si sta muovendo da solo."
         put(textButton("Adatta", Theme.accent, self, #selector(autoLevel)), 916, 274, 60, 18)
         levelTotal.toolTip = "Guadagno davvero applicato: manopola Livello + preamp della cuffia (e di Suona come) + abbassamento del Tetto volume"
         put(levelTotal, 830, 291, 240, 14)
@@ -4099,46 +4062,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(volSlider, 910, 494, 160, 20)
 
         // preset
-        section("Preset", 830, 524)
+        section("Preset", 830, 516)
         presetPopup.font = Theme.font(12, .regular)
-        put(presetPopup, 826, 538, 248, 26)
+        put(presetPopup, 826, 529, 248, 26)
         for (i, (t, sel)) in [("Salva", #selector(savePreset)), ("Importa", #selector(importPreset)), ("Esporta", #selector(exportPreset))].enumerated() {
             let b = NSButton(title: t, target: self, action: sel); b.bezelStyle = .rounded
-            put(b, 826 + CGFloat(i) * 82, 566, 84, 28)
+            put(b, 826 + CGFloat(i) * 82, 554, 84, 28)
         }
         search.placeholderString = "Cerca cuffia e premi Invio"
         search.sendsWholeSearchString = true
         search.target = self; search.action = #selector(searchHeadphone(_:))
-        put(search, 830, 598, 240, 22)
+        put(search, 830, 583, 240, 22)
         for (i, (t, sel)) in [("Salva cuffia…", #selector(saveMyHeadphone)), ("Importa .txt…", #selector(importMyHeadphone))].enumerated() {
             let b = NSButton(title: t, target: self, action: sel); b.bezelStyle = .rounded; b.controlSize = .small
             b.font = Theme.font(11, .regular)
-            put(b, 826 + CGFloat(i) * 124, 623, 122, 24)
+            put(b, 826 + CGFloat(i) * 124, 606, 122, 24)
         }
         hpLabel.lineBreakMode = .byTruncatingTail
-        put(hpLabel, 832, 650, 240, 14)
+        put(hpLabel, 832, 629, 240, 14)
 
-        // fascia chiara in basso
-        let foot = PanelView(); foot.fill = Theme.paper; foot.radius = 0
-        foot.appearance = NSAppearance(named: Theme.dark ? .darkAqua : .aqua)
-        put(foot, 0, H - 52, W, 52)
-        put(statusDot, 30, 18, 14, 16, in: foot)
-        put(statusLabel, 46, 18, 420, 16, in: foot)
-        popup(ratePopup, Self.rateChoices)
-        ratePopup.selectItem(at: rateMode)
-        ratePopup.target = self; ratePopup.action = #selector(ratePicked(_:))
-        put(ratePopup, 470, 13, 178, 24, in: foot)
-        put(label("Ritardo", 11, Theme.inkDim, align: .right), 650, 18, 60, 16, in: foot)
-        popup(latencyPopup, Self.latencyChoices.map { $0.0 })
-        latencyPopup.selectItem(at: min(2, max(0, d.object(forKey: "latency") == nil ? 1 : d.integer(forKey: "latency"))))
-        if d.object(forKey: "latency") == nil { d.set(1, forKey: "latency") }
-        latencyPopup.target = self; latencyPopup.action = #selector(latencyPicked(_:))
-        put(latencyPopup, 714, 13, 100, 24, in: foot)
-        put(textButton("Prova suono", Theme.accent2, self, #selector(testTone)), 830, 15, 90, 20, in: foot)
-        loginCheck.target = self; loginCheck.action = #selector(toggleLogin)
-        loginCheck.state = LoginItem.enabled ? .on : .off
-        loginCheck.font = Theme.font(11, .regular)
-        put(loginCheck, 950, 15, 130, 20, in: foot)
         buildFront(in: root, W, H)
         refreshPower()
     }

@@ -47,36 +47,138 @@ enum Front {
         img.addRepresentation(rep)
         return img
     }
+    /// finestra incassata nel vetro (grafici e strumenti)
+    static func window(_ b: NSRect) {
+        fill(NSBezierPath(roundedRect: b, xRadius: 9, yRadius: 9), NSGradient(starting: rgb(0.005, 0.005, 0.007), ending: rgb(0.16, 0.165, 0.175)), NSPoint(x: 0, y: b.minY), NSPoint(x: 0, y: b.maxY))
+        Theme.panel.setFill(); NSBezierPath(roundedRect: b.insetBy(dx: 3, dy: 3), xRadius: 6, yRadius: 6).fill()
+    }
+    static func glass(_ b: NSRect, _ wins: [NSRect], _ ver: String) -> NSImage {
+        return Front.baked(b.size) {
+            let W = b.width, H = b.height
+            Front.fill(NSBezierPath(rect: b), NSGradient(colorsAndLocations: (Front.rgb(0.070, 0.074, 0.082), 0), (Front.rgb(0.038, 0.040, 0.046), 0.12), (Front.rgb(0.020, 0.021, 0.025), 1)), .zero, NSPoint(x: 0, y: H))
+            let gl = NSBezierPath(); gl.move(to: NSPoint(x: 24, y: 0)); gl.line(to: NSPoint(x: 520, y: 0)); gl.line(to: NSPoint(x: 190, y: H)); gl.line(to: NSPoint(x: 24, y: H)); gl.close()
+            Front.fill(gl, NSGradient(starting: Front.rgb(1, 1, 1, 0.030), ending: Front.rgb(1, 1, 1, 0.004)), NSPoint(x: 24, y: 0), NSPoint(x: 420, y: 300))
+            // fianchi in alluminio spazzolato (sotto i pallini della finestra)
+            for x0 in [CGFloat(0), W - 24] {
+                let r = NSRect(x: x0, y: 28, width: 24, height: H - 28)
+                Front.fill(NSBezierPath(rect: r), NSGradient(colorsAndLocations: (Front.rgb(0.20, 0.205, 0.21), 0), (Front.rgb(0.52, 0.525, 0.53), 0.18), (Front.rgb(0.38, 0.385, 0.39), 0.5), (Front.rgb(0.46, 0.465, 0.47), 0.85), (Front.rgb(0.13, 0.135, 0.14), 1)), NSPoint(x: x0, y: 0), NSPoint(x: x0 + 24, y: 0))
+                var seed: UInt32 = 77
+                var yy: CGFloat = 28
+                while yy < H {
+                    seed = seed &* 1664525 &+ 1013904223
+                    (seed & 256 == 0 ? NSColor.white : NSColor.black).withAlphaComponent(0.035 * CGFloat(seed >> 24) / 255).setFill()
+                    NSRect(x: x0, y: yy, width: 24, height: 0.5).fill(using: .sourceOver); yy += 0.5
+                }
+            }
+            // cornici incassate
+            for r in wins {
+                let o = r.insetBy(dx: -5, dy: -5)
+                Front.fill(NSBezierPath(roundedRect: o, xRadius: 9, yRadius: 9), NSGradient(starting: Front.rgb(0.005, 0.005, 0.007), ending: Front.rgb(0.16, 0.165, 0.175)), NSPoint(x: 0, y: o.minY), NSPoint(x: 0, y: o.maxY))
+            }
+            Front.text("EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3)
+            Front.text(ver, 60, 84, Theme.font(10, .regular), Front.dim, .left)
+        }
+    }
     static func num(_ v: Double) -> String { (abs(v) < 0.05 ? "0,0" : String(format: "%.1f", v)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",") }
+}
+
+/// Una lancetta con il suo peso: molla e smorzamento come in uno strumento vero (arriva in circa un terzo di secondo)
+struct Needle {
+    var x = 0.0, v = 0.0, target = 0.0
+    mutating func step(_ dt: Double) {
+        let w = 13.0, z = 0.80
+        var left = min(0.1, dt)
+        while left > 0 {
+            let h = min(0.004, left); left -= h
+            v += (w * w * (target - x) - 2 * z * w * v) * h
+            x += v * h
+            if x < 0 { x = 0; v = max(0, -v * 0.15) }        // il fermo a sinistra
+            if x > 1.03 { x = 1.03; v = min(0, -v * 0.15) }  // e quello a destra
+        }
+    }
+    var still: Bool { abs(v) < 0.0005 && abs(x - target) < 0.0005 }
+}
+
+/// Le parti che si muovono: due lancette e il perno, disegnate dalla scheda grafica (il quadrante sotto non si ridisegna)
+final class NeedleHost: NSView {
+    private let base = CALayer(), nIn = CAShapeLayer(), shadow = CAShapeLayer(), nOut = CAShapeLayer()
+    private let hub = CAShapeLayer(), ring = CAShapeLayer(), screw = CAShapeLayer(), slot = CAShapeLayer()
+    private var built: CGFloat = 0, up = true
+    var pivot = NSPoint.zero, length: CGFloat = 100      // coordinate dall'alto, come il quadrante
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = base; wantsLayer = true
+        base.masksToBounds = true
+        for l in [nIn, shadow, nOut, hub, ring, screw, slot] { base.addSublayer(l) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ p: NSPoint) -> NSView? { nil }
+    private func build(_ k: CGFloat) {
+        func line(_ l: CAShapeLayer, _ from: CGFloat, _ to: CGFloat, _ w0: CGFloat, _ w1: CGFloat, _ c: NSColor) {
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: from * k, y: -w0 * k / 2)); p.addLine(to: CGPoint(x: to * k, y: -w1 * k / 2))
+            p.addLine(to: CGPoint(x: to * k, y: w1 * k / 2)); p.addLine(to: CGPoint(x: from * k, y: w0 * k / 2)); p.closeSubpath()
+            l.path = p; l.fillColor = c.cgColor
+        }
+        func disc(_ l: CAShapeLayer, _ r: CGFloat, _ c: NSColor) { l.path = CGPath(ellipseIn: CGRect(x: -r * k, y: -r * k, width: 2 * r * k, height: 2 * r * k), transform: nil); l.fillColor = c.cgColor }
+        // ogni lancetta passa per il centro del perno e ha il suo contrappeso dietro
+        line(nIn, -24, length - 2, 2.4, 1.2, Front.rgb(0.10, 0.25, 0.58))
+        line(shadow, -24, length + 3, 3.4, 2.2, NSColor.black.withAlphaComponent(0.20))
+        line(nOut, -24, length + 3, 3.0, 1.2, Front.rgb(0.06, 0.05, 0.05))
+        disc(hub, 15, Front.rgb(0.055, 0.055, 0.06)); disc(ring, 9, Front.rgb(0.30, 0.31, 0.33)); disc(screw, 7.6, Front.rgb(0.62, 0.61, 0.58))
+        line(slot, -5.5, 5.5, 1.6, 1.6, Front.rgb(0.10, 0.10, 0.11))
+        let sc = max(2, (window?.backingScaleFactor ?? 2) * 1.5)
+        for l in [nIn, shadow, nOut, hub, ring, screw, slot] { l.contentsScale = sc }
+        built = k
+    }
+    /// angoli in radianti, dall'alto verso il basso come nel quadrante
+    var stale: Bool { bounds.width > 10 && abs(base.bounds.width / bounds.width - built) > 0.001 }   // finestra ingrandita o rimpicciolita
+    func show(_ aIn: Double, _ aOut: Double) {
+        guard bounds.width > 10, base.bounds.width > 10 else { return }
+        let k = base.bounds.width / bounds.width, down = base.contentsAreFlipped()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if k != built { build(k) }
+        let y: CGFloat = down ? pivot.y * k : (bounds.height - pivot.y) * k
+        let o = CGPoint(x: pivot.x * k, y: y), sg: CGFloat = down ? 1 : -1
+        for l in [nIn, nOut, hub, ring, screw, slot] { l.position = o }
+        shadow.position = CGPoint(x: o.x + 3 * k, y: o.y + 3 * k * sg)
+        nIn.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aIn) * sg))
+        nOut.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
+        shadow.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(aOut) * sg))
+        slot.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
+        CATransaction.commit()
+    }
 }
 
 /// Strumento a due lancette: picchi di un canale in dB sotto il massimo (0 = fondo scala). Nera = uscita, blu = ingresso
 final class NeedleMeter: FlippedView {
     private let name: String
-    private var pos = 0.0, drawn = -1.0
-    private var posIn = 0.0, drawnIn = -1.0, holdIn = 0.0, holdOut = 0.0, count = 0, tIn = "IN  −∞", tOut = "OUT  −∞", hot = false
+    private var nIn = Needle(), nOut = Needle(), host = NeedleHost(frame: .zero), shown = false
+    private var holdIn = 0.0, holdOut = 0.0, count = 0, tIn = "−∞", tOut = "−∞", hot = false
     private var face: NSImage?
     init(_ n: String) {
         name = n; super.init(frame: .zero)
-        setAccessibilityElement(true); setAccessibilityRole(.levelIndicator); setAccessibilityLabel("Livello in uscita, canale " + n.lowercased())
+        addSubview(host)
+        setAccessibilityElement(true); setAccessibilityRole(.levelIndicator); setAccessibilityLabel("Livello, canale " + n.lowercased())
         toolTip = "Canale " + n.lowercased() + ". Lancetta blu: IN, il brano prima di EQPec. Lancetta nera: OUT, dopo EQPec. I picchi, in dB sotto il massimo: lo 0 è il limite."
     }
     required init?(coder: NSCoder) { fatalError() }
-    /// ogni 50 ms: la lancetta sale svelta e scende piano
+    /// ogni 50 ms: dove devono andare le lancette
     func feed(_ input: Float, _ output: Float) {
-        func move(_ p: Double, _ peak: Float) -> Double {
-            let db: Double = peak > 0.00001 ? 20 * log10(Double(peak)) : -100
-            let t = NeedleMeter.frac(db)
-            return p + (t - p) * (t > p ? 0.45 : 0.15)
-        }
-        pos = move(pos, output); posIn = move(posIn, input)
+        func f(_ p: Float) -> Double { NeedleMeter.frac(p > 0.00001 ? 20 * log10(Double(p)) : -100) }
+        nIn.target = f(input); nOut.target = f(output)
         holdIn = max(Double(input), holdIn * 0.985); holdOut = max(Double(output), holdOut * 0.985)
         count += 1
         if count % 6 == 0 {   // le cifre cambiano piu' piano delle lancette, per poterle leggere
-            let a = "IN  " + NeedleMeter.dbText(holdIn), b = "OUT  " + NeedleMeter.dbText(holdOut)
+            let a = NeedleMeter.dbText(holdIn), b = NeedleMeter.dbText(holdOut)
             if a != tIn || b != tOut { tIn = a; tOut = b; hot = holdIn > 1.0006; needsDisplay = true }
         }
-        if abs(pos - drawn) > 0.0015 || abs(posIn - drawnIn) > 0.0015 { needsDisplay = true }
+    }
+    /// 60 volte al secondo: il movimento
+    func move(_ dt: Double) {
+        if nIn.still && nOut.still && shown && !host.stale { return }
+        nIn.step(dt); nOut.step(dt); shown = true
+        host.show(NeedleMeter.angle(nIn.x), NeedleMeter.angle(nOut.x))
     }
     private static func dbText(_ v: Double) -> String {
         if v < 0.0001 { return "−∞" }
@@ -87,26 +189,23 @@ final class NeedleMeter: FlippedView {
         let lo = pow(10.0, -40.0 / 28), x = pow(10.0, max(-60, min(0, db)) / 28)
         return max(0, min(1, (x - lo) / (1 - lo)))
     }
-    private var pivot: NSPoint { NSPoint(x: bounds.midX, y: bounds.height + 92) }
-    private var radius: CGFloat { bounds.height + 92 - 66 }
-    private func angle(_ f: Double) -> Double { (-133 + 86 * f) * Double.pi / 180 }
+    private static func angle(_ f: Double) -> Double { (-152 + 124 * f) * Double.pi / 180 }
+    private var pivot: NSPoint { NSPoint(x: bounds.midX, y: bounds.height - 22) }
+    private var radius: CGFloat { bounds.height - 22 - 50 }
     private static func at(_ c: NSPoint, _ a: Double, _ r: CGFloat) -> NSPoint { NSPoint(x: c.x + r * CGFloat(cos(a)), y: c.y + r * CGFloat(sin(a))) }
 
     private func makeFace() -> NSImage {
         let b = bounds, o = pivot, R = radius, nm = name
-        let ang: (Double) -> Double = { (db: Double) -> Double in (-133 + 86 * NeedleMeter.frac(db)) * Double.pi / 180 }
+        func ang(_ db: Double) -> Double { NeedleMeter.angle(NeedleMeter.frac(db)) }
         return Front.baked(b.size) {
-            let ink = Front.rgb(0.13, 0.11, 0.085), red = Front.rgb(0.55, 0.13, 0.09)
-            let box = NSBezierPath(roundedRect: b, xRadius: 5, yRadius: 5)
+            let ink = Front.rgb(0.13, 0.11, 0.085), red = Front.rgb(0.55, 0.13, 0.09), inkBlue = Front.rgb(0.10, 0.25, 0.58)
             NSGraphicsContext.saveGraphicsState()
-            box.addClip()
-            // carta avorio illuminata dal basso, bordi in ombra
+            NSBezierPath(roundedRect: b, xRadius: 5, yRadius: 5).addClip()
             NSGradient(colors: [Front.rgb(0.50, 0.455, 0.355), Front.rgb(0.72, 0.665, 0.53), Front.rgb(0.80, 0.735, 0.58)])?
                 .draw(from: NSPoint(x: 0, y: 0), to: NSPoint(x: 0, y: b.height), options: [])
             let low = NSPoint(x: b.midX, y: b.height * 1.05), mid = NSPoint(x: b.midX, y: b.height * 0.55)
             NSGradient(starting: Front.rgb(1, 0.95, 0.80, 0.42), ending: Front.rgb(1, 0.95, 0.80, 0))?.draw(fromCenter: low, radius: 10, toCenter: low, radius: b.width * 0.62, options: [])
             NSGradient(starting: Front.rgb(0.10, 0.07, 0.02, 0), ending: Front.rgb(0.10, 0.07, 0.02, 0.45))?.draw(fromCenter: mid, radius: b.width * 0.25, toCenter: mid, radius: b.width * 0.62, options: [.drawsAfterEndingLocation])
-            // scala
             func arc(_ from: Double, _ to: Double, _ r: CGFloat, _ w: CGFloat, _ c: NSColor) {
                 let p = NSBezierPath(); p.appendArc(withCenter: o, radius: r, startAngle: CGFloat(ang(from) * 180 / Double.pi), endAngle: CGFloat(ang(to) * 180 / Double.pi))
                 p.lineWidth = w; c.setStroke(); p.stroke()
@@ -116,46 +215,35 @@ final class NeedleMeter: FlippedView {
             let big: [Double] = [-40, -20, -10, -6, -3, 0]
             for m in marks {
                 let a = ang(m), isBig = big.contains(m), col = m > -3 ? red : ink
-                let p = NSBezierPath(); p.move(to: NeedleMeter.at(o, a, R)); p.line(to: NeedleMeter.at(o, a, R + (isBig ? 13 : 8)))
+                let p = NSBezierPath(); p.move(to: NeedleMeter.at(o, a, R)); p.line(to: NeedleMeter.at(o, a, R + (isBig ? 12 : 7)))
                 p.lineWidth = isBig ? 1.5 : 0.9; col.setStroke(); p.stroke()
                 if isBig {
-                    let q = NeedleMeter.at(o, a, R + 24)
-                    Front.text(String(format: "%.0f", m).replacingOccurrences(of: "-", with: "−"), q.x, q.y, Front.engraved(13, bold: true), col)
+                    let q = NeedleMeter.at(o, a, R + 25)
+                    Front.text(String(format: "%.0f", m).replacingOccurrences(of: "-", with: "−"), q.x, q.y, Front.engraved(14, bold: true), col)
                 }
             }
-            Front.text(nm.uppercased(), 20, b.height - 40, Front.engraved(12.5), ink, .left, kern: 1.5)
-            Front.text("dB", b.width - 20, b.height - 40, Front.engraved(12.5), ink, .right)
+            Front.text(nm.uppercased(), 20, 22, Front.engraved(12.5), ink, .left, kern: 1.5)
+            Front.text("dB", b.width - 20, 22, Front.engraved(12.5), ink, .right)
+            Front.text("IN", 20, b.height - 46, Front.engraved(12.5), inkBlue, .left, kern: 1.5)
+            Front.text("OUT", b.width - 20, b.height - 46, Front.engraved(12.5), ink, .right, kern: 1.5)
+            // riflesso del vetro e ombra della cornice
+            let g = NSBezierPath(); g.move(to: .zero); g.line(to: NSPoint(x: b.width * 0.62, y: 0)); g.line(to: NSPoint(x: b.width * 0.40, y: b.height)); g.line(to: NSPoint(x: 0, y: b.height)); g.close()
+            Front.fill(g, NSGradient(starting: Front.rgb(1, 1, 1, 0.13), ending: Front.rgb(1, 1, 1, 0.01)), .zero, NSPoint(x: b.width * 0.4, y: b.height))
+            Front.fill(NSBezierPath(rect: NSRect(x: 0, y: 0, width: b.width, height: 9)), NSGradient(starting: Front.rgb(0, 0, 0, 0.55), ending: Front.rgb(0, 0, 0, 0)), .zero, NSPoint(x: 0, y: 9))
             NSGraphicsContext.restoreGraphicsState()
         }
     }
-    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); face = nil }
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s); face = nil; shown = false
+        host.frame = bounds; host.pivot = pivot; host.length = radius
+    }
     override func draw(_ dirtyRect: NSRect) {
         guard bounds.width > 10 else { return }
         if face == nil { face = makeFace() }
-        drawn = pos; drawnIn = posIn
         let b = bounds
         face?.draw(in: b, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: b, xRadius: 5, yRadius: 5).addClip()
-        let o = pivot, a = angle(pos), R = radius
-        let inkBlue = Front.rgb(0.10, 0.25, 0.58)
-        let pi = NSBezierPath(); pi.move(to: o); pi.line(to: NeedleMeter.at(o, angle(posIn), R + 6)); pi.lineWidth = 1.4
-        inkBlue.withAlphaComponent(0.85).setStroke(); pi.stroke()
-        func needle(_ off: CGFloat, _ w: CGFloat, _ c: NSColor) {
-            let c0 = NSPoint(x: o.x + off, y: o.y + off)
-            let p = NSBezierPath(); p.move(to: c0); p.line(to: NeedleMeter.at(c0, a, R + 10)); p.lineWidth = w; c.setStroke(); p.stroke()
-        }
-        needle(5, 3, NSColor.black.withAlphaComponent(0.14)); needle(3, 2, NSColor.black.withAlphaComponent(0.12))
-        needle(0, 1.5, Front.rgb(0.06, 0.05, 0.05))
-        Front.rgb(0.05, 0.05, 0.055).setFill()
-        NSBezierPath(ovalIn: NSRect(x: o.x - 46, y: b.height + 16 - 46, width: 92, height: 92)).fill()
-        Front.text(tIn, 20, b.height - 19, Theme.font(14, .medium), hot ? Front.rgb(0.55, 0.13, 0.09) : inkBlue, .left)
-        Front.text(tOut, b.width - 20, b.height - 19, Theme.font(14, .medium), Front.rgb(0.10, 0.085, 0.07), .right)
-        // vetro: un riflesso e l'ombra della cornice
-        let g = NSBezierPath(); g.move(to: .zero); g.line(to: NSPoint(x: b.width * 0.62, y: 0)); g.line(to: NSPoint(x: b.width * 0.40, y: b.height)); g.line(to: NSPoint(x: 0, y: b.height)); g.close()
-        Front.fill(g, NSGradient(starting: Front.rgb(1, 1, 1, 0.13), ending: Front.rgb(1, 1, 1, 0.01)), .zero, NSPoint(x: b.width * 0.4, y: b.height))
-        Front.fill(NSBezierPath(rect: NSRect(x: 0, y: 0, width: b.width, height: 9)), NSGradient(starting: Front.rgb(0, 0, 0, 0.55), ending: Front.rgb(0, 0, 0, 0)), .zero, NSPoint(x: 0, y: 9))
-        NSGraphicsContext.restoreGraphicsState()
+        Front.text(tIn, 20, b.height - 25, Theme.font(17, .medium), hot ? Front.rgb(0.55, 0.13, 0.09) : Front.rgb(0.10, 0.25, 0.58), .left)
+        Front.text(tOut, b.width - 20, b.height - 25, Theme.font(17, .medium), Front.rgb(0.10, 0.085, 0.07), .right)
     }
 }
 
@@ -194,6 +282,7 @@ final class FrontKnob: FlippedView {
     /// 0.22.1 che cosa comanda (chiave di FrontFn); clic sul nome, o tasto destro: si sceglie un'altra funzione
     var fn = ""
     var onName: (() -> Void)?
+    var lit = false { didSet { if lit != oldValue { needsDisplay = true } } }   // appena cambiata
     func assign(_ f: FrontFn) {
         fn = f.key; name = f.title; toolTip = f.tip + " Clic sul nome, o tasto destro: scegli un'altra funzione."
         setAccessibilityLabel(f.title); needsDisplay = true
@@ -258,7 +347,7 @@ final class FrontKnob: FlippedView {
         let d = at((135 + 270 * max(0, min(1, frac))) * Double.pi / 180, 22)
         Front.ivory.withAlphaComponent(0.22).setFill(); NSBezierPath(ovalIn: NSRect(x: d.x - 4, y: d.y - 4, width: 8, height: 8)).fill()
         Front.ivory.setFill(); NSBezierPath(ovalIn: NSRect(x: d.x - 2.3, y: d.y - 2.3, width: 4.6, height: 4.6)).fill()
-        Front.text(text, c.x, 134, Theme.font(12.5, .regular), Front.dim, maxWidth: bounds.width)
+        Front.text(text, c.x, 134, Theme.font(12.5, lit ? .medium : .regular), lit ? Front.blue : Front.dim, maxWidth: bounds.width)
     }
     override func mouseDown(with e: NSEvent) {
         onText = convert(e.locationInWindow, from: nil).y < 26
@@ -311,6 +400,16 @@ final class FrontCurve: FlippedView {
     var response: [Double] = [] { didSet { if response != oldValue { needsDisplay = true } } }
     var spectrum: [Double] = [] { didSet { needsDisplay = true } }
     var dimmed = false { didSet { if dimmed != oldValue { needsDisplay = true } } }
+    /// 0.23.0 avviso per qualche secondo: titolo e una riga (DAC cambiato: che cosa aspettarsi)
+    private var note: (String, String)?, noteTurn = 0
+    func announce(_ a: String, _ b: String) {
+        note = (a, b); noteTurn += 1; needsDisplay = true
+        let t = noteTurn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+            guard let self = self, self.noteTurn == t else { return }
+            self.note = nil; self.needsDisplay = true
+        }
+    }
     private func x(_ f: Double) -> CGFloat { 34 + CGFloat(Axis.t(f)) * (bounds.width - 64) }
     override func draw(_ dirtyRect: NSRect) {
         let b = bounds
@@ -318,7 +417,7 @@ final class FrontCurve: FlippedView {
         let box = NSBezierPath(roundedRect: b, xRadius: 5, yRadius: 5); box.addClip()
         Front.rgb(0.022, 0.026, 0.036).setFill(); b.fill()
         let hi = response.max() ?? 0, lo = response.min() ?? 0
-        let top: Double = hi > 11 ? 24 : hi > 6.5 ? 12 : 6, low: Double = lo < -11 ? 24 : lo < -6.5 ? 12 : 6
+        let top: Double = hi > 11 ? 24 : hi > 5.5 ? 12 : 6, low: Double = lo < -11 ? 24 : lo < -5.5 ? 12 : 6
         let y0: CGFloat = 16, y1 = b.height - 22
         func y(_ v: Double) -> CGFloat { y0 + CGFloat((top - max(-low, min(top, v))) / (top + low)) * (y1 - y0) }
         if !spectrum.isEmpty {
@@ -344,6 +443,12 @@ final class FrontCurve: FlippedView {
             for (i, f) in fs.enumerated() { let q = NSPoint(x: x(f), y: y(response[i])); if i == 0 { p.move(to: q) } else { p.line(to: q) } }
             let col = dimmed ? Front.dim : Front.blue
             for (w, a) in [(CGFloat(8), CGFloat(0.07)), (4.5, 0.12), (2, 1)] { p.lineWidth = w; col.withAlphaComponent(a).setStroke(); p.stroke() }
+        }
+        if let n = note {
+            Front.rgb(0.022, 0.026, 0.036, 0.90).setFill(); b.fill(using: .sourceOver)
+            Front.blue.setFill(); NSRect(x: b.midX - 14, y: 12, width: 28, height: 2.5).fill()
+            Front.text(n.0, b.midX, 34, Theme.font(20, .regular), Front.ivory, maxWidth: b.width - 60)
+            Front.text(n.1, b.midX, 64, Theme.font(14, .regular), Front.blue, maxWidth: b.width - 40)
         }
         NSGraphicsContext.restoreGraphicsState()
     }
@@ -421,9 +526,10 @@ final class FrontTrack: FlippedView {
 final class FrontText: FlippedView {
     var big = "" { didSet { if big != oldValue { needsDisplay = true; setAccessibilityLabel(big) } } }
     var small = "" { didSet { if small != oldValue { needsDisplay = true } } }
-    var bigColor = Front.ivory, smallColor = Front.dim, right = false
+    var bigColor = Front.ivory, smallColor = Front.dim, right = false, center = false
     var onClick: (() -> Void)?
     override func draw(_ dirtyRect: NSRect) {
+        if center { Front.text(small, bounds.midX, bounds.midY, Theme.font(11.5, .regular), smallColor, maxWidth: bounds.width); return }   // riga di stato
         let x = right ? bounds.width : 0
         Front.text(big, x, 12, Theme.font(16, .regular), bigColor, right ? .right : .left, maxWidth: bounds.width)
         Front.text(small, x, 32, Theme.font(11.5, .regular), smallColor, right ? .right : .left, maxWidth: bounds.width)
@@ -432,22 +538,33 @@ final class FrontText: FlippedView {
     override func mouseDown(with e: NSEvent) {}
 }
 
+/// Sfondo delle altre pagine: lo stesso vetro del frontale
+final class PageBack: FlippedView {
+    var version = ""
+    private var back: NSImage?
+    override func draw(_ dirtyRect: NSRect) {
+        if back == nil { back = Front.glass(bounds, [], version) }
+        back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}
+
 final class FrontPanel: FlippedView {
     let left = NeedleMeter("Sinistro"), right = NeedleMeter("Destro"), curve = FrontCurve(), dial = DialView()
     let knobs = [FrontKnob(), FrontKnob(), FrontKnob(), FrontKnob()]
     let outText = FrontText(), genre = FrontText()
-    let pages: [(FrontKey, Int)] = [(FrontKey("Ascolto", tip: "Questa pagina"), 7), (FrontKey("Equalizzatore", tip: "Bande e filtri"), 0),
-                                    (FrontKey("DAC", tip: "DAC famosi, armoniche, nastro"), 8), (FrontKey("Verifica", tip: "Misure, prima e dopo, test alla cieca"), 6)]
+    /// 0.23.0 testata (player) e tasti: gli stessi su tutte le pagine
+    let head = FlippedView(frame: NSRect(x: 250, y: 30, width: 794, height: 68)), bar = FlippedView(frame: NSRect(x: 26, y: 645, width: 1048, height: 75))
+    let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("DAC", tip: "DAC famosi, armoniche, nastro"),
+                              FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, audio del Mac")]
+    let line = FrontText()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
     let keyOrig = FrontKey("Originale", tip: "Ascolta il brano senza EQPec, allo stesso volume"), keyOn = FrontKey("Acceso", tip: "Accende o spegne EQPec")
     let track = FrontTrack()
     let kDisc = PlayKey(.disc, tip: "Dal primo brano del disco"), kPrev = PlayKey(.prev, tip: "Brano precedente")
     let kPlay = PlayKey(.play, tip: "Play e pausa"), kNext = PlayKey(.next, tip: "Brano successivo")
-    var status = "" { didSet { if status != oldValue { needsDisplay = true } } }
-    var statusColor = Front.dim { didSet { if statusColor != oldValue { needsDisplay = true } } }
     var version = ""
     private var back: NSImage?
-    private let mL = NSRect(x: 60, y: 108, width: 482, height: 188), mR = NSRect(x: 558, y: 108, width: 482, height: 188), cv = NSRect(x: 60, y: 314, width: 980, height: 118)
+    private let mL = NSRect(x: 60, y: 108, width: 482, height: 212), mR = NSRect(x: 558, y: 108, width: 482, height: 212), cv = NSRect(x: 60, y: 338, width: 980, height: 96)
 
     func build() {
         appearance = NSAppearance(named: .darkAqua)
@@ -459,50 +576,23 @@ final class FrontPanel: FlippedView {
         outText.right = true; outText.bigColor = Front.amber
         put(outText, 340, 528, 104, 44); put(genre, 656, 528, 108, 44)
         genre.toolTip = "Il genere deciso dal Supervisore. Clic: apre il Supervisore."
+        func on(_ host: NSView, _ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x - host.frame.minX, y: y - host.frame.minY, width: w, height: h); host.addSubview(v) }
+        for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
-        for ((k, _), w) in zip(pages, [CGFloat(115), 135, 95, 107]) { put(k, x, 648, w, 41); x += w + 4 }
-        put(keyA, 638, 648, 53, 41); put(keyB, 695, 648, 53, 41); put(keyOrig, 752, 648, 115, 41); put(keyOn, 927, 648, 115, 41)
+        for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 4 }
+        on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 115, 41); on(bar, keyOn, 927, 648, 115, 41)
         keyOn.lamp = Front.green
-        put(track, 256, 32, 566, 64)
-        put(kDisc, 838, 43, 42, 42); put(kPrev, 886, 43, 42, 42); put(kPlay, 934, 36, 56, 56); put(kNext, 996, 43, 42, 42)
+        line.center = true; on(bar, line, 60, 693, 980, 22)
+        on(head, track, 256, 32, 566, 64)
+        on(head, kDisc, 838, 43, 42, 42); on(head, kPrev, 886, 43, 42, 42); on(head, kPlay, 934, 36, 56, 56); on(head, kNext, 996, 43, 42, 42)
     }
     override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(nil); window?.performDrag(with: e) }   // si sposta la finestra dal vetro
     override func scrollWheel(with e: NSEvent) {}
 
-    private func makeBack() -> NSImage {
-        let b = bounds, wins = [mL, mR, cv], ver = version
-        return Front.baked(b.size) {
-            let W = b.width, H = b.height
-            Front.fill(NSBezierPath(rect: b), NSGradient(colorsAndLocations: (Front.rgb(0.070, 0.074, 0.082), 0), (Front.rgb(0.038, 0.040, 0.046), 0.12), (Front.rgb(0.020, 0.021, 0.025), 1)), .zero, NSPoint(x: 0, y: H))
-            let gl = NSBezierPath(); gl.move(to: NSPoint(x: 24, y: 0)); gl.line(to: NSPoint(x: 520, y: 0)); gl.line(to: NSPoint(x: 190, y: H)); gl.line(to: NSPoint(x: 24, y: H)); gl.close()
-            Front.fill(gl, NSGradient(starting: Front.rgb(1, 1, 1, 0.030), ending: Front.rgb(1, 1, 1, 0.004)), NSPoint(x: 24, y: 0), NSPoint(x: 420, y: 300))
-            // fianchi in alluminio spazzolato (sotto i pallini della finestra)
-            for x0 in [CGFloat(0), W - 24] {
-                let r = NSRect(x: x0, y: 28, width: 24, height: H - 28)
-                Front.fill(NSBezierPath(rect: r), NSGradient(colorsAndLocations: (Front.rgb(0.20, 0.205, 0.21), 0), (Front.rgb(0.52, 0.525, 0.53), 0.18), (Front.rgb(0.38, 0.385, 0.39), 0.5), (Front.rgb(0.46, 0.465, 0.47), 0.85), (Front.rgb(0.13, 0.135, 0.14), 1)), NSPoint(x: x0, y: 0), NSPoint(x: x0 + 24, y: 0))
-                var seed: UInt32 = 77
-                var yy: CGFloat = 28
-                while yy < H {
-                    seed = seed &* 1664525 &+ 1013904223
-                    (seed & 256 == 0 ? NSColor.white : NSColor.black).withAlphaComponent(0.035 * CGFloat(seed >> 24) / 255).setFill()
-                    NSRect(x: x0, y: yy, width: 24, height: 0.5).fill(using: .sourceOver); yy += 0.5
-                }
-            }
-            // cornici incassate
-            for r in wins {
-                let o = r.insetBy(dx: -5, dy: -5)
-                Front.fill(NSBezierPath(roundedRect: o, xRadius: 9, yRadius: 9), NSGradient(starting: Front.rgb(0.005, 0.005, 0.007), ending: Front.rgb(0.16, 0.165, 0.175)), NSPoint(x: 0, y: o.minY), NSPoint(x: 0, y: o.maxY))
-            }
-            Front.text("EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3)
-            Front.text(ver, 60, 84, Theme.font(10, .regular), Front.dim, .left)
-        }
-    }
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); back = nil }
     override func draw(_ dirtyRect: NSRect) {
-        if back == nil { back = makeBack() }
+        if back == nil { back = Front.glass(bounds, [mL, mR, cv], version) }
         back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        // la riga di stato resta sempre leggibile: qui arrivano anche gli avvisi
-        Front.text(status, 550, 704, Theme.font(11.5, .regular), statusColor, maxWidth: 960)
     }
 }
 
@@ -517,8 +607,10 @@ extension AppController {
         f.kPlay.onClick = { [weak self] in self?.musicPlayPause() }
         f.kNext.onClick = { [weak self] in self?.musicNext() }
         f.track.onSeek = { [weak self] s in self?.musicCommand("set player position to \(s)") }
-        host.addSubview(f)
-        for (k, page) in f.pages { k.onClick = { [weak self] in self?.showTab(page) } }
+        host.addSubview(f); host.addSubview(f.head); host.addSubview(f.bar)
+        for (i, k) in f.groups.enumerated() { k.onClick = { [weak self] in self?.openGroup(i) } }
+        needleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.needleTick() }
+        if let t = needleTimer { RunLoop.main.add(t, forMode: .common) }   // si muovono anche mentre trascini una manopola
         f.keyA.onClick = { [weak self] in self?.selectA(); self?.frontRefresh() }
         f.keyB.onClick = { [weak self] in self?.selectB(); self?.frontRefresh() }
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
@@ -557,7 +649,47 @@ extension AppController {
         d.set(ks.map { $0.fn }, forKey: "frontKnobs")
         frontRefresh()   // cambia solo cosa comanda la manopola: il suono resta com'e'
     }
-    func frontKnobClick(_ i: Int) { if frontPanel.knobs[i].fn == "dac" { frontDACMenu(i) } }
+    func frontKnobClick(_ i: Int) {
+        let k = frontPanel.knobs[i].fn
+        if k == "dac" { frontDACMenu(i) }
+        guard k == "harmAmount" else { return }
+        let m = NSMenu(), now = d.integer(forKey: "harmType")
+        for (n, t) in ["Spente", "Pari: calde, come la valvola", "Dispari: decise, come il transistor", "Miste"].enumerated() {
+            let it = NSMenuItem(title: t, action: #selector(harmTypePicked(_:)), keyEquivalent: "")
+            it.target = self; it.tag = n; it.state = n == now ? .on : .off; m.addItem(it)
+        }
+        m.popUp(positioning: nil, at: NSPoint(x: 10, y: 60), in: frontPanel.knobs[i])
+    }
+    @objc func harmTypePicked(_ it: NSMenuItem) { DACPanel.shared.chooseHarmType(it.tag); frontRefresh() }
+
+    // ---- 0.23.0 DAC cambiato: si vede, e si dice che cosa aspettarsi ----
+    func dacName() -> String {
+        guard DACPanel.shared.dacOn else { return "spento" }
+        if let m = DACPanel.shared.model { return m.name.components(separatedBy: " (").first ?? m.name }
+        let dt = d.integer(forKey: "dacType"), all = DACPanel.typeTitles
+        if dt > 0 && dt < all.count { return all[dt].components(separatedBy: " (").first ?? "" }
+        return sup.on ? "lo sceglie lui" : "su misura"
+    }
+    func dacNotice() {
+        let now = dacName()
+        guard now != dacShown else { return }
+        // passando in fretta da uno all'altro, il confronto resta con quello da cui sei partito
+        if Date().timeIntervalSince(dacAt) > 3 { dacFrom = dacShown }
+        let was = dacFrom
+        dacShown = now; dacAt = Date()
+        guard !was.isEmpty, was != now else { return }   // all'apertura niente avviso
+        let what = DACHint.expect(from: was, to: now)
+        frontPanel.curve.announce("DAC:  " + was + "  →  " + now, what)
+        if curTab != 7 { flash("DAC: " + now + ". " + what) }
+        for k in frontPanel.knobs where k.fn == "dac" {
+            k.lit = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self, weak k] in if self?.dacShown == now { k?.lit = false } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in   // nel diario solo quello su cui ti fermi
+            guard let self = self, self.dacShown == now, Date().timeIntervalSince(self.dacAt) >= 2.9 else { return }
+            self.diaryEvent("DAC: " + was + " → " + now + ". " + what, who: "DAC")
+        }
+    }
     func frontKnobReset(_ i: Int) {
         let k = frontPanel.knobs[i].fn
         if k == "dac" || k == "volume" { return }
@@ -585,14 +717,8 @@ extension AppController {
     func frontShow(_ k: FrontKnob) {
         let x = FrontFn.of(k.fn)
         if x.key == "dac" {
-            let n = max(1, DACPanel.typeTitles.count - 1), dt = d.integer(forKey: "dacType")
-            var dn = "spento"
-            if DACPanel.shared.dacOn {
-                if let m = DACPanel.shared.model { dn = m.name.components(separatedBy: " (").first ?? m.name }
-                else if dt > 0 { dn = DACPanel.typeTitles[min(dt, n)].components(separatedBy: " (").first ?? "" }
-                else { dn = sup.on ? "lo sceglie lui" : "su misura" }
-            }
-            k.frac = Double(dt) / Double(n); k.text = dn
+            let n = max(1, DACPanel.typeTitles.count - 1)
+            k.frac = Double(d.integer(forKey: "dacType")) / Double(n); k.text = dacName()
             return
         }
         let v = frontValue(x.key)
@@ -641,7 +767,13 @@ extension AppController {
     }
     @objc func frontDACPicked(_ i: NSMenuItem) { DACPanel.shared.choose(i.tag); frontRefresh() }
 
-    /// 20 volte al secondo: lancette, curva, livello vero
+    func needleTick() {
+        let now = CACurrentMediaTime(), dt = needleAt > 0 ? now - needleAt : 1.0 / 60
+        needleAt = now
+        guard !frontPanel.isHidden, window.isVisible, window.occlusionState.contains(.visible) else { return }
+        frontPanel.left.move(dt); frontPanel.right.move(dt)
+    }
+    /// 20 volte al secondo: dove vanno le lancette, curva, livello vero
     func frontFast(_ pk: [Float]) {
         let f = frontPanel
         guard !f.isHidden else { return }
@@ -652,9 +784,7 @@ extension AppController {
     /// due volte al secondo, e subito dopo ogni comando
     func frontRefresh() {
         let f = frontPanel
-        guard !f.isHidden else { return }
-        if f.dial.value != cur.level { f.dial.value = cur.level }
-        f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
+        guard window.isVisible else { return }
         let np = nowPlaying.components(separatedBy: "  —  ")
         var t1 = np[0], t2 = np.count > 1 ? np[1] : ""
         if !nowPlaying.isEmpty && !lastAlbum.isEmpty { t2 += (t2.isEmpty ? "" : "  ·  ") + lastAlbum }
@@ -672,14 +802,22 @@ extension AppController {
             }
         }
         f.kPlay.playing = !nowPlaying.isEmpty
-        for (k, page) in f.pages { k.on = page == 7 }
+        let gi = tabGroups.firstIndex { g in g.pages.contains { $0.1 == curTab } } ?? 0
+        for (i, k) in f.groups.enumerated() { k.on = i == gi }
         f.keyA.on = active == 0; f.keyB.on = active == 1; f.keyOrig.on = bypass
         f.keyOn.on = powered; f.keyOn.title = powered ? "Acceso" : "Spento"
-        // uscita vera
-        var ot = "spento"
-        if bypass { ot = "originale" } else if powered { ot = "esce " + Front.num(dial.live ?? cur.level) }
-        f.outText.big = ot
-        f.outText.small = "Livello, dB"
+        f.line.small = statusLabel.stringValue; f.line.toolTip = statusLabel.stringValue
+        let c = statusDot.textColor
+        let col = c == Theme.red ? Front.red : c == Theme.amber ? Front.amber : Front.dim
+        if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }
+        dacNotice()
+        guard !f.isHidden else { return }
+        if f.dial.value != cur.level { f.dial.value = cur.level }
+        f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
+        // solo quando EQPec toglie qualcosa rispetto a quello che hai scelto
+        let brake: Double = cur.level - (dial.live ?? cur.level)
+        f.outText.big = !powered ? "spento" : bypass ? "originale" : brake > 0.25 ? "frena " + Front.num(brake) : ""
+        f.outText.small = powered && !bypass && brake > 0.25 ? "dB, da solo" : ""
         // Supervisore
         var g = "Supervisore", s = "spento", tip = "Il Supervisore è spento: le regolazioni restano come le hai messe tu. Clic: apre il Supervisore."
         if sup.on {
@@ -695,9 +833,43 @@ extension AppController {
         f.genre.big = g; f.genre.small = s
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
         for k in f.knobs { frontShow(k) }
-        // stato
-        f.status = statusLabel.stringValue
-        let c = statusDot.textColor
-        f.statusColor = c == Theme.red ? Front.red : c == Theme.amber ? Front.amber : Front.dim
+    }
+}
+
+/// 0.23.0 che cosa cambia da un DAC all'altro, coi numeri misurati sui nostri modelli (Tests/famosi_test.cpp, brano a 44,1 kHz)
+enum DACHint {
+    /// distorsione %, rumore dBFS, livello a 20 kHz in dB
+    static let table: [String: [Double]] = [
+        "Philips CD100 / CD104": [0.00186, -104.4, -0.38],
+        "Philips CD960": [0.00036, -108.7, -0.39],
+        "Philips CD380": [0.00496, -97.4, -0.39],
+        "Sony CDP-101": [0.00331, -93.5, -0],
+        "Denafrips Ares II / Pontus II": [0.00186, -112.8, -3.74],
+        "Denafrips Terminator Plus": [0.00082, -123.4, -3.74],
+        "Holo Audio May": [0.00013, -130.4, -3.74],
+        "MSB Discrete DAC": [0.00121, -114.5, -0],
+        "Chord DAVE": [8e-05, -127.9, -0],
+        "Chord Hugo 2": [0.0001, -116.5, -0],
+        "Chord Mojo 2": [9e-05, -114.4, -0],
+        "McIntosh DS200": [0.00028, -114.4, -0.33],
+        "PS Audio DirectStream MK2": [0.02439, -105.4, -0.69],
+        "HiFi Rose RD160": [0.00218, -120.7, -0.36],
+        "Eversolo DMP-A8": [2e-05, -116.2, -0.36],
+        "Topping D90SE": [2e-05, -122.4, -0.36],
+        "Geshelli J2": [0.00021, -121.4, -0.34],
+        "dCS Bartók APEX": [4e-05, -118, -0.36],
+        "iFi nano iDSD Black Label": [0.00409, -109.4, -0.62]]
+    static func expect(from a: String, to b: String) -> String {
+        if b == "spento" { return "Senza DAC virtuale: resta solo quello vero del Mac" }
+        guard let y = table[b] else { return "Impostazioni su misura: i numeri li trovi nella pagina DAC" }
+        let x = table[a] ?? [0, -140, 0]   // dal DAC spento, o su misura: confronto con un DAC perfetto
+        let dh = y[2] - x[2]
+        var r: [String] = []
+        if abs(dh) >= 0.25 { r.append("a 20 kHz " + (dh > 0 ? "+" : "") + Front.num(dh) + " dB: " + (abs(dh) >= 2 ? (dh < 0 ? "alti più dolci" : "alti più aperti") : (dh < 0 ? "alti appena più dolci" : "alti appena più aperti"))) }
+        else { r.append("stessi alti") }
+        let pc = y[0] < 0.0001 ? "sotto 0,0001" : String(format: y[0] < 0.001 ? "%.4f" : "%.3f", y[0]).replacingOccurrences(of: ".", with: ",")
+        r.append("distorsione " + pc + "%" + (y[0] >= 0.01 ? ": un filo di calore" : ": non si sente"))
+        if abs(dh) < 1.5 && y[0] < 0.01 { r.append("differenza minima, normale sentirla poco") }
+        return r.joined(separator: "  ·  ")
     }
 }

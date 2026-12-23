@@ -4,26 +4,25 @@ enum Theme {
     static func c(_ r: Int, _ g: Int, _ b: Int, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: a)
     }
-    /// Due stili: chiaro (zen / Copenaghen: carta sopra e sotto, centro scuro caldo, sabbia)
-    /// e scuro (tutto scuro, blu). Si sceglie nel menu Vista; vale alla riapertura.
-    static let dark = UserDefaults.standard.bool(forKey: "styleDark")
-    static let bg = dark ? c(18, 19, 21) : c(30, 29, 27)
-    static let panel = dark ? c(28, 29, 32) : c(39, 38, 35)
-    static let line = dark ? c(52, 54, 58) : c(62, 60, 56)
-    static let text = dark ? c(222, 224, 228) : c(232, 229, 222)
-    static let dim = dark ? c(128, 132, 140) : c(142, 137, 128)
-    static let accent = dark ? c(74, 158, 255) : c(201, 169, 122)
-    static let accent2 = dark ? c(48, 110, 190) : c(160, 132, 92)
-    static let alu = dark ? c(178, 182, 188) : c(245, 243, 238)
-    static let paper = dark ? c(24, 25, 28) : c(237, 234, 228)       // fasce sopra e sotto
-    static let ink = dark ? c(222, 224, 228) : c(38, 36, 33)          // testo sulle fasce
-    static let inkDim = dark ? c(128, 132, 140) : c(125, 120, 111)
-    static let pillLine = dark ? c(70, 72, 78) : c(190, 184, 174)
-    static let pillOff = dark ? c(52, 54, 58) : c(214, 209, 200)
-    static let knobA = dark ? c(76, 77, 80) : c(240, 237, 231)
-    static let knobB = dark ? c(40, 41, 44) : c(214, 209, 200)
-    static let knobText = dark ? c(222, 224, 228) : c(38, 36, 33)
-    static let limiterOn = dark ? c(30, 50, 80) : c(58, 48, 36)
+    /// 0.23.0 una pelle sola, quella del frontale: vetro nero, scritte avorio, blu LED
+    static let dark = true
+    static let bg = c(8, 9, 11)
+    static let panel = c(6, 7, 10)
+    static let line = c(40, 42, 47)
+    static let text = c(226, 216, 192)
+    static let dim = c(153, 148, 135)
+    static let accent = c(107, 173, 235)
+    static let accent2 = c(74, 122, 180)
+    static let alu = c(219, 204, 168)
+    static let paper = c(16, 17, 19)
+    static let ink = c(219, 204, 168)
+    static let inkDim = c(153, 148, 135)
+    static let pillLine = c(62, 64, 70)
+    static let pillOff = c(40, 42, 47)
+    static let knobA = c(76, 77, 80)
+    static let knobB = c(40, 41, 44)
+    static let knobText = c(219, 204, 168)
+    static let limiterOn = c(26, 44, 70)
     static let green = c(80, 160, 90)
     static let amber = c(214, 150, 60)
     static let red = c(205, 80, 64)
@@ -206,8 +205,7 @@ final class GraphView: FlippedView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.panel.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        Front.window(bounds)
         for g in [-low, -low / 2, 0, range / 2, range] {
             (g == 0 ? Theme.c(70, 72, 78) : Theme.line).setStroke()
             let p = NSBezierPath(); p.move(to: NSPoint(x: 14, y: y(g))); p.line(to: NSPoint(x: bounds.width - 14, y: y(g))); p.lineWidth = 1; p.stroke()
@@ -369,7 +367,12 @@ final class SlidersView: FlippedView {
             NSRect(x: x - 1, y: min(mid, yy), width: 2, height: abs(yy - mid)).fill()
             (k == active ? Theme.text : sel ? Theme.amber : Theme.alu).setFill()
             let r: CGFloat = n < 31 ? 6 : 5
-            NSBezierPath(ovalIn: NSRect(x: x - r, y: yy - r, width: 2 * r, height: 2 * r)).fill()
+            let mark = NSColor.black.withAlphaComponent(0.85)
+            let cap = NSRect(x: x - r - 2, y: yy - r + 0.5, width: 2 * r + 4, height: 2 * r - 1)
+            let edge = k == active ? Theme.text : sel ? Theme.amber : Theme.alu
+            mark.setFill(); NSBezierPath(roundedRect: cap.insetBy(dx: -1, dy: -1), xRadius: 2.5, yRadius: 2.5).fill()
+            Front.fill(NSBezierPath(roundedRect: cap, xRadius: 2, yRadius: 2), NSGradient(starting: Front.rgb(0.42, 0.43, 0.45), ending: Front.rgb(0.13, 0.135, 0.145)), NSPoint(x: 0, y: cap.minY), NSPoint(x: 0, y: cap.maxY))
+            edge.setFill(); NSRect(x: cap.minX + 1.5, y: yy - 0.75, width: cap.width - 3, height: 1.5).fill()
             let qDiff = abs(bandQ[i] - 2.0) > 0.01 && bandQ.contains { abs($0 - bandQ[i]) > 0.01 }
             Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: n < 31 ? 10 : 8.5, color: qDiff ? Theme.accent : Theme.dim)
         }
@@ -547,7 +550,7 @@ final class DialView: FlippedView, NSTextFieldDelegate {
         }
         // blu: il livello scelto, sulla manopola. Ambra: quello che esce davvero, sul bordo
         dot((135 + frac * 270) * .pi / 180, r - 13, 3.4, ledBlue)
-        if let lv = live {
+        if let lv = live, lv < value - 0.25 {   // 0.23.0 si vede solo quando EQPec frena
             let lf = (max(minV, min(maxV, lv)) - minV) / (maxV - minV)
             dot((135 + lf * 270) * .pi / 180, r + 4.5, 3.2, ledAmber)
         }
@@ -555,7 +558,13 @@ final class DialView: FlippedView, NSTextFieldDelegate {
         do {
             let R = r - 9, g = turnGlow
             func arrow(_ a0: Double, _ a1: Double, _ headAt: Double, _ dirSign: Double, _ lit: Double) {
-                guard lit > 0.01 else { return }   // 0.20.1 spente non si vedono: il metallo resta pulito
+                if lit <= 0.01 {   // 0.23.0 spente: appena incise nel metallo
+                    let ha = headAt * .pi / 180
+                    let e = NSBezierPath(); e.appendArc(withCenter: c, radius: R, startAngle: CGFloat(a0), endAngle: CGFloat(a1)); e.lineWidth = 2; e.lineCapStyle = .round
+                    let h = NSBezierPath(); h.move(to: pt(ha + dirSign * 9 * .pi / 180, R)); h.line(to: pt(ha, R - 4)); h.line(to: pt(ha, R + 4)); h.close()
+                    let dark = Front.rgb(0.22, 0.32, 0.52, 0.55); dark.setStroke(); e.stroke(); dark.setFill(); h.fill()
+                    return
+                }
                 // 0.18.1 LED blu vero: piu' spessa, colore pieno, alone forte (anche sul metallo chiaro)
                 let led = NSColor(calibratedRed: 0.42, green: 0.68, blue: 0.92, alpha: 1)
                 let col = lit > 0.01 ? led.withAlphaComponent(CGFloat(0.35 + 0.65 * lit)) : (Theme.dark ? Theme.c(70, 74, 82) : Theme.c(170, 166, 158)).withAlphaComponent(0.4)
