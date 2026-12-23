@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.21.1"
+let appVersion = "0.22.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -178,7 +178,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let tabSeg = NSSegmentedControl(labels: tabGroups.map { $0.title }, trackingMode: .selectOne, target: nil, action: nil)
     let subSeg = NSSegmentedControl(labels: ["Bande", "Filtri"], trackingMode: .selectOne, target: nil, action: nil)   // 0.21.0 pagine dentro la scheda
     var curTab = 7
-    let homePanel = HomePanel(frame: NSRect(x: 0, y: 0, width: 768, height: 230)), colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
+    let frontPanel = FrontPanel(frame: .zero)   // 0.22.0 la scheda Ascolto
+    var frontAcc = 0.0, frontKey = ""
+    weak var pageView: NSView?
+    let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let spacePanel = DSPPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // solo i gruppi Cuffia e Spazio
     let filtersPanel = FiltersPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
     let miniDSP = GroupMini("DSP"), miniFilt = GroupMini("Filtri"), miniSys = GroupMini("Impianto")
@@ -420,12 +423,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             d.set(true, forKey: "dacOn"); d.set(4.0, forKey: "pal1"); d.set(3.0, forKey: "pal5"); DACPanel.shared.supRefresh()
             applySetup(); refreshCurve()
             showTab(0); setBandSelection(Set(0...11))
-            dial.turned(1); dial.value = -2; dial.live = -5.3
+            dial.turned(1); frontPanel.dial.turned(1); dial.value = -2; dial.live = -5.3
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             overlaps(window.contentView!, "finestra")
             var cut: [String] = []; cutTexts(in: window.contentView!, &cut); report += cut.map { "bande: \($0)" }
             shot(window.contentView!, "bande")
-            dial.turned(-1); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); shot(dial, "manopola-abbassa")
+            dial.turned(-1); frontPanel.dial.turned(-1); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); shot(dial, "manopola-abbassa")
             // 0.18.1 scheda DSP con funzioni accese dal Supervisore e dal Consigliere
             cur.dsp.presOn = true; cur.dsp.presDb = 1; cur.dsp.excOn = true; cur.dsp.exc = 0.2
             applyDSP(); dspPanel.owner = ["Presenza": "S", "Brillantezza": "C"]; dspPanel.refresh()
@@ -1929,7 +1932,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
         if anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
             cur.level = min(0, d.double(forKey: "userLevel"), cur.level + 0.25)
-            eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); saveState()
+            eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")
             if Int(cur.level * 4) % 4 == 0 { Log.write(String(format: "livello rialzato: %.1f dB (stesso volume dell'originale)", cur.level)) }
             return
@@ -1938,7 +1941,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         anaNoRaiseUntil = Date().addingTimeInterval(30)   // dopo un passo in giu', per un po' non risale
         cur.level = max(-12, cur.level - 0.5)
         eqc_set_level(audio.dsp, cur.level)
-        dial.value = cur.level; dial.turned(-1)
+        dial.value = cur.level; dial.turned(-1); frontPanel.dial.turned(-1)
         diaryEvent(String(format: "Volume da solo: abbassa a %.1f dB (%@)", cur.level, newHard > 0 ? "picchi tagliati" : "limitatore"), who: "Volume da solo")
         saveState()
         anaLimSec = 0
@@ -2377,8 +2380,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             modeSeg.selectedSegment = bandMode
             refreshBandsNote()
         }
-        graph.isHidden = k != 0 && k != 7
-        homePanel.isHidden = k != 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9
+        graph.isHidden = k != 0
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7; colorPanel.isHidden = k != 8; spacePanel.isHidden = k != 9
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -3274,7 +3277,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func fastTick() {
         tickLights()
         guard audio.running, window.isVisible, window.occlusionState.contains(.visible) else {
-            if !audio.running && !spec.isEmpty { spec = []; graph.spectrum = []; meters.levels = [0, 0, 0, 0] }
+            if !audio.running { if !spec.isEmpty { spec = []; graph.spectrum = []; meters.levels = [0, 0, 0, 0] }; if window.isVisible { frontFast([0, 0, 0, 0]) } }
             return
         }
         let pk = audio.takePeaks()
@@ -3308,6 +3311,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             for i in 0..<bands.count { spec[i] = max(bands[i], spec[i] - 1.2) }   // discesa morbida
         }
         graph.spectrum = spec
+        frontFast(pk)   // 0.22.0
         if curTab == 4 { tickCompare() }
         if curTab == 6 { tickAnalysis() }
         if curTab == 5 { soloPanel.view.spectrum = spec } else if !soloPanel.view.spectrum.isEmpty { soloPanel.view.spectrum = [] }
@@ -3355,7 +3359,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tickCount2 += 1
         anaAutoLevel()   // 0.15.0
         tickDR()         // 0.16.3
-        layoutTicks += 1; if layoutTicks % 2 == 0 { layoutTick() }   // 0.21.0
+        frontRefresh(); layoutTicks += 1; if layoutTicks % 2 == 0 { layoutTick() }   // 0.21.0
         diaryTick()      // 0.18.3
         let ck = !audio.running || !d.bool(forKey: "clockLock") ? "" : audio.clock.locked ? "● orologio agganciato" : audio.clockLocked ? "orologio: aggancio…" : "orologio: di macOS"
         if clockLabel.stringValue != ck { clockLabel.stringValue = ck; clockLabel.textColor = ck.hasPrefix("●") ? Theme.green : Theme.inkDim; clockLabel.toolTip = commaNum(audio.clock.status) }
@@ -3774,7 +3778,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.delegate = self
         let v = FlippedView(frame: NSRect(x: 0, y: 0, width: W, height: H))
         // 0.13.9: pallino verde funzionante (schermo intero; Opzione+clic = zoom), contenuto scalato in proporzione
-        window.contentView = ScaleHost(v, size: NSSize(width: W, height: H))
+        let root = FlippedView(frame: v.frame)   // 0.22.0 due strati: le pagine e il frontale; si vede sempre uno solo dei due
+        root.addSubview(v); pageView = v
+        window.contentView = ScaleHost(root, size: NSSize(width: W, height: H))
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentAspectRatio = NSSize(width: W, height: H)
         window.contentMinSize = NSSize(width: W * 0.75, height: H * 0.75)
@@ -3829,10 +3835,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tabSeg.target = self; tabSeg.action = #selector(tabPicked(_:))
         tabSeg.controlSize = .small; tabSeg.font = Theme.font(11, .regular)
         for (i, g) in tabGroups.enumerated() { tabSeg.setWidth(g.width, forSegment: i) }
-        put(tabSeg, 32, 102, 412, 22)
+        put(tabSeg, 32, 102, 384, 22)
         subSeg.target = self; subSeg.action = #selector(subPicked(_:))
         subSeg.controlSize = .small; subSeg.font = Theme.font(11, .regular)
-        put(subSeg, 446, 102, 186, 22)
+        put(subSeg, 412, 102, 220, 22)
         for (i, (m, tab)) in [(miniDSP, 1), (miniFilt, 2), (miniSys, 3)].enumerated() {
             m.onClick = { [weak self] in self?.showTab(tab) }
             put(m, 392 + CGFloat(i) * 80, 102, 76, 22); m.isHidden = true   // 0.21.0 al loro posto c'e' il secondo menu
@@ -3959,9 +3965,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let h = label("stereo più largo e profondo · 0 = spenta, 1 = appena, 4 = molto", 10, Theme.dim); h.frame = NSRect(x: 76, y: y + 20, width: 400, height: 14); spacePanel.addSubview(h)
         }
         put(spacePanel, 32, 138, 768, 480)
-        homePanel.build(); put(homePanel, 32, 410, 768, 230)
-        homePanel.onSup = { [weak self] in self?.showSupervisor() }; homePanel.onDiary = { [weak self] in self?.showDiary() }
-        homePanel.onBypass = { [weak self] in self?.toggleBypass(); self?.layoutTick() }; homePanel.onDAC = { [weak self] in self?.showTab(8) }
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
         colorPanel.onOpen = { [weak self] t in guard let self = self else { return }; DACPanel.shared.open(tab: t, beside: self.window) }
         dspScroll.documentView = dspPanel
@@ -4128,6 +4131,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loginCheck.state = LoginItem.enabled ? .on : .off
         loginCheck.font = Theme.font(11, .regular)
         put(loginCheck, 950, 15, 130, 20, in: foot)
+        buildFront(in: root, W, H)
         refreshPower()
     }
 }

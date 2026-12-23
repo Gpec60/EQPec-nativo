@@ -72,6 +72,14 @@ final class DACPanel: NSObject, NSWindowDelegate {
     func choose(_ i: Int) { onUserTouch?("dacType"); pickType(i); pops["dacType"]?.selectItem(at: i) }
     func chooseOs(_ i: Int) { onUserTouch?("dacOs"); d.set(i, forKey: "dacOs"); pops["dacOs"]?.selectItem(at: i); apply() }
     func chooseOn(_ on: Bool) { onUserTouch?("dacOn"); d.set(on, forKey: "dacOn"); checks["dacOn"]?.state = on ? .on : .off; apply() }
+    /// 0.22.0 manopole del frontale
+    func chooseHarm(_ v: Double) {
+        onUserTouch?("harmAmount"); setSlider("harmAmount", v)
+        if v > 0.05, d.integer(forKey: "harmType") == 0 { d.set(1, forKey: "harmType"); pops["harmType"]?.selectItem(at: 1) }
+        apply()
+    }
+    func chooseTone(_ v: Double) { d.set(v, forKey: "advTone"); toneSlider?.doubleValue = v; if window != nil { toneLabel.stringValue = toneText(v) } }
+    private weak var toneSlider: NSSlider?
     /// 0.21.0 Scena dalla scheda Spazio
     func chooseScene(_ v: Double) {
         onUserTouch?("timScena"); setSlider("timScena", v)
@@ -360,6 +368,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         title("Tono del Consigliere", tTim, 366)
         place(NSTextField(labelWithString: "Caldo"), tTim, 12, 393, 44, 18)
         let ts = NSSlider(value: d.double(forKey: "advTone"), minValue: -2, maxValue: 2, target: self, action: #selector(toned(_:)))
+        toneSlider = ts
         ts.numberOfTickMarks = 9
         ts.allowsTickMarkValuesOnly = true
         place(ts, tTim, 60, 388, W - 130, 28)

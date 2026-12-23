@@ -1,4 +1,4 @@
-// 0.21.0 Layout a 5 schede (piu' Avanzate): Ascolto, Equalizzatore, DAC e colore, Spazio, Analisi.
+// 0.21.0 Layout a schede: Ascolto (dalla 0.22 il frontale, Front.swift), Equalizzatore, DAC, Spazio, Verifica, Avanzate.
 // Le pagine di prima ci sono tutte; ogni scheda ne raccoglie una o piu' (secondo menu accanto).
 import AppKit
 import EQCore
@@ -35,52 +35,10 @@ struct TabGroup { let title: String; let width: CGFloat; let pages: [(String, In
 let tabGroups: [TabGroup] = [
     TabGroup(title: "Ascolto", width: 56, pages: [("Ascolto", 7)]),
     TabGroup(title: "Equalizzatore", width: 86, pages: [("Bande", 0), ("Filtri", 2)]),
-    TabGroup(title: "DAC e colore", width: 82, pages: [("DAC e colore", 8)]),
+    TabGroup(title: "DAC", width: 50, pages: [("DAC", 8)]),
     TabGroup(title: "Spazio", width: 50, pages: [("Cuffia", 9), ("Casse", 3)]),
-    TabGroup(title: "Analisi", width: 50, pages: [("Analisi", 6), ("Confronto", 4), ("Solo", 5)]),
+    TabGroup(title: "Verifica", width: 54, pages: [("Suoni nuovi", 6), ("Prima/dopo", 4), ("Solo", 5)]),
     TabGroup(title: "Avanzate", width: 62, pages: [("DSP", 1)])]
-
-/// Scheda Ascolto: sotto il grafico, cosa sta facendo EQPec in parole
-final class HomePanel: FlippedView {
-    private let sup = label("", 13, Theme.ink, weight: .medium)
-    private let supMore = label("", 11, Theme.dim)
-    private var rows: [NSTextField] = []
-    private let names = ["Tono", "DAC", "Armoniche", "Attacco", "Spazio", "Altro acceso"]
-    var onSup: (() -> Void)?, onDiary: (() -> Void)?, onBypass: (() -> Void)?, onDAC: (() -> Void)?
-    let bypassB = NSButton(title: "Ascolta senza EQPec", target: nil, action: nil)
-
-    func build() {
-        func put(_ v: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { v.frame = NSRect(x: x, y: y, width: w, height: h); addSubview(v) }
-        put(sup, 4, 4, 740, 18); put(supMore, 4, 25, 740, 16)
-        for v in [sup, supMore] { v.lineBreakMode = .byTruncatingTail }
-        for (i, n) in names.enumerated() {
-            let y = 54 + CGFloat(i) * 21
-            put(label(n, 11, Theme.dim), 4, y, 90, 16)
-            let v = label("", 12, Theme.ink); v.lineBreakMode = .byTruncatingTail
-            put(v, 98, y - 1, 650, 17); rows.append(v)
-        }
-        let y: CGFloat = 190
-        bypassB.target = self; bypassB.action = #selector(bypass)
-        let bs: [NSButton] = [bypassB, NSButton(title: "Supervisore…", target: self, action: #selector(goSup)),
-                              NSButton(title: "Scegli il DAC…", target: self, action: #selector(goDAC)), NSButton(title: "Diario del suono…", target: self, action: #selector(goDiary))]
-        let xs: [CGFloat] = [0, 178, 316, 454], ws: [CGFloat] = [170, 130, 130, 150]
-        for (i, b) in bs.enumerated() {
-            let x = xs[i], w = ws[i]
-            b.bezelStyle = .rounded; b.font = Theme.font(12, .regular); put(b, x, y, w, 28)
-        }
-    }
-    func show(sup s: String, more: String, values: [String], bypass: Bool) {
-        if sup.stringValue != s { sup.stringValue = s }
-        if supMore.stringValue != more { supMore.stringValue = more; supMore.toolTip = more }
-        for (i, v) in values.enumerated() where i < rows.count && rows[i].stringValue != v { rows[i].stringValue = v; rows[i].toolTip = v }
-        let t = bypass ? "Torna a EQPec" : "Ascolta senza EQPec"
-        if bypassB.title != t { bypassB.title = t }
-    }
-    @objc private func bypass() { onBypass?() }
-    @objc private func goSup() { onSup?() }
-    @objc private func goDAC() { onDAC?() }
-    @objc private func goDiary() { onDiary?() }
-}
 
 /// Scheda DAC e colore: i DAC famosi in primo piano, sotto il colore (armoniche, nastro, palette, timbro)
 final class ColorPanel: FlippedView {
@@ -189,35 +147,7 @@ extension AppController {
             let v: Double = d.bool(forKey: "timOn") ? d.double(forKey: "timScena") : 0
             sceneSlider.doubleValue = v; sceneValue.stringValue = String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")
         }
-        guard curTab == 7 else { return }
-        var s = "Supervisore spento", more = "Le regolazioni restano come le hai messe tu."
-        if sup.on {
-            let left = 30 - Int(Date().timeIntervalSince(supDecidedAt))
-            let g = supScene >= 0 ? Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, supScene))] : "in ascolto"
-            if !audio.running || bypass { s = bypass ? "Bypass: stai ascoltando l'originale" : "Fermo: EQPec non sta suonando"; more = "" }
-            else if left > 0 { s = "Il Supervisore sta ascoltando: decide fra \(left) secondi"; more = supScene >= 0 ? "Per ora: " + g : "" }
-            else { s = "Il Supervisore ha deciso: " + g; more = supScene >= 0 ? Supervisor.plan(supScene).why + ". Resta fermo fino al prossimo brano." : "" }
-        }
-        func n(_ v: Double) -> String { String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",") }
-        let fl = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
-        let ht: Int = d.integer(forKey: "harmType"), tim: Bool = d.bool(forKey: "timOn")
-        let at: Double = tim ? d.double(forKey: "timAttacco") : 0, sc: Double = tim ? d.double(forKey: "timScena") : 0
-        let ha: Double = d.double(forKey: "harmAmount")
-        var harm = "spente"
-        if ht > 0 && ha > 0.05 { harm = ["", "pari", "dispari", "miste"][min(3, ht)] + " " + n(ha) }
-        if d.bool(forKey: "tapeOn") { harm += ", nastro " + n(d.double(forKey: "tapeDrive")) }
-        var space: [String] = []
-        if sc > 0.05 { space.append("Scena " + n(sc)) }
-        if cur.dsp.xfeedOn { space.append("Crossfeed") }
-        if cur.dsp.spkOn { space.append("casse in cuffia") }
-        var other: [String] = cur.dsp.onNames.filter { $0 != "Crossfeed" }
-        if loudOn { other.append("Loudness automatico") }
-        let v0: String = fl.isEmpty ? "nessuna correzione automatica" : fl.joined(separator: " · ")
-        let v1: String = DACPanel.shared.dacOn ? DACPanel.shared.title : "spento"
-        let v3: String = at > 0.05 ? n(at) : "spento"
-        let v4: String = space.isEmpty ? "spento" : space.joined(separator: ", ")
-        let v5: String = other.isEmpty ? "niente" : other.joined(separator: ", ")
-        homePanel.show(sup: s, more: more, values: [v0, v1, harm, v3, v4, v5], bypass: bypass)
+        if curTab == 7 { frontRefresh() }
     }
     @objc func sceneSlid(_ s: NSSlider) {
         let v = (s.doubleValue * 10).rounded() / 10
@@ -235,9 +165,9 @@ extension AppController {
         tabSeg.selectedSegment = gi
         subSeg.isHidden = g.pages.count < 2
         subSeg.segmentCount = g.pages.count
-        for (i, p) in g.pages.enumerated() { subSeg.setLabel(p.0, forSegment: i); subSeg.setWidth(60, forSegment: i) }
+        for (i, p) in g.pages.enumerated() { subSeg.setLabel(p.0, forSegment: i); subSeg.setWidth(g.pages.count > 2 ? 72 : 60, forSegment: i) }
         subSeg.selectedSegment = g.pages.firstIndex { $0.1 == k } ?? 0
         d.set(k, forKey: "tabLast\(gi)")
-        subSeg.frame.size.width = CGFloat(g.pages.count) * 62 + 4
+        subSeg.frame.size.width = CGFloat(g.pages.count) * (g.pages.count > 2 ? 74 : 62) + 4
     }
 }
