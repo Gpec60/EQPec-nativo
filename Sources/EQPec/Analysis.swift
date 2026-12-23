@@ -142,9 +142,9 @@ final class AnalysisPanel: FlippedView {
         let tt = label("", 10)
         tt.attributedStringValue = NSAttributedString(string: "TEST ALLA CIECA", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
         put(tt, 4, 398, 130, 14); testTitle = tt
-        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B"])
+        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B", "DAC contro DAC"])
         abxMode.controlSize = .small
-        let mb = box { [weak self] _ in guard let self = self else { return }; self.onABX?(10 + self.abxMode.indexOfSelectedItem) }
+        let mb = box { [weak self] _ in guard let self = self else { return }; self.showPick(); self.onABX?(10 + self.abxMode.indexOfSelectedItem) }
         abxMode.target = mb; abxMode.action = #selector(ActionBox.fire(_:))
         put(abxMode, 134, 394, 180, 22)
         for (i, t) in ["A", "B", "X", "X è A", "X è B", "Nuovo test"].enumerated() {
@@ -162,7 +162,17 @@ final class AnalysisPanel: FlippedView {
         put(abxText, 4, 424, 760, 18)
         let hint = label("Dopo almeno 8 risposte ti dico se la differenza la senti davvero o se potrebbe essere fortuna. Il volume è lo stesso per A e B solo nel confronto con l'originale.", 10, Theme.inkDim)
         hint.lineBreakMode = .byTruncatingTail
-        put(hint, 4, 444, 590, 16)
+        put(hint, 4, 444, 590, 16); testHint = hint
+        // 0.34.0 i due DAC da confrontare
+        for (i, p) in [dacA, dacB].enumerated() {
+            p.addItems(withTitles: DACModel.all.map { (i == 0 ? "A: " : "B: ") + DacMap.short($0.name) })
+            p.controlSize = .small
+            let want = i == 0 ? "PS Audio" : "Chord DAVE"
+            p.selectItem(at: DACModel.all.firstIndex { $0.name.hasPrefix(want) } ?? i)
+            let pb2 = box { [weak self] _ in self?.onABX?(5) }
+            p.target = pb2; p.action = #selector(ActionBox.fire(_:))
+            put(p, 4 + CGFloat(i) * 250, 441, 240, 22)
+        }
         // 0.16.7 prova Bypass bit perfect
         bitButton.bezelStyle = .rounded; bitButton.controlSize = .small
         bitButton.toolTip = "Per 2,5 secondi mette EQPec in Bypass e controlla se i campioni escono identici, bit per bit, a come arrivano. Poi controlla anche volume, Musica e orologio. Serve musica che suona."
@@ -178,10 +188,19 @@ final class AnalysisPanel: FlippedView {
     }
     private var testViews: [NSView] = []
     private var testTitle: NSView?
+    private var testHint: NSView?
+    let dacA = NSPopUpButton(frame: .zero, pullsDown: false), dacB = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// i due elenchi si vedono solo nel modo DAC contro DAC
+    func showPick() {
+        let closed = abxMode.isHidden, dac = abxMode.indexOfSelectedItem == 2
+        dacA.isHidden = closed || !dac; dacB.isHidden = closed || !dac
+        testHint?.isHidden = closed || dac
+    }
     let testToggle = NSButton(title: "", target: nil, action: nil)
     @objc private func toggleTests() { setTests(hidden: !(testViews.first?.isHidden ?? false)) }
     func setTests(hidden: Bool) {
         for v in testViews { v.isHidden = hidden }
+        showPick()
         // 0.20.0 test chiusi: lo spazio va al testo del giudizio
         slow.frame.size.height = hidden ? 146 : 86
         testTitle?.frame.origin.y = hidden ? 460 : 398

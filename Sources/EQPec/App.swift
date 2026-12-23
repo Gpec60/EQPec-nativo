@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.33.2"
+let appVersion = "0.34.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -992,6 +992,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func toggleBypass() {
         bypass.toggle()
+        if bypass { abxDacEnd() }
         if bypass { DACPanel.shared.setLens(false); if bitTesting { eqc_set_bypass_matched(audio.dsp, 0) } }
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
         refreshPower()
@@ -1669,16 +1670,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 toggleBypass()
                 if !bypass { eqc_set_bypass_matched(audio.dsp, DACPanel.shared.bypassMatchedSetting ? 1 : 0) }
             }
+        } else if abxMode == 2 {   // 0.34.0 due DAC: stesso silenzio a ogni cambio, qualunque sia il DAC, cosi' il passaggio non svela niente
+            if bypass { toggleBypass() }
+            abxTok += 1
+            let tok = abxTok, p = analysisPanel
+            audio.setVolumeGain(0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self = self, tok == self.abxTok else { return }
+                DACPanel.shared.setTest(k == 0 ? p.dacA.indexOfSelectedItem : p.dacB.indexOfSelectedItem)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self = self, tok == self.abxTok else { return }
+                self.vol.update()
+            }
         } else {            // A e B: le due memorie di EQPec
             if bypass { toggleBypass() }
             selectSlot(k, quiet: true)
         }
     }
+    var abxTok = 0
+    /// fine della prova fra DAC: torna quello di prima
+    func abxDacEnd() {
+        guard abxMode == 2, DACPanel.shared.testSet != nil || abxPlaying >= 0 else { return }
+        abxTok += 1; abxPlaying = -1
+        DACPanel.shared.setTest(nil); vol.update()
+        analysisPanel.abxPlayingMark(-1)
+    }
     func abx(_ act: Int) {   // 0 A, 1 B, 2 X, 3 risposta "X e' A", 4 risposta "X e' B", 5 nuovo test, 10/11 modo
         let p = analysisPanel
         switch act {
-        case 10, 11: abxMode = act - 10; abx(5); return
-        case 5: abxTrials = 0; abxRight = 0; abxX = Int.random(in: 0...1)
+        case 10, 11, 12: abxDacEnd(); abxMode = act - 10; abx(5); return
+        case 5: abxDacEnd(); abxTrials = 0; abxRight = 0; abxX = Int.random(in: 0...1)
         case 0, 1: abxPlay(act)
         case 2: abxPlay(abxX)
         case 3, 4:
@@ -1697,7 +1719,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 pChance += c * pow(0.5, Double(abxTrials))
             }
         }
-        let names = abxMode == 0 ? ("EQPec", "originale") : ("memoria A", "memoria B")
+        var names = abxMode == 0 ? ("EQPec", "originale") : ("memoria A", "memoria B")
+        if abxMode == 2 {
+            let i = max(0, p.dacA.indexOfSelectedItem), j = max(0, p.dacB.indexOfSelectedItem)
+            names = (DacMap.short(DACModel.all[i].name), DacMap.short(DACModel.all[j].name))
+        }
         var t = "A = \(names.0), B = \(names.1). Ascolta A e B, poi X (uno dei due, non ti dico quale) e indovina."
         if abxTrials > 0 {
             t = String(format: "Giuste %d su %d · tirando a indovinare succederebbe nel %.0f%% dei casi", abxRight, abxTrials, pChance * 100)
@@ -2412,6 +2438,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func showTab(_ k: Int) {
+        if k != 6 { abxDacEnd() }   // 0.34.0
         curTab = k; syncTabs(k)
         for v in bandViews { v.isHidden = k != 0 }
         if k == 0 {

@@ -37,6 +37,14 @@ final class DACPanel: NSObject, NSWindowDelegate {
     /// 0.32.0 lente: i difetti di questo DAC ingranditi finche' si sentono. E' una caricatura per l'orecchio, non si salva
     var lens = false
     func setLens(_ on: Bool) { if lens != on { lens = on; apply() } }
+    /// 0.34.0 DAC contro DAC alla cieca: suona questo modello finche' dura la prova. Le scritte non cambiano, per non svelarlo
+    var testSet: eqc_dac? = nil
+    func setTest(_ i: Int?) {
+        if let k = i, k >= 0, k < DACModel.all.count { var s = DACModel.all[k].set; s.on = 1; s.listen = 0; testSet = s } else { testSet = nil }
+        guard let e = engine else { return }
+        var s = testSet ?? lensed(dacSetting())
+        eqc_set_dac(e, &s)
+    }
     func lensed(_ s: eqc_dac) -> eqc_dac {
         guard lens, s.on != 0 else { return s }
         var x = s
@@ -263,7 +271,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     }
     private func apply() {
         guard let e = engine else { return }
-        var s = lensed(dacSetting())
+        var s = testSet ?? lensed(dacSetting())
         eqc_set_dac(e, &s)
         var t = timbreSetting()
         eqc_set_timbre(e, &t)
