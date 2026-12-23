@@ -96,7 +96,7 @@ final class ScreenView: FlippedView {
             Front.ivory.withAlphaComponent(0.10).setStroke(); p.stroke()
             t(l, r.minX - 7, y, 10, Front.dim, .right)
         }
-        t("−2 min", r.minX, bounds.height - 15, 10, Front.dim); t("−1 min", r.midX, bounds.height - 15, 10, Front.dim, .center); t("adesso", r.maxX, bounds.height - 15, 10, Front.dim, .right)
+        t("−2 min di musica", r.minX, bounds.height - 15, 10, Front.dim); t("−1 min", r.midX, bounds.height - 15, 10, Front.dim, .center); t("adesso", r.maxX, bounds.height - 15, 10, Front.dim, .right)
     }
     private func stroke(_ p: NSBezierPath, _ c: NSColor) {
         p.lineJoinStyle = .round
@@ -342,7 +342,7 @@ extension AppController {
                 if v.fIn.count == 120 && v.fOut.count == 120 { for i in 0..<120 { a[i] = max(a[i], v.fIn[i] - 2.5); b[i] = max(b[i], v.fOut[i] - 2.5) } }
                 v.fIn = a; v.fOut = b; v.needsDisplay = true
             }
-            if scrFast % 5 == 0 && !spec.isEmpty {
+            if scrFast % 5 == 0 && !spec.isEmpty && scrSilent <= 2 {
                 v.columns.append(spec.map { UInt8(max(0, min(255, ($0 + 84) / 78 * 255))) })
                 if v.columns.count > 240 { v.columns.removeFirst(v.columns.count - 240) }
                 if v.page == .wave { v.needsDisplay = true }
@@ -351,6 +351,9 @@ extension AppController {
         scrPkIn = max(scrPkIn, pk[0], pk[1]); scrPkOut = max(scrPkOut, pk[2], pk[3]); scrTicks += 1
         guard scrTicks >= 10 else { return }
         func db(_ v: Float) -> Double { v > 0.00001 ? 20 * log10(Double(v)) : -100 }
+        // 0.25.5 senza segnale i grafici si fermano (dopo un secondo, cosi' si vede la musica che finisce) e ripartono con la musica
+        scrSilent = db(scrPkIn) < -80 ? scrSilent + 1 : 0
+        if scrSilent > 2 { scrPkIn = 0; scrPkOut = 0; scrTicks = 0; scrLim = 0; return }
         scr.dyn.append((db(scrPkIn), db(scrPkOut), scrLim))
         if scr.dyn.count > 240 { scr.dyn.removeFirst(scr.dyn.count - 240) }
         scrPkIn = 0; scrPkOut = 0; scrTicks = 0; scrLim = 0
@@ -369,7 +372,7 @@ extension AppController {
                 var lag: Int32 = 0
                 m = Double(eqc_distortion_stereo(diagEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag))
             }
-            scr.dist.append(m)
+            if m >= 0 || (scr.dist.last ?? -1) >= 0 { scr.dist.append(m) }   // in silenzio una sola interruzione, poi fermo
             if scr.dist.count > 60 { scr.dist.removeFirst() }
         }
         if nowPlaying != scrTrack { scrTrack = nowPlaying; scrFetch() }
@@ -397,6 +400,7 @@ extension AppController {
         for v in red { if v > 0.3 { if !inside { times += 1 }; inside = true } else { inside = false } }
         scr.pressBad = false
         if bypass || !powered { scr.press = "EQPec non agisce" }
+        else if scrSilent > 2 { scr.press = "in pausa: nessun segnale in ingresso" }
         else if times > 0 {
             scr.pressBad = true
             scr.press = (times == 1 ? "una volta" : "\(times) volte") + ", fino a " + Front.num(hit) + " dB: abbassa il Livello"
