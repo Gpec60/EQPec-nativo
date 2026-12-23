@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.2"
+let appVersion = "0.36.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -262,8 +262,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supRamping: Set<String> = []   // scenari che stanno ancora andando verso il piano (si giudicano quando arrivano)
     var autoTotalTicks = 0
     /// rialzo massimo dei filtri del Consigliere. 0.20.0 liberi anche col Supervisore (12 dB); scala giu' solo se la somma e' troppa o il limitatore comprime
-    var supFilterCap: Double { (tiranno ? 3.0 : demiClean ? 4.0 : 12.0) * supBoostScale }   // 0.31.0 col Tiranno si sommano in tanti: ognuno fa meno
-    var autoSumCap: Double { tiranno ? 6.0 : Self.autoSumMax }
+    var supFilterCap: Double { (demiClean ? 4.0 : 12.0) * supBoostScale }
+    var autoSumCap: Double { Self.autoSumMax }
     /// 0.35.2 per ogni cuffia la sua scelta: di serie solo la CMF, le altre seguono la misura per intero
     var airKey: String { "airHP_" + cur.profile.name }
     var airHP: Bool { d.object(forKey: airKey) as? Bool ?? cur.profile.name.uppercased().contains("CMF") }
@@ -1631,7 +1631,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
         // quanto hanno gia' corretto i filtri del Consigliere (posti: 1 bassi, 2 medi, 3 alti, 4 sibilanti)
         let a = cur.advisor
-        func g(_ i: Int) -> Double { !tiranno && advAuto && i < a.count && a[i].enabled ? a[i].gain : 0 }
+        func g(_ i: Int) -> Double { advAuto && i < a.count && a[i].enabled ? a[i].gain : 0 }
         let rB = -dB - g(1), rP = -dP - g(2), rS = -dS - g(4), rA = -dA - g(3)   // resto da correggere (positivo = alzare)
         func dead(_ v: Double, _ z: Double) -> Double { abs(v) <= z ? 0 : v - (v > 0 ? z : -z) }
         func half(_ v: Double) -> Double { (v * 2).rounded() / 2 }
@@ -1651,13 +1651,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if bySup { for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil } }
         for k in ["pal1", "pal3", "pal4", "pal5"] { if let v = want[k], v > 0 { want[k] = (v * supBoostScale * 2).rounded() / 2 } }   // 0.18.1 somma entro +6 dB
         if airScene { for k in ["pal3", "pal4"] { if let v = want[k] { want[k] = max(-1, v) } } }   // 0.31.0
-        if tiranno {   // 0.36.1 i musicisti avanti: niente calore in basso, un po' di presenza a 2,5 kHz
-            for (k, v) in want where k.hasPrefix("pal") { want[k] = min(["pal0", "pal1", "pal2"].contains(k) ? 0 : 2, v) }
-            let bg: [Double] = cur.gains
-            let mine: Double = bg.count > 22 ? (bg[20] + bg[21] + bg[22]) / 3 : 0
-            want["pal3"] = mine >= 3 ? 0 : max(1.5, want["pal3"] ?? 0)   // 0.36.2 se la presenza c'e' gia' nelle bande (Gara) non si somma
-            for k in ["pal4", "pal5"] { want[k] = max(airScene ? 0 : -1, want[k] ?? 0) }   // 0.36.2 gli alti non scendono
-        }
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
@@ -2136,7 +2129,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var loud: [Filter] = []
         if loudBass > 0.05 { loud.append(Filter(type: "lowshelf", freq: 100, gain: loudBass, q: 0.7)) }
         if loudTreble > 0.05 { loud.append(Filter(type: "highshelf", freq: 10000, gain: loudTreble, q: 0.7)) }
-        var all = Array((loud + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
+        var all = Array((loud + tirFront + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         pre -= max(0, loudBass) * 0.5   // 0.16.3 solo meta': a volume basso c'e' spazio, e il limitatore ferma i rari picchi
         eqc_set_param(audio.dsp, &all, Int32(all.count), pre)
         if abs(pre - lastPre) > 0.05 { pkAt0 = 0 }   // cuffia diversa: i picchi si rimisurano
@@ -2148,6 +2141,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var seen = [Double](repeating: 0, count: 31)   // 0.35.3 puntini grigi sui cursori
         if !cfp.isEmpty { eqc_response(paramProbe, Presets.bandFreqs, &seen, 31) }
         sliders.phones = cfp.isEmpty ? [] : seen
+        if !tirFront.isEmpty {   // 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
+            cfp = (loud + tirFront + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
+            eqc_set_param(paramProbe, &cfp, Int32(cfp.count), 0)
+        }
     }
 
     func loadSoundLike(_ t: Int) {

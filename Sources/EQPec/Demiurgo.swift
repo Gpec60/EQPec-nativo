@@ -5,13 +5,15 @@ import AppKit
 extension AppController {
     var demiurgo: Bool { d.bool(forKey: "demiurgo") }
     // ---- 0.29.0 chi fa cosa: un comando solo per compito, scelto brano per brano ----
-    /// Tiranno: tutti lavorano, anche due volte sulla stessa cosa. Vale solo col Demiurgo acceso
+    /// 0.36.3 Tiranno: il Demiurgo com'e', piu' voci e corde un passo avanti (vedi tirFront). Vale solo col Demiurgo acceso
     var tiranno: Bool { demiurgo && d.bool(forKey: "tiranno") }
     /// 0.35.0 Demiurgo da solo: fedele. Corregge la cuffia e i difetti veri del disco, e basta
-    var demiClean: Bool { demiurgo && !tiranno }
-    func demiHas(_ tone: String) -> Bool { demiurgo && !tiranno && demiTone == tone }
-    var demiColorTim: Bool { demiurgo && !tiranno && demiColor == "Timbro" }
-    var demiAirTim: Bool { demiurgo && !tiranno && demiAir }
+    var demiClean: Bool { demiurgo }
+    /// 0.36.3 l'unico compito del Tiranno: +2 dB larghi attorno a 2 kHz, sopra a tutto il resto
+    var tirFront: [Filter] { tiranno && !gara.on ? [Filter(type: "peaking", freq: 2000, gain: 2, q: 0.6)] : [] }
+    func demiHas(_ tone: String) -> Bool { demiurgo && demiTone == tone }
+    var demiColorTim: Bool { demiurgo && demiColor == "Timbro" }
+    var demiAirTim: Bool { demiurgo && demiAir }
     /// una volta per brano, dopo 20 secondi di ascolto; intanto resta la scelta di prima
     func demiDecide(_ r: Advisor.Result) {
         guard demiurgo, sup.on, r.ready, r.confident, audio.running, powered, !bypass else { return }
@@ -29,10 +31,9 @@ extension AppController {
             else if s > 4 || abs(p) > 5 || worst > 8 { why = "il difetto è forte, serve precisione" }
             else { tone = "Palette"; why = "il difetto è largo e moderato, basta un ritocco morbido" }
         }
-        let color = "Nessuno", air = false   // 0.35.0 i sapori solo col Tiranno
+        let color = "Nessuno", air = false   // 0.35.0 niente sapori
         if tone != demiTone { aiGoal = [:]; aiCand = [:] }
         demiTone = tone; demiColor = color; demiAir = air; demiWhy = why
-        if tiranno { return }
         let line: String = "tono: \(tone) (\(why))"
         sup.log("Demiurgo, " + line)
         diaryEvent("Chi fa cosa in questo brano. " + line, who: "Demiurgo")
@@ -40,8 +41,6 @@ extension AppController {
     /// se il tono lo fa un altro, i filtri larghi vanno a zero; resta quello delle sibilanti
     func demiFilters(_ t: [UserFilter]) -> [UserFilter] {
         var o = t
-        if tiranno { for i in o.indices where o[i].hasGain && o[i].gain > 0 && o[i].freq < 400 { o[i].gain = 0 } }   // 0.36.1 niente calore
-        if tiranno { for i in o.indices where o[i].hasGain && o[i].gain < 0 && o[i].freq >= 4000 { o[i].gain = airScene ? 0 : max(-1, o[i].gain) } }   // 0.36.2 niente tagli in alto: allontanavano i musicisti
         if airScene { for i in o.indices where o[i].hasGain && o[i].gain < -1.5 && o[i].freq >= 2000 && o[i].freq <= 9500 { o[i].gain = -1.5 } }   // 0.31.0
         if demiHas("Niente") { for i in o.indices where o[i].hasGain { o[i].gain = 0 }; return o }
         guard demiHas("Palette") || demiHas("Pultec") else { return o }
@@ -63,7 +62,6 @@ extension AppController {
     /// scritta di una manopola a zero nella pagina Colore
     func demiZero(_ key: String) -> String? {
         guard demiurgo, sup.on else { return nil }
-        if tiranno { return "non serve" }
         if key.hasPrefix("pal") || key.hasPrefix("bax") {
             guard sup.mode(key.hasPrefix("pal") ? "Palette" : "Analogico") == .auto else { return nil }
             if demiTone == "Niente" || demiTone == (key.hasPrefix("pal") ? "Palette" : "Pultec") { return "non serve" }
@@ -76,15 +74,15 @@ extension AppController {
         garaEnd(restore: true)
         if tiranno {
             d.set(false, forKey: "tiranno")
-            diaryEvent("Tiranno spento: un comando solo per compito", who: "Tu")
-            flash("Tiranno spento: ogni lavoro torna a uno solo")
+            diaryEvent("Tiranno spento", who: "Tu")
+            flash("Tiranno spento: voci e corde tornano al loro posto")
         } else {
             if !demiurgo { demiurgoPressed() }
             d.set(true, forKey: "tiranno")
             diaryEvent("Tiranno acceso: musicisti più avanti", who: "Tu")
-            flash("Tiranno acceso: musicisti più avanti, colpi più netti. Volume pari al Mac")
+            flash("Tiranno acceso: voci e corde un passo avanti. Il volume si pareggia da solo in un minuto")
         }
-        aiGoal = [:]; aiCand = [:]
+        pkAt0 = 0   // la curva cambia: i picchi si rimisurano
         applySetup(); refreshCurve(); saveState(); frontRefresh()
     }
     /// quello che nel frattempo hai ripreso tu
@@ -163,7 +161,7 @@ extension AppController {
         if k.toolTip != t { k.toolTip = t }
         let q = frontPanel.keyTir, tt = tiranno
         q.on = tt && !bypass
-        let u: String = (tt ? "Tiranno acceso: musicisti più avanti. Premi per tornare al Demiurgo." : "Tiranno: porta voci e strumenti più avanti, con colpi più netti e un po' d'aria. Niente calore e niente riflessi. Accende anche il Demiurgo.") + Antichi.tip(Antichi.keys["Tiranno"])
+        let u: String = (tt ? "Tiranno acceso: musicisti più avanti. Premi per tornare al Demiurgo." : "Tiranno: porta voci e corde un passo avanti (2 dB attorno a 2 kHz). Il resto lo fa il Demiurgo, che si accende con lui.") + Antichi.tip(Antichi.keys["Tiranno"])
         if q.toolTip != u { q.toolTip = u }
     }
 }
