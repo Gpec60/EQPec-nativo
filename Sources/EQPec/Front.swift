@@ -24,6 +24,34 @@ enum Front {
         if align == .center { px -= w / 2 } else if align == .right { px -= w }
         str.draw(in: NSRect(x: px, y: y - sz.height / 2, width: w, height: ceil(sz.height)))
     }
+    /// 0.30.2 scritte dorate dei nomi antichi: chiare in alto, piu' scure in basso, come un'incisione. Le immagini si tengono, non si rifanno a ogni giro
+    private static var goldKept: [String: NSImage] = [:]
+    static func gold(_ s: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont, _ align: NSTextAlignment = .center, kern: CGFloat = 0, strong: Bool = true, maxWidth: CGFloat = 2000) {
+        let ps = NSMutableParagraphStyle(); ps.lineBreakMode = .byTruncatingTail
+        let str = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: NSColor.white, .kern: kern, .paragraphStyle: ps])
+        let sz = str.size(), w = min(maxWidth, ceil(sz.width) + 2), h = ceil(sz.height)
+        guard w > 1, h > 1 else { return }
+        let key = "\(s)|\(font.fontName)|\(font.pointSize)|\(kern)|\(strong)|\(Int(w))"
+        var img = goldKept[key]
+        if img == nil {
+            let made = Front.baked(NSSize(width: w, height: h)) {
+                str.draw(in: NSRect(x: 0, y: 0, width: w, height: h))
+                var yy: CGFloat = 0
+                while yy < h {
+                    let t = Double(max(0, min(1, (yy / h - 0.2) / 0.6)))
+                    let k = strong ? 1.0 : 0.72
+                    Front.rgb((0.99 - 0.21 * t) * k, (0.89 - 0.30 * t) * k, (0.62 - 0.36 * t) * k).setFill()
+                    NSRect(x: 0, y: yy, width: w, height: 0.5).fill(using: .sourceAtop)
+                    yy += 0.5
+                }
+            }
+            if goldKept.count > 200 { goldKept = [:] }
+            goldKept[key] = made; img = made
+        }
+        var px = x
+        if align == .center { px -= w / 2 } else if align == .right { px -= w }
+        img?.draw(in: NSRect(x: px, y: y - sz.height / 2, width: w, height: h), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
     static func fill(_ path: NSBezierPath, _ g: NSGradient?, _ a: NSPoint, _ b: NSPoint) {
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
@@ -76,7 +104,7 @@ enum Front {
                 let o = r.insetBy(dx: -5, dy: -5)
                 Front.fill(NSBezierPath(roundedRect: o, xRadius: 9, yRadius: 9), NSGradient(starting: Front.rgb(0.005, 0.005, 0.007), ending: Front.rgb(0.16, 0.165, 0.175)), NSPoint(x: 0, y: o.minY), NSPoint(x: 0, y: o.maxY))
             }
-            Front.text(Antichi.on ? "Tales" : "EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3)
+            if Antichi.on { Front.gold("Tales", 58, 60, Front.engraved(27), .left, kern: 3) } else { Front.text("EQPec", 58, 60, Front.engraved(25), Front.ivory, .left, kern: 3) }
             Front.text(Antichi.on ? "EQPec " + ver : ver, 60, 84, Theme.font(10, .regular), Front.dim, .left)
         }
     }
@@ -385,7 +413,7 @@ final class FrontKnob: FlippedView {
         let ty: CGFloat = 19
         var tx = c.x   // il triangolino dell'elenco
         if Antichi.on, let a = Antichi.knobs[fn] {
-            Front.text(a.0.uppercased(), c.x, 8, Front.engraved(12.5), Front.ivory, kern: 2)
+            Front.gold(a.0.uppercased(), c.x, 8, Front.engraved(12.5), kern: 2)
             Front.text(name, c.x, 21, Theme.font(10, .regular), Front.dim)
             tx = c.x + NSAttributedString(string: name, attributes: [.font: Theme.font(10, .regular)]).size().width / 2 + 9
         } else { Front.text(name.uppercased(), c.x, Antichi.on ? 8 : 9, Front.engraved(12.5), Front.ivory, kern: 2) }
@@ -499,7 +527,7 @@ final class FrontKey: FlippedView {
         } else { Front.rgb(0.20, 0.21, 0.23).setFill(); NSRect(x: b.midX - 9, y: k.minY + 5, width: 18, height: 2).fill() }
         let col = on ? Front.ivory : Front.dim
         if Antichi.on, let a = Antichi.keys[title] {
-            Front.text(a.0, b.midX, k.minY + 17, Theme.font(12, .regular), col, maxWidth: b.width - 4)
+            Front.gold(a.0, b.midX, k.minY + 17, Theme.font(12, .regular), strong: on, maxWidth: b.width - 4)
             Front.text(Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
         } else { Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), col) }
     }
@@ -722,7 +750,7 @@ final class FrontPanel: FlippedView {
         if back == nil { back = Front.glass(bounds, [mL, mR, cv], version) }
         back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         if Antichi.on {   // Filolao di Crotone: l'armonia nasce dal limite
-            Front.text("FILOLAO", 510, 621, Front.engraved(12.5), Front.ivory, .right, kern: 2)
+            Front.gold("FILOLAO", 510, 621, Front.engraved(12.5), .right, kern: 2)
             Front.text("Livello", 508, 635, Theme.font(10, .regular), Front.dim, .right)
         } else { Front.text("LIVELLO", 510, 628, Front.engraved(12.5), Front.ivory, .right, kern: 2) }   // nome della manopola grande, accanto al suo numero
     }
