@@ -613,6 +613,7 @@ final class FrontPanel: FlippedView {
     let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("Colore", tip: "Palette, toni, armoniche, nastro, scena"), FrontKey("DAC", tip: "DAC famosi, filtro e grafici"),
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
+    let keyAll = FrontKey("Demiurgo", tip: "")
     let keyScr = FrontKey("Schermi", tip: "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra")
     let scrL = ScreenView([.dist, .dyn, .freq, .wave, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
@@ -641,7 +642,8 @@ final class FrontPanel: FlippedView {
         for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
         for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 5 }
-        on(bar, keyA, 640, 648, 53, 41); on(bar, keyB, 697, 648, 53, 41); on(bar, keyOrig, 754, 648, 91, 41); on(bar, keyScr, 849, 648, 81, 41); on(bar, keyOn, 934, 648, 108, 41)
+        on(bar, keyA, 544, 648, 42, 41); on(bar, keyB, 590, 648, 42, 41); on(bar, keyOrig, 636, 648, 84, 41); on(bar, keyScr, 724, 648, 78, 41)
+        on(bar, keyAll, 822, 648, 104, 41); on(bar, keyOn, 946, 648, 96, 41)
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
         on(head, mini, 180, 34, 72, 64)
@@ -677,6 +679,7 @@ extension AppController {
         f.keyA.onClick = { [weak self] in self?.selectA(); self?.frontRefresh() }
         f.keyB.onClick = { [weak self] in self?.selectB(); self?.frontRefresh() }
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
+        f.keyAll.onClick = { [weak self] in self?.demiurgoPressed() }
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
@@ -958,6 +961,7 @@ extension AppController {
         f.mini.isHidden = curTab != 11   // dove la manopola grande non c'e'
         if f.mini.value != cur.level { f.mini.value = cur.level }
         f.keyScr.on = screensOn && curTab == 7
+        demiurgoShow()
         screensRefresh()
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
@@ -988,6 +992,7 @@ extension AppController {
             }
             if left > 0 && audio.running && !bypass { s = "decide fra \(left) s" }
         }
+        if demiurgo && sup.on && s == "Supervisore" { s = "Demiurgo" }
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
         var on: [String] = cur.dsp.onNames

@@ -33,12 +33,12 @@ struct DACModel {
 struct TabGroup { let title: String; let width: CGFloat; let pages: [(String, Int)] }
 /// pagine: 0 Bande, 1 DSP, 2 Filtri, 3 Casse, 4 Prima/dopo, 5 Solo, 6 Distorsione, 7 Ascolto, 8 DAC, 9 Cuffia, 10 Audio del Mac, 11 Colore, 12 Pultec
 let tabGroups: [TabGroup] = [
-    TabGroup(title: "Ascolto", width: 92, pages: [("Ascolto", 7)]),
-    TabGroup(title: "Equalizzatore", width: 118, pages: [("Bande", 0), ("Filtri", 2)]),
-    TabGroup(title: "Colore", width: 84, pages: [("Colore", 11)]),
-    TabGroup(title: "DAC", width: 70, pages: [("DAC", 8)]),
-    TabGroup(title: "Verifica", width: 88, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
-    TabGroup(title: "Avanzate", width: 96, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Pultec", 12), ("Audio Mac", 10)])]
+    TabGroup(title: "Ascolto", width: 74, pages: [("Ascolto", 7)]),
+    TabGroup(title: "Equalizzatore", width: 102, pages: [("Bande", 0), ("Filtri", 2)]),
+    TabGroup(title: "Colore", width: 66, pages: [("Colore", 11)]),
+    TabGroup(title: "DAC", width: 52, pages: [("DAC", 8)]),
+    TabGroup(title: "Verifica", width: 70, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
+    TabGroup(title: "Avanzate", width: 82, pages: [("DSP", 1), ("Cuffia", 9), ("Casse", 3), ("Solo bande", 5), ("Pultec", 12), ("Audio Mac", 10)])]
 
 /// Pagina DAC: i DAC famosi, il filtro e i grafici
 final class ColorPanel: FlippedView {
