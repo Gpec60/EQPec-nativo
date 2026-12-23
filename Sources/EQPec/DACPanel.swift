@@ -127,6 +127,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     func open(tab: Int, beside main: NSWindow) {
         if window == nil { build(beside: main) }
         if let tv = tabView, tab >= 0, tab < tv.numberOfTabViewItems { tv.selectTabViewItem(at: tab) }
+        syncType()
         window?.makeKeyAndOrderFront(nil)
         if tab == 5 { runMeter() }
     }
@@ -140,6 +141,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     private var tabView: NSTabView?
     private var supKeys: Set<String> = []
     func setMarks(_ keys: Set<String>) {
+        syncType()
         guard keys != supKeys else { return }
         supKeys = keys
         for (k, l) in marks { l.isHidden = !keys.contains(k) }
@@ -181,6 +183,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
     func supRefresh() {
         for (k, b) in pops { b.selectItem(at: max(0, min(b.numberOfItems - 1, d.integer(forKey: k)))) }
         for (k, b) in checks { b.state = d.bool(forKey: k) ? .on : .off }
+        syncType()
         for (k, s) in sliders { s.0.doubleValue = d.double(forKey: k); s.1.stringValue = String(format: s.3, d.double(forKey: k)) }
         apply()
     }
@@ -507,7 +510,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
 
     @objc private func popped(_ b: NSPopUpButton) {
         let k = key(b)
-        if k == "dacType" && b.indexOfSelectedItem == 0 { onLui?("dac"); return }
+        if k == "dacType" && b.indexOfSelectedItem == 0 { onLui?("dac"); syncType(); return }
         onUserTouch?(k)
         if k == "dacType" { pickType(b.indexOfSelectedItem); return }
         d.set(b.indexOfSelectedItem, forKey: k)
@@ -549,7 +552,19 @@ final class DACPanel: NSObject, NSWindowDelegate {
     @objc private func speedPicked(_ s: NSSegmentedControl) { d.set(s.selectedSegment, forKey: "tapeSpeed"); apply() }
 
     private func resetType() {
-        if d.integer(forKey: "dacType") != 0 { d.set(0, forKey: "dacType"); pops["dacType"]?.selectItem(at: 0) }
+        if d.integer(forKey: "dacType") != 0 { d.set(0, forKey: "dacType") }
+        syncType()
+    }
+    /// 0.26.3 «Tipo di DAC» mostra sempre il DAC che suona, anche con un filtro diverso dal suo; e la casella del Consigliere dice se serve
+    func syncType() {
+        let t = d.integer(forKey: "dacType"), sup = Supervisor.shared
+        let show = modelIndex >= 0 ? types.count + modelIndex : (t > 0 ? t : (sup.active("DAC") ? 0 : -1))
+        if let b = pops["dacType"], b.indexOfSelectedItem != show { b.selectItem(at: show) }
+        if let c = checks["aiTimbre"] {
+            c.isEnabled = !sup.on
+            c.title = sup.on ? "Palette e Scena: ci pensa il Supervisore" : "Lascia decidere il Consigliere (Palette e Scena)"
+            c.sizeToFit()
+        }
     }
 
     private func setSlider(_ k: String, _ v: Double) {

@@ -852,8 +852,16 @@ extension AppController {
             let kinds = ["", "pari ", "dispari ", "miste "]
             t = kinds[max(0, min(3, d.integer(forKey: "harmType")))] + t
         } else if x.lo < 0 { t = (v > 0 ? "+" : "") + t + " dB" }
-        k.text = t
         k.active = k.fixed && t != x.off
+        // 0.26.3 a zero si dice chi se ne occupa
+        if k.fixed && sup.on && t == x.off {
+            let timbro = supSingle && sup.mode("Timbro") == .auto
+            if x.key == "timColore" && timbro { t = "lo fanno le Armoniche" }
+            else if x.key == "timAria" && timbro { t = "la fanno i Filtri" }
+            else if x.key.hasPrefix("pal") && !supPaletteActive { t = "0 dB · tua" }
+            else if x.key.hasPrefix("bax") && supSingle { t = "0 dB · tuoi" }
+        }
+        k.text = t
     }
     /// valore di una manopola piccola come si vede: a zero se la sua funzione e' spenta
     func frontValue(_ key: String) -> Double {

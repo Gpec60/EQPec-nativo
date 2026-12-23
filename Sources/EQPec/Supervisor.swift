@@ -628,6 +628,7 @@ extension AppController {
         guard sup.on else { return [] }
         var s = Set<String>()
         for (sc, keys) in Self.supScenarioKeys where sup.active(sc) { s.formUnion(keys) }
+        if DACPanel.shared.filterAuto { s.insert("dacFilter") } else { s.remove("dacFilter") }   // 0.26.3 il filtro ha un padrone suo
         return s
     }
 

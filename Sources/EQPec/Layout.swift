@@ -110,7 +110,7 @@ final class ColorPanel: FlippedView {
         let who = lui ? "Scelto dal Supervisore. " : ""
         if let m = m ?? base {
             let own = p.model != nil, fl = DACHint.filters.first { $0.id == d.integer(forKey: "dacFilter") }?.name ?? ""
-            set(note, who + (own ? "" : "Filtro " + fl + ". ") + m.note)
+            set(note, who + (own ? "" : "Filtro " + fl + (p.filterAuto ? ". " : ", scelto da te. ")) + m.note)
             set(numbers, m.numbers); set(source, "Da dove vengono i numeri: " + m.source)
         } else {
             set(note, i > 0 ? "Un tipo generico di DAC, non un modello preciso." : lui ? "Il Supervisore sceglie il DAC appena riconosce il brano." : "Su misura: regolazioni fatte a mano in «Tutti i controlli del DAC».")
