@@ -155,7 +155,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
     private func build(beside main: NSWindow) {
         let w: CGFloat = 460, h: CGFloat = 760
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        p.title = "Supervisore"
+        p.title = Antichi.on ? "Timeo · Supervisore" : "Supervisore"
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false
         p.isFloatingPanel = false
@@ -256,6 +256,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
         d.set(m.rawValue, forKey: "sup_" + s)
         pops[s]?.selectItem(at: m.rawValue)
     }
+    func nameTitle() { window?.title = Antichi.on ? "Timeo · Supervisore" : "Supervisore" }
     func setMaster(_ v: Bool) { d.set(v, forKey: "supOn"); master.state = v ? .on : .off; refreshTexts() }
 
     var hearsText = "", doingText = ""

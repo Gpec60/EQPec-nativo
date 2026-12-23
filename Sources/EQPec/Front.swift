@@ -332,7 +332,7 @@ final class FrontKnob: FlippedView {
     var fixed = false                                                            // funzione fissa (pagina Colore)
     var active = false { didSet { if active != oldValue { needsDisplay = true } } }   // diversa da zero: valore in blu
     func assign(_ f: FrontFn) {
-        fn = f.key; name = f.title; toolTip = f.tip + (fixed ? "" : " Clic sul nome, o tasto destro: scegli un'altra funzione.")
+        fn = f.key; name = f.title; toolTip = f.tip + Antichi.tip(Antichi.knobs[f.key]) + (fixed ? "" : " Clic sul nome, o tasto destro: scegli un'altra funzione.")
         setAccessibilityLabel(f.title); needsDisplay = true
     }
     var frac = 0.0 { didSet { if abs(frac - oldValue) > 0.0005 { needsDisplay = true } } }
@@ -381,8 +381,14 @@ final class FrontKnob: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         let c = self.c
         func at(_ a: Double, _ rad: CGFloat) -> NSPoint { NSPoint(x: c.x + rad * CGFloat(cos(a)), y: c.y + rad * CGFloat(sin(a))) }
-        Front.text(name.uppercased(), c.x, 9, Front.engraved(12.5), Front.ivory, kern: 2)
-        let tr = NSBezierPath(); tr.move(to: NSPoint(x: c.x - 3.5, y: 19)); tr.line(to: NSPoint(x: c.x + 3.5, y: 19)); tr.line(to: NSPoint(x: c.x, y: 23)); tr.close()
+        let ty: CGFloat = 19
+        var tx = c.x   // il triangolino dell'elenco
+        if Antichi.on, let a = Antichi.knobs[fn] {
+            Front.text(a.0.uppercased(), c.x, 8, Front.engraved(12.5), Front.ivory, kern: 2)
+            Front.text(name, c.x, 21, Theme.font(10, .regular), Front.dim)
+            tx = c.x + NSAttributedString(string: name, attributes: [.font: Theme.font(10, .regular)]).size().width / 2 + 9
+        } else { Front.text(name.uppercased(), c.x, 9, Front.engraved(12.5), Front.ivory, kern: 2) }
+        let tr = NSBezierPath(); tr.move(to: NSPoint(x: tx - 3.5, y: ty)); tr.line(to: NSPoint(x: tx + 3.5, y: ty)); tr.line(to: NSPoint(x: tx, y: ty + 4)); tr.close()
         Front.dim.withAlphaComponent(fixed ? 0 : 0.7).setFill(); tr.fill()   // qui si apre l'elenco delle funzioni
         for i in 0..<11 {
             let a = (135 + 27 * Double(i)) * Double.pi / 180
@@ -415,6 +421,29 @@ final class FrontKnob: FlippedView {
     override func scrollWheel(with e: NSEvent) { if abs(e.scrollingDeltaY) > 0.2 { onTurn?(Double(e.scrollingDeltaY) / 300) } }
 }
 
+/// 0.28.0 nomi antichi: matematici e filosofi, quasi tutti della Magna Grecia. In grande il nome, sotto la parola semplice; si spengono dal menu Vista
+enum Antichi {
+    static var on: Bool { UserDefaults.standard.object(forKey: "nomiAntichi") as? Bool ?? true }
+    static let keys: [String: (String, String)] = [
+        "Equalizzatore": ("Aristosseno", "Taranto. Diceva che la musica si giudica con l'orecchio, non solo con i numeri."),
+        "Colore": ("Empedocle", "Agrigento. Tutto nasce mescolando quattro elementi."),
+        "DAC": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
+        "Verifica": ("Archimede", "Siracusa. Misurava tutto."),
+        "Originale": ("Parmenide", "Elea. L'essere che non cambia."),
+        "Demiurgo": ("Demiurgo", "Nel Timeo di Platone mette ordine nel mondo.")]
+    /// la riga che spiega chi era
+    static func tip(_ a: (String, String)?) -> String {
+        guard on, let x = a else { return "" }
+        return "\n" + x.0 + ", " + x.1 + " "
+    }
+    static let sub: [String: String] = ["Demiurgo": "gestisce tutto"]
+    static let knobs: [String: (String, String)] = [
+        "dac": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
+        "dacFilter": ("Zenone", "Elea. Divideva il movimento in istanti sempre più piccoli, come il campionamento."),
+        "harmAmount": ("Pitagora", "Crotone. Legò i suoni ai rapporti fra numeri."),
+        "timAttacco": ("Ippaso", "Metaponto. Gli attribuiscono esperimenti con dischi di bronzo percossi.")]
+}
+
 /// Tasto con la lucina
 final class FrontKey: FlippedView {
     var title: String { didSet { if title != oldValue { needsDisplay = true } } }
@@ -440,7 +469,11 @@ final class FrontKey: FlippedView {
             }
             (lamp.blended(withFraction: 0.45, of: .white) ?? lamp).setFill(); NSBezierPath(roundedRect: NSRect(x: b.midX - 9, y: k.minY + 4.8, width: 18, height: 2.4), xRadius: 1.2, yRadius: 1.2).fill()
         } else { Front.rgb(0.20, 0.21, 0.23).setFill(); NSRect(x: b.midX - 9, y: k.minY + 5, width: 18, height: 2).fill() }
-        Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), on ? Front.ivory : Front.dim)
+        let col = on ? Front.ivory : Front.dim
+        if Antichi.on, let a = Antichi.keys[title] {
+            Front.text(a.0, b.midX, k.minY + 17, Theme.font(12, .regular), col, maxWidth: b.width - 4)
+            Front.text(Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
+        } else { Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), col) }
     }
     override func mouseDown(with e: NSEvent) { down = true }
     override func mouseDragged(with e: NSEvent) { down = bounds.contains(convert(e.locationInWindow, from: nil)) }
@@ -588,7 +621,7 @@ final class FrontText: FlippedView {
         if center { Front.text(small, bounds.midX, bounds.midY, Theme.font(11.5, .regular), smallColor, maxWidth: bounds.width); return }   // riga di stato
         let x = right ? bounds.width : 0
         Front.text(big, x, 12, Theme.font(16, .regular), bigColor, right ? .right : .left, maxWidth: bounds.width)
-        Front.text(small, x, 32, Theme.font(11.5, .regular), smallColor, right ? .right : .left, maxWidth: bounds.width)
+        Front.text(small, x, 32, Theme.font(small.count > 17 ? 10.5 : 11.5, .regular), smallColor, right ? .right : .left, maxWidth: bounds.width)
     }
     override func mouseUp(with e: NSEvent) { onClick?() }
     override func mouseDown(with e: NSEvent) {}
@@ -613,6 +646,7 @@ final class FrontPanel: FlippedView {
     let groups: [FrontKey] = [FrontKey("Ascolto", tip: "Il frontale"), FrontKey("Equalizzatore", tip: "Bande e filtri"), FrontKey("Colore", tip: "Palette, toni, armoniche, nastro, scena"), FrontKey("DAC", tip: "DAC famosi, filtro e grafici"),
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
+    lazy var groupTips: [String] = groups.map { $0.toolTip ?? "" }
     let keyAll = FrontKey("Demiurgo", tip: "")
     let keyScr = FrontKey("Schermi", tip: "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra")
     let scrL = ScreenView([.dist, .dyn, .freq, .wave, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
@@ -657,7 +691,10 @@ final class FrontPanel: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         if back == nil { back = Front.glass(bounds, [mL, mR, cv], version) }
         back?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        Front.text("LIVELLO", 510, 628, Front.engraved(12.5), Front.ivory, .right, kern: 2)   // nome della manopola grande, accanto al suo numero
+        if Antichi.on {   // Filolao di Crotone: l'armonia nasce dal limite
+            Front.text("FILOLAO", 510, 621, Front.engraved(12.5), Front.ivory, .right, kern: 2)
+            Front.text("Livello", 508, 635, Theme.font(10, .regular), Front.dim, .right)
+        } else { Front.text("LIVELLO", 510, 628, Front.engraved(12.5), Front.ivory, .right, kern: 2) }   // nome della manopola grande, accanto al suo numero
     }
 }
 
@@ -694,6 +731,7 @@ extension AppController {
         }
         f.isHidden = curTab != 7
         buildScreens()
+        namesShow()
         frontRefresh()
     }
     // ---- 0.22.1 manopole a scelta ----
@@ -714,6 +752,20 @@ extension AppController {
         ks[i].assign(want)
         d.set(ks.map { $0.fn }, forKey: "frontKnobs")
         frontRefresh()   // cambia solo cosa comanda la manopola: il suono resta com'e'
+    }
+    // ---- 0.28.0 nomi antichi ----
+    @objc func toggleAntichi(_ m: NSMenuItem) {
+        d.set(!Antichi.on, forKey: "nomiAntichi"); m.state = Antichi.on ? .on : .off
+        namesShow(); frontRefresh()
+        flash(Antichi.on ? "Nomi antichi, con la parola semplice sotto" : "Nomi semplici")
+    }
+    func namesShow() {
+        let f = frontPanel
+        for k in f.groups + [f.keyOrig, f.keyAll] { k.needsDisplay = true }
+        for (k, tip) in zip(f.groups, f.groupTips) { k.toolTip = tip + Antichi.tip(Antichi.keys[k.title]) }
+        for k in f.knobs + colorePage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
+        f.needsDisplay = true
+        sup.nameTitle()
     }
     /// 0.26.1 clic sul genere: decide lui, oppure un genere scelto da te
     func genreMenu() {
@@ -993,6 +1045,7 @@ extension AppController {
             if left > 0 && audio.running && !bypass { s = "decide fra \(left) s" }
         }
         if demiurgo && sup.on && s == "Supervisore" { s = "Demiurgo" }
+        if Antichi.on && s == "Supervisore" { s = "Timeo · Supervisore" }
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
         var on: [String] = cur.dsp.onNames

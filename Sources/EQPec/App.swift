@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.27.0"
+let appVersion = "0.28.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3717,6 +3717,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                      NSMenuItem(title: "Spettro a 1/12 d'ottava (dettagliato)", action: #selector(spec12), keyEquivalent: "")]
         for it in specItems { it.target = self; vm.addItem(it) }
         refreshSpecItems()
+        vm.addItem(.separator())
+        let na = NSMenuItem(title: "Nomi antichi (matematici e filosofi)", action: #selector(toggleAntichi(_:)), keyEquivalent: "")
+        na.target = self; na.state = Antichi.on ? .on : .off; vm.addItem(na)
         viewItem.submenu = vm
         let helpItem = NSMenuItem(); main.addItem(helpItem)
         let hm = NSMenu(title: "Guida")
