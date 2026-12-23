@@ -316,6 +316,8 @@ final class GraphView: FlippedView {
 /// Doppio clic = 0. Rotella = 0,5 dB. Opzione = una sola banda, passi fini.
 final class SlidersView: FlippedView {
     var gains = [Double](repeating: 0, count: 31) { didSet { needsDisplay = true } }
+    /// 0.35.3 quanto corregge il profilo cuffia in ogni banda (solo da vedere: il cursore resta tuo)
+    var phones: [Double] = [] { didSet { if phones != oldValue { needsDisplay = true } } }
     var onChange: ((Int, Double) -> Void)?
     var onEnd: (() -> Void)?
     var onLabelClick: ((Int, NSPoint) -> Void)?
@@ -373,11 +375,22 @@ final class SlidersView: FlippedView {
             mark.setFill(); NSBezierPath(roundedRect: cap.insetBy(dx: -1, dy: -1), xRadius: 2.5, yRadius: 2.5).fill()
             Front.fill(NSBezierPath(roundedRect: cap, xRadius: 2, yRadius: 2), NSGradient(starting: Front.rgb(0.42, 0.43, 0.45), ending: Front.rgb(0.13, 0.135, 0.145)), NSPoint(x: 0, y: cap.minY), NSPoint(x: 0, y: cap.maxY))
             edge.setFill(); NSRect(x: cap.minX + 1.5, y: yy - 0.75, width: cap.width - 3, height: 1.5).fill()
+            if phones.count == 31 && abs(phones[i]) >= 0.3 {
+                let py = y(max(-12, min(12, phones[i])))
+                NSColor.black.withAlphaComponent(0.9).setFill(); NSBezierPath(ovalIn: NSRect(x: x - 4, y: py - 4, width: 8, height: 8)).fill()
+                NSColor(calibratedWhite: 0.68, alpha: 1).setFill(); NSBezierPath(ovalIn: NSRect(x: x - 2.8, y: py - 2.8, width: 5.6, height: 5.6)).fill()
+            }
             let qDiff = abs(bandQ[i] - 2.0) > 0.01 && bandQ.contains { abs($0 - bandQ[i]) > 0.01 }
             Theme.draw(labels[i], at: NSPoint(x: x, y: bounds.height - 10), size: n < 31 ? 10 : 8.5, color: qDiff ? Theme.accent : Theme.dim)
         }
         if let k = active ?? hover, k < n {
-            Theme.draw(String(format: "%+.1f", gains[visible[k]]) + String(format: "  Q %.1f", bandQ[visible[k]]), at: NSPoint(x: cx(k), y: 8), size: 10, color: Theme.accent)
+            var tip: String = String(format: "%+.1f", gains[visible[k]]) + String(format: "  Q %.1f", bandQ[visible[k]])
+            var tx = cx(k)
+            if phones.count == 31 && abs(phones[visible[k]]) >= 0.05 {
+                tip += String(format: "  cuffia %+.1f", phones[visible[k]])
+                tx = max(70, min(bounds.width - 70, tx))   // piu' lunga: non esce dai bordi
+            }
+            Theme.draw(tip, at: NSPoint(x: tx, y: 8), size: 10, color: Theme.accent)
         }
     }
 

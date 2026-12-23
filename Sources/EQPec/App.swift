@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.35.2"
+let appVersion = "0.35.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2124,6 +2124,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.16.3 anche il loudness va nella sonda: il Consigliere non deve scambiarlo per "bassi gia' alzati" e toglierlo
         var cfp = (loud + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
         eqc_set_param(paramProbe, &cfp, Int32(cfp.count), 0)
+        var seen = [Double](repeating: 0, count: 31)   // 0.35.3 puntini grigi sui cursori
+        if !cfp.isEmpty { eqc_response(paramProbe, Presets.bandFreqs, &seen, 31) }
+        sliders.phones = cfp.isEmpty ? [] : seen
     }
 
     func loadSoundLike(_ t: Int) {
