@@ -970,7 +970,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     const double limFStep = 1.0 / (0.006 * e->fs);                   // ~6 ms
     const float *in[2] = {inL, inR};
     float *out[2] = {outL, outR};
-    const double lmCoef = 1.0 - std::exp(-1.0 / (4.0 * e->fs));
+    const double lmCoef = 1.0 - std::exp(-1.0 / (15.0 * e->fs));   // 0.35.1 media lunga: non insegue i passaggi piano e forte
     unsigned long clipped = 0, hard = 0;
     int bad = 0;
     double minLim = 1.0, compMin = 1.0;
@@ -1448,6 +1448,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 double k = bq(p.kwHS, e->lmZ[0][1][ch], bq(p.kwHP, e->lmZ[0][0][ch], dr[ch])); a0 += k * k;
                 k = bq(p.kwHS, e->lmZ[1][1][ch], bq(p.kwHP, e->lmZ[1][0][ch], ys[ch])); b0 += k * k;
             }
+            b0 /= std::fmax(1e-8, e->gainNow * e->gainNow);   // solo quello che fa l'equalizzazione: il Livello si conta subito, a parte
             if (e->lmPre > 1e-9 || a0 > 1e-9) {   // nel silenzio non si impara niente
                 const double c = std::fmax(1.0 / (e->lmN + 1.0), lmCoef);
                 e->lmPre += (a0 - e->lmPre) * c; e->lmPost += (b0 - e->lmPost) * c;
@@ -1456,8 +1457,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->lmHeld = false;
         } else if (p.bypass && !e->lmHeld) {   // si entra nell'originale: il pareggio si decide qui e poi resta fermo
             e->lmHeld = true;
-            const double g = std::fmax(1e-6, e->gainNow);
-            if (e->lmN > (long)(0.5 * e->fs) && e->lmPre > 1e-9) e->lmRatio = std::fmax(0.25, std::fmin(4.0, std::sqrt(e->lmPost / e->lmPre) / g));
+            if (e->lmN > (long)(0.5 * e->fs) && e->lmPre > 1e-9) e->lmRatio = std::fmax(0.25, std::fmin(4.0, std::sqrt(e->lmPost / e->lmPre)));
             else e->lmRatio = 1;
         }
         double bmMatch = e->lmRatio * e->gainNow;
@@ -1495,7 +1495,8 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
     }
     {   // 0.35.0 mentre suona EQPec: quanto suona piu' forte o piu' piano dell'originale, adesso
         double m = 20 * std::log10(std::fmax(1e-6, e->lmRatio * e->gainNow));
-        if (!p.bypass) m = (e->lmN > (long)(3 * e->fs) && e->lmPre > 1e-9 && e->lmPost > 0) ? 10 * std::log10(e->lmPost / e->lmPre) : 0;
+        if (p.bypass && m > 0) m = std::fmax(0.0, std::fmin(m, 20 * std::log10(0.999 / std::fmax(1e-3, e->lmPk))));   // quello applicato davvero: i picchi non si tagliano
+        if (!p.bypass) m = (e->lmN > (long)(3 * e->fs) && e->lmPre > 1e-9 && e->lmPost > 0) ? 10 * std::log10(e->lmPost / e->lmPre) + 20 * std::log10(std::fmax(1e-6, e->gainNow)) : 0;
         e->lmDb.store((float)m, std::memory_order_relaxed);
     }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);

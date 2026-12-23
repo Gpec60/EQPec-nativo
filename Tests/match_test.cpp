@@ -41,5 +41,15 @@ int main() {
         bool bit = tot && same == tot; if (!bit) { printf("NO  Bypass vero non identico\n"); fail++; }
         eqc_destroy(e);
     }
+    {   // 0.35.1 brano con passaggi diversi (bassi, poi alti): quanto dice il motore dev'essere stabile e vicino alla media vera
+        V a(N), b(N); double q1 = 0;
+        for (int i = 0; i < N; i++) { double w = rand() / (double)RAND_MAX * 2 - 1; q1 += .02 * (w - q1); bool low = (i / (2 * fs)) % 2 == 0; a[i] = b[i] = (float)(low ? 1.2 * q1 : .05 * (w - q1)); }
+        eqc_engine *e = eqc_create(fs); eqc_set_limiter(e, 0, 0); eqc_set_level(e, -2);
+        eqc_analog n = {}; n.on = 1; double p[6] = {2, 5, 0, 0, 0, 0}; std::memcpy(n.palette, p, sizeof(p)); eqc_set_analog(e, &n);
+        V x(N), y(N); double lo = 99, hi = -99;
+        for (int i = 0; i < N; i += 512) { int k = std::min(512, N - i); eqc_process(e, &a[i], &b[i], &x[i], &y[i], k); if (i > 14 * fs) { double m2 = eqc_bypass_match_db(e); lo = std::fmin(lo, m2); hi = std::fmax(hi, m2); } }
+        double real = kw(x, 2 * fs, N) - kw(a, 2 * fs, N); bool ok = hi - lo < 0.8 && std::fabs((hi + lo) / 2 - real) < 0.6;
+        printf("%s passaggi diversi: motore fra %+.2f e %+.2f dB, media vera %+.2f\n", ok ? "ok " : "NO ", lo, hi, real); fail += !ok; eqc_destroy(e);
+    }
     printf(fail ? "FALLITO %d\n" : "tutto ok\n", fail); return fail;
 }

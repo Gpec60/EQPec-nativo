@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.35.0"
+let appVersion = "0.35.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1997,6 +1997,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if anaQuietSec >= 5 && Date() > anaNoRaiseUntil && behind < -0.3 && room >= 0.25 && cur.level < 3 {
                 cur.level = min(3, cur.level + 0.25)
                 eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
+                return
+            }
+            if behind > 0.3 && cur.level > -12 {   // 0.35.1 anche in giu': mai piu' forte dell'originale, o il confronto non vale
+                cur.level = max(-12, cur.level - 0.25)
+                eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(-1); frontPanel.dial.turned(-1); saveState()
                 return
             }
         }

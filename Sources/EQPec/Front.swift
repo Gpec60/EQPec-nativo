@@ -1120,7 +1120,7 @@ extension AppController {
         f.curve.response = graph.response; f.curve.dimmed = bypass || !powered
         // 0.26.5 la stessa riga arancione che sta sotto la manopola nelle altre pagine: quanto esce, e chi toglie
         if !powered || bypass { f.outText.big = powered ? "originale" : "spento"
-            f.outText.small = powered ? "pareggiato " + Front.num(eqc_bypass_match_db(audio.dsp)) + " dB" : ""
+            f.outText.small = powered ? "pareggiato " + (eqc_bypass_match_db(audio.dsp) >= 0.05 ? "+" : "") + Front.num(eqc_bypass_match_db(audio.dsp)) + " dB" : ""
             f.outText.toolTip = powered ? "Suona il brano com'è, senza EQPec. Il volume è pareggiato a orecchio con quello di EQPec, così il confronto è onesto." : nil
         }
         else {
