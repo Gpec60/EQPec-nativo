@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.0"
+let appVersion = "0.36.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1645,7 +1645,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if bySup { for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil } }
         for k in ["pal1", "pal3", "pal4", "pal5"] { if let v = want[k], v > 0 { want[k] = (v * supBoostScale * 2).rounded() / 2 } }   // 0.18.1 somma entro +6 dB
         if airScene { for k in ["pal3", "pal4"] { if let v = want[k] { want[k] = max(-1, v) } } }   // 0.31.0
-        if tiranno { for (k, v) in want where k.hasPrefix("pal") { want[k] = min(2, v) } }
+        if tiranno {   // 0.36.1 i musicisti avanti: niente calore in basso, un po' di presenza a 2,5 kHz
+            for (k, v) in want where k.hasPrefix("pal") { want[k] = min(["pal0", "pal1", "pal2"].contains(k) ? 0 : 2, v) }
+            want["pal3"] = max(1.5, want["pal3"] ?? 0)
+        }
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
         let confirmed = !aiCand.isEmpty && want.allSatisfy { abs(($0.value) - (aiCand[$0.key] ?? 99)) <= 1.0 }
         aiCand = want
@@ -2002,7 +2005,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.16.2 anche in su: EQPec non deve suonare piu' piano dell'originale (piu' piano sembra sempre peggio).
         // Sale di un quarto di dB alla volta finche' l'uscita arriva allo stesso volume dell'ingresso, se il limitatore e' tranquillo.
         if newHard == 0 && anaLimSec == 0 && limRed < 0.1 { anaQuietSec += 0.5 } else { anaQuietSec = 0 }
-        if demiClean {   // 0.35.0 pari al Mac: sale solo se i picchi di questo brano ci stanno davvero, al massimo fino al volume dell'originale
+        if demiurgo {   // 0.35.0 pari al Mac (0.36.1 anche col Tiranno): sale solo se i picchi di questo brano ci stanno davvero, al massimo fino al volume dell'originale
             if nowPlaying != pkKey { pkKey = nowPlaying; pkAt0 *= 0.8 }
             pkAt0 = max(pkAt0, Double(outPeakHold) * pow(10, (limRed - cur.level) / 20))
             let room: Double = -1 - 20 * log10(max(1e-4, pkAt0)) - cur.level
@@ -2019,7 +2022,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
-        if !demiClean && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
+        if !demiurgo && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
             cur.level = min(0, d.double(forKey: "userLevel"), cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")

@@ -484,6 +484,10 @@ extension AppController {
         if demiClean {   // 0.35.0 il Demiurgo non aggiunge sapori: ogni aggiunta deve prima vincere alla cieca. Col Tiranno ci sono tutte
             plan.tapeOn = false; plan.harmType = 0; plan.colore = 0; plan.attacco = 0; plan.aria = 0; plan.scena = 0
         }
+        if tiranno {   // 0.36.1 al suo orecchio il calore copriva e i riflessi allontanavano: restano attacco e aria
+            plan.tapeOn = false; plan.harmType = 0; plan.colore = 0; plan.scena = 0
+            plan.pulLowBoost = 0; plan.pulLowAtten = 0; plan.baxBass = 0
+        }
         if supBackoff >= 1 { plan.tapeOn = false }
         if supBackoff >= 2 { plan.harmType = 0; plan.colore = 0 }
         if supBackoff >= 3, supDSPActive, !advOwned.isEmpty { advisorRestoreDSP() }
@@ -511,7 +515,7 @@ extension AppController {
             if solo { p2.pulLowBoost = 0; p2.pulLowAtten = 0; p2.pulHighBoost = 0; p2.baxBass = 0; p2.baxTreble = 0 }
             // 0.20.0 non solo il genere: anche il disco. Deciso nei primi 30 s, poi fermo; dosi piccole perche' correggono gia' Filtri e Palette
             if Date().timeIntervalSince(supDecidedAt) < 35 || supDisc == nil { supDisc = (r.dev["bass"] ?? 0, r.dev["air"] ?? 0) }
-            if !solo, supScene > 0, supScene != Advisor.voiceScene, let q = supDisc {
+            if !solo, !tiranno, supScene > 0, supScene != Advisor.voiceScene, let q = supDisc {
                 func dose(_ v: Double, _ mx: Double) -> Double { (min(mx, max(0, (abs(v) - 1.5) * 0.35)) * 4).rounded() / 4 }   // sotto 1,5 dB di scarto: niente
                 if q.0 < 0 { let k = dose(q.0, 1.5); p2.pulLowBoost += k; p2.pulLowAtten += k * 0.5 } else { p2.baxBass -= dose(q.0, 1.5) }
                 if q.1 < 0 { p2.pulHighBoost += dose(q.1, 1.5) } else { p2.baxTreble -= dose(q.1, 1.5) }

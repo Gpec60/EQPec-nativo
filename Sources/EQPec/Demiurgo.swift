@@ -40,6 +40,7 @@ extension AppController {
     /// se il tono lo fa un altro, i filtri larghi vanno a zero; resta quello delle sibilanti
     func demiFilters(_ t: [UserFilter]) -> [UserFilter] {
         var o = t
+        if tiranno { for i in o.indices where o[i].hasGain && o[i].gain > 0 && o[i].freq < 400 { o[i].gain = 0 } }   // 0.36.1 niente calore
         if airScene { for i in o.indices where o[i].hasGain && o[i].gain < -1.5 && o[i].freq >= 2000 && o[i].freq <= 9500 { o[i].gain = -1.5 } }   // 0.31.0
         if demiHas("Niente") { for i in o.indices where o[i].hasGain { o[i].gain = 0 }; return o }
         guard demiHas("Palette") || demiHas("Pultec") else { return o }
@@ -67,23 +68,20 @@ extension AppController {
             if demiTone == "Niente" || demiTone == (key.hasPrefix("pal") ? "Palette" : "Pultec") { return "non serve" }
             return demiTone == "Filtri" ? "ci pensano i Filtri" : demiTone == "Palette" ? "ci pensa la Palette" : "ci pensa il Pultec"
         }
-        if (key.hasPrefix("tim") && sup.mode("Timbro") == .auto) || (key == "harmAmount" && sup.mode("Armoniche") == .auto) || (key.hasPrefix("tape") && sup.mode("Nastro") == .auto) { return "solo col Tiranno" }
+        if (key.hasPrefix("tim") && sup.mode("Timbro") == .auto) || (key == "harmAmount" && sup.mode("Armoniche") == .auto) || (key.hasPrefix("tape") && sup.mode("Nastro") == .auto) { return key == "timAttacco" || key == "timAria" ? "solo col Tiranno" : "non serve" }
         return nil
     }
     @objc func tirannoPressed() {
         garaEnd(restore: true)
         if tiranno {
             d.set(false, forKey: "tiranno")
-            if let v = d.object(forKey: "tirannoLevel") as? Double, cur.level <= -5.9 { cur.level = v; d.set(v, forKey: "userLevel") }
             diaryEvent("Tiranno spento: un comando solo per compito", who: "Tu")
             flash("Tiranno spento: ogni lavoro torna a uno solo")
         } else {
             if !demiurgo { demiurgoPressed() }
             d.set(true, forKey: "tiranno")
-            d.set(cur.level, forKey: "tirannoLevel")
-            cur.level = min(cur.level, -6); d.set(cur.level, forKey: "userLevel")   // i rialzi si sommano: piu' spazio per i picchi
-            diaryEvent("Tiranno acceso: lavorano tutti, anche due volte. Livello " + Front.num(cur.level) + " dB", who: "Tu")
-            flash("Tiranno acceso: lavorano tutti insieme, anche due volte. Livello a " + Front.num(cur.level) + " dB per i picchi")
+            diaryEvent("Tiranno acceso: musicisti più avanti", who: "Tu")
+            flash("Tiranno acceso: musicisti più avanti, colpi più netti. Volume pari al Mac")
         }
         aiGoal = [:]; aiCand = [:]
         applySetup(); refreshCurve(); saveState(); frontRefresh()
@@ -154,13 +152,13 @@ extension AppController {
         if k.lamp != lamp { k.lamp = lamp; k.needsDisplay = true }
         k.on = on && !bypass
         let t: String
-        if !on { t = "Demiurgo: fedele. Corregge la cuffia e i difetti veri del disco, porta il volume pari a quello del Mac senza comprimere, e se il disco è a posto non lo tocca. I sapori (armoniche, nastro, scena) li aggiunge solo il Tiranno." }
+        if !on { t = "Demiurgo: fedele. Corregge la cuffia e i difetti veri del disco, porta il volume pari a quello del Mac senza comprimere, e se il disco è a posto non lo tocca. Il Tiranno porta i musicisti più avanti." }
         else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: torna tutto com'era prima." }
         else { t = "Demiurgo acceso, ma questi li hai ripresi tu: " + y.joined(separator: ", ") + ". Premi per ridarglieli." }
         if k.toolTip != t { k.toolTip = t }
         let q = frontPanel.keyTir, tt = tiranno
         q.on = tt && !bypass
-        let u: String = (tt ? "Tiranno acceso: lavorano tutti insieme. Premi per tornare a un comando solo per compito." : "Tiranno: Filtri, Palette, Pultec e Timbro lavorano insieme, anche due volte sulla stessa cosa. Più effetto, meno fedeltà. Accende anche il Demiurgo e porta il Livello a −6 dB.") + Antichi.tip(Antichi.keys["Tiranno"])
+        let u: String = (tt ? "Tiranno acceso: musicisti più avanti. Premi per tornare al Demiurgo." : "Tiranno: porta voci e strumenti più avanti, con colpi più netti e un po' d'aria. Niente calore e niente riflessi. Accende anche il Demiurgo.") + Antichi.tip(Antichi.keys["Tiranno"])
         if q.toolTip != u { q.toolTip = u }
     }
 }
