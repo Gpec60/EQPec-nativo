@@ -1,6 +1,7 @@
 // 0.22.0 Frontale: la scheda Ascolto come il pannello di un amplificatore. Vetro nero, due strumenti a lancetta,
 // la manopola blu del Livello, quattro manopole piccole (DAC, Tono, Armoniche, Scena), la curva e i tasti. Disegno nostro.
 import AppKit
+import EQCore
 
 enum Front {
     static let ivory = NSColor(calibratedRed: 0.86, green: 0.80, blue: 0.66, alpha: 1)

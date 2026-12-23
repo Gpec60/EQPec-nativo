@@ -1,6 +1,7 @@
 // 0.24.0 Pagina Colore: Palette, toni, Timbro, armoniche e nastro su quattordici manopole, con la curva e le armoniche misurate.
 // Le misure girano su un motore di prova a parte: la musica non passa mai di qui.
 import AppKit
+import EQCore
 
 /// Motore di prova: stesse regolazioni, segnali di misura
 final class ColorProbe {
