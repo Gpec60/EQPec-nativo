@@ -387,7 +387,7 @@ final class FrontKnob: FlippedView {
             Front.text(a.0.uppercased(), c.x, 8, Front.engraved(12.5), Front.ivory, kern: 2)
             Front.text(name, c.x, 21, Theme.font(10, .regular), Front.dim)
             tx = c.x + NSAttributedString(string: name, attributes: [.font: Theme.font(10, .regular)]).size().width / 2 + 9
-        } else { Front.text(name.uppercased(), c.x, 9, Front.engraved(12.5), Front.ivory, kern: 2) }
+        } else { Front.text(name.uppercased(), c.x, Antichi.on ? 8 : 9, Front.engraved(12.5), Front.ivory, kern: 2) }
         let tr = NSBezierPath(); tr.move(to: NSPoint(x: tx - 3.5, y: ty)); tr.line(to: NSPoint(x: tx + 3.5, y: ty)); tr.line(to: NSPoint(x: tx, y: ty + 4)); tr.close()
         Front.dim.withAlphaComponent(fixed ? 0 : 0.7).setFill(); tr.fill()   // qui si apre l'elenco delle funzioni
         for i in 0..<11 {
@@ -918,8 +918,11 @@ extension AppController {
             let timbro = supSingle && sup.mode("Timbro") == .auto
             if x.key == "timColore" && timbro { t = "lo fanno le Armoniche" }
             else if x.key == "timAria" && timbro { t = "la fanno i Filtri" }
-            else if x.key.hasPrefix("pal") && !supPaletteActive { t = "0 dB · tua" }
-            else if x.key.hasPrefix("bax") && supSingle { t = "0 dB · tuoi" }
+            else if x.key.hasPrefix("pal") || x.key.hasPrefix("bax") {   // 0.28.1 prima diceva "tua" anche quando la teneva ferma lui
+                let who = x.key.hasPrefix("pal") ? "Palette" : "Analogico", m = sup.mode(who)
+                if m == .off || m == .fixed { t = x.key.hasPrefix("pal") ? "0 dB · tua" : "0 dB · tuoi" }
+                else if m == .auto && supSingle && sup.active("Filtri") { t = "ci pensano i Filtri" }
+            }
         }
         k.text = t
     }
