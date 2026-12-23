@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.3"
+let appVersion = "0.36.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -20,6 +20,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var cur = Setup()
     var slots = [Setup(), Setup()]
     var active = 0
+    var slotOf = -1   // 0.36.4 la memoria (A o B) a cui appartengono adesso Demiurgo e Supervisore
     var bypass = false
     var powered = true
     var outputUID: String?
@@ -1028,12 +1029,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func selectSlot(_ k: Int, quiet: Bool = false) {
         guard k != active else { return }
         garaEnd(restore: true)
+        if slotOf < 0 { slotOf = active }
+        if quiet { slotSwap(k) } else { slotModes(k) }   // 0.36.4 A e B ricordano anche Demiurgo, Tiranno e Supervisore
+        refreshPower()
+        if !quiet { flash(k == 0 ? "A" : "B") }   // 0.16.0 nel test alla cieca non si dice
+    }
+    func slotSwap(_ k: Int) {
         slots[active] = cur
         active = k
         cur = slots[k]
         applySetup(); saveState()
-        refreshPower()
-        if !quiet { flash(k == 0 ? "A" : "B") }   // 0.16.0 nel test alla cieca non si dice
     }
     @objc func selectA() { selectSlot(0) }
     @objc func selectB() { selectSlot(1) }

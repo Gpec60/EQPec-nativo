@@ -101,6 +101,44 @@ extension AppController {
         else { demiurgoSave(); demiurgoTake(); flash("Demiurgo acceso: gestisco tutto io. Ascolto e decido entro 30 secondi. Premi ancora per tornare com'era") }
         frontRefresh()
     }
+    /// 0.36.4 cambio di memoria: ognuna si riprende il suo Demiurgo, il suo Tiranno e il suo Supervisore.
+    /// Il Supervisore si spegne nella memoria che lasci e si riaccende in quella che prendi: cosi' non mescola le due.
+    func slotModes(_ k: Int) {
+        let old = slotOf
+        d.set(["demi": demiurgo, "tir": tiranno, "sup": sup.on], forKey: "slotMode\(old)")
+        let want = k == old ? nil : d.dictionary(forKey: "slotMode\(k)") as? [String: Bool]
+        slotOf = k
+        let wDemi = want?["demi"] ?? demiurgo, wTir = want?["tir"] ?? tiranno, wSup = want?["sup"] ?? sup.on
+        guard wDemi != demiurgo else {
+            if !demiurgo && wSup != sup.on {
+                if sup.on { sup.setMaster(false); supSwitched(false) }
+                slotSwap(k)
+                if wSup { sup.setMaster(true); supSwitched(true) }
+            } else { slotSwap(k) }
+            if demiurgo && wTir != tiranno { d.set(wTir, forKey: "tiranno"); pkAt0 = 0; applySetup() }
+            frontRefresh(); return
+        }
+        if demiurgo {   // di la' il Demiurgo e' spento
+            let keep = cur
+            demiurgoOff()
+            if sup.on { sup.setMaster(false); supSwitched(false) }
+            cur = keep   // la memoria che lasci resta com'era col Demiurgo: spegnerlo rimetterebbe il Livello e il limitatore di prima
+            slotSwap(k)
+            if wSup { sup.setMaster(true); supSwitched(true) }
+        } else {        // di la' il Demiurgo e' acceso
+            let was = sup.on
+            if was { sup.setMaster(false); supSwitched(false) }
+            slotSwap(k)
+            let level = cur.level
+            demiurgoSave()
+            if var b = d.dictionary(forKey: "demiurgoBackup") { b["sup"] = was; d.set(b, forKey: "demiurgoBackup") }
+            demiurgoTake()
+            cur.level = level; d.set(level, forKey: "userLevel")   // il Livello a cui era gia' arrivato
+            if wTir { d.set(true, forKey: "tiranno") }
+            applySetup(); saveState()
+        }
+        refreshCurve(); frontRefresh()
+    }
     private func demiurgoSave() {
         let was = sup.on
         if was { sup.setMaster(false); supSwitched(false) }   // prima le tue regolazioni di base, poi la fotografia
