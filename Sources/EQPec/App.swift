@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.28.1"
+let appVersion = "0.29.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -248,6 +248,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supTrackKey = "\u{1}", supDecidedAt = Date(), supUncertain = false, supHow = ""
     var advLockKey = "\u{1}", advLockTargets: [UserFilter]? = nil, advLockAt = Date.distantPast
     var aiLockAt = Date()
+    var demiTone = "Filtri", demiColor = "Armoniche", demiAir = false, demiWhy = "", demiKey = "\u{1}", demiScene = -1, demiAt = Date()   // 0.29.0 chi fa cosa
     var supDisc: (Double, Double)? = nil   // 0.20.0 bassi e alti del disco rispetto al tipico del genere
     let clockLabel = label("", 9, Theme.inkDim)
     var layoutTicks = 0
@@ -1190,15 +1191,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         advResult = r
         guard visible || advAuto || sup.on || DACPanel.shared.aiOn else { return }
         if diaryFrozen { return }   // 0.18.3 si sta ascoltando «com'era»: nessuno cambia niente
+        demiDecide(r)   // 0.29.0
         aiTimbre(r)   // 0.16.0
         if advAuto && advMine && r.ready && r.confident && audio.running && !bypass {
             // 0.18.3 i filtri si decidono all'inizio del brano (25 s) e poi restano: non inseguono musica/voce
             if nowPlaying != advLockKey || advLockTargets == nil && advLockAt == .distantPast { advLockKey = nowPlaying; advLockTargets = nil; advLockAt = Date() }
             if advLockTargets == nil && Date().timeIntervalSince(advLockAt) > 25 {
                 advLockTargets = r.targets
-                diaryEvent("Filtri decisi per " + (nowPlaying.isEmpty ? "questo audio (senza brano: restano fermi)" : "questo brano") + ": " + r.targets.filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) }.map { advFilterLine($0) }.joined(separator: "; "), who: sup.active("Filtri") ? "Supervisore" : "Consigliere")
+                diaryEvent("Filtri decisi per " + (nowPlaying.isEmpty ? "questo audio (senza brano: restano fermi)" : "questo brano") + ": " + demiFilters(r.targets).filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) }.map { advFilterLine($0) }.joined(separator: "; "), who: sup.active("Filtri") ? "Supervisore" : "Consigliere")
             }
-            var tg = advLockTargets ?? r.targets   // 0.18.1 rialzi entro il tetto (±4 dB col Supervisore) e la somma entro +6 dB
+            var tg = demiFilters(advLockTargets ?? r.targets)   // 0.18.1 rialzi entro il tetto (±4 dB col Supervisore) e la somma entro +6 dB
             let cap = supFilterCap
             for i in tg.indices where tg[i].hasGain && tg[i].gain > cap { tg[i].gain = (cap * 2).rounded(.down) / 2 }
             let n = Advisor.step(cur.advisor, toward: tg, dt: 0.5)
@@ -1596,7 +1598,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
         // quanto hanno gia' corretto i filtri del Consigliere (posti: 1 bassi, 2 medi, 3 alti, 4 sibilanti)
         let a = cur.advisor
-        func g(_ i: Int) -> Double { advAuto && i < a.count && a[i].enabled ? a[i].gain : 0 }
+        func g(_ i: Int) -> Double { !tiranno && advAuto && i < a.count && a[i].enabled ? a[i].gain : 0 }
         let rB = -dB - g(1), rP = -dP - g(2), rS = -dS - g(4), rA = -dA - g(3)   // resto da correggere (positivo = alzare)
         func dead(_ v: Double, _ z: Double) -> Double { abs(v) <= z ? 0 : v - (v > 0 ? z : -z) }
         func half(_ v: Double) -> Double { (v * 2).rounded() / 2 }

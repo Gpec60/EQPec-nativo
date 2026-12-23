@@ -432,10 +432,17 @@ extension AppController {
         else {
             let full = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, supScene))]
             let left = 30 - Int(Date().timeIntervalSince(supDecidedAt))
-            r.append(("Supervisore", full + ": " + Supervisor.plan(supScene).why, left > 0 ? "fra \(left) s" : "deciso", left > 0 ? Front.amber : Front.green))
+            var what: String = Supervisor.plan(supScene).why
+            if demiurgo && !demiWhy.isEmpty { what = "tono: \(demiTone), \(demiWhy)" }
+            if tiranno { what = "lavorano tutti insieme, anche due volte" }
+            let chief: String = tiranno ? "Tiranno" : (demiurgo ? "Demiurgo" : "Supervisore")
+            r.append((chief, full + ": " + what, left > 0 ? "fra \(left) s" : "deciso", left > 0 ? Front.amber : Front.green))
         }
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
-        if advAuto { r.append(("Consigliere", fl.isEmpty ? "nessun filtro: il brano è già equilibrato" : fl.joined(separator: " · "), fl.isEmpty ? "a posto" : "\(fl.count) filtri", Front.green)) }
+        var none = "nessun filtro: il brano è già equilibrato"
+        if demiurgo && demiTone == "Palette" { none = "fermo: in questo brano ci pensa la Palette" }
+        if demiurgo && demiTone == "Pultec" { none = "fermo: in questo brano ci pensa il Pultec" }
+        if advAuto { r.append(("Consigliere", fl.isEmpty ? none : fl.joined(separator: " · "), fl.isEmpty ? "a posto" : "\(fl.count) filtri", Front.green)) }
         else { r.append(("Consigliere", "non tocca niente", "spento", Front.dim)) }
         if let m = scr.dist.last, m >= 0 {
             let p = String(format: m < 0.1 ? "%.2f" : "%.1f", m).replacingOccurrences(of: ".", with: ",")

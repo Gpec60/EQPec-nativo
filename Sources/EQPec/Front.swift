@@ -430,18 +430,31 @@ enum Antichi {
         "DAC": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
         "Verifica": ("Archimede", "Siracusa. Misurava tutto."),
         "Originale": ("Parmenide", "Elea. L'essere che non cambia."),
-        "Demiurgo": ("Demiurgo", "Nel Timeo di Platone mette ordine nel mondo.")]
+        "Demiurgo": ("Demiurgo", "Nel Timeo di Platone mette ordine nel mondo."),
+        "Tiranno": ("Tiranno", "come Dionisio di Siracusa, che comandava su tutti.")]
     /// la riga che spiega chi era
     static func tip(_ a: (String, String)?) -> String {
         guard on, let x = a else { return "" }
         return "\n" + x.0 + ", " + x.1 + " "
     }
-    static let sub: [String: String] = ["Demiurgo": "gestisce tutto"]
+    static let sub: [String: String] = ["Demiurgo": "gestisce tutto", "Tiranno": "anche doppio"]
     static let knobs: [String: (String, String)] = [
         "dac": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
         "dacFilter": ("Zenone", "Elea. Divideva il movimento in istanti sempre più piccoli, come il campionamento."),
         "harmAmount": ("Pitagora", "Crotone. Legò i suoni ai rapporti fra numeri."),
-        "timAttacco": ("Ippaso", "Metaponto. Gli attribuiscono esperimenti con dischi di bronzo percossi.")]
+        "timAttacco": ("Ippaso", "Metaponto. Gli attribuiscono esperimenti con dischi di bronzo percossi."),
+        "pal0": ("Democrito", "Abdera. Diceva che la verità sta nel profondo."),
+        "pal1": ("Milone", "Crotone. Il lottatore fortissimo, vicino ai pitagorici."),
+        "pal2": ("Teofrasto", "Ereso. Scrisse un trattato sul fuoco."),
+        "pal3": ("Gorgia", "Lentini. Maestro della parola."),
+        "pal4": ("Euclide", "Alessandria. I suoi Elementi si aprono con le definizioni."),
+        "pal5": ("Anassimene", "Mileto. Per lui tutto nasce dall'aria."),
+        "baxBass": ("Senofane", "Colofone, poi in Magna Grecia. Per lui tutto viene dalla terra."),
+        "baxTreble": ("Iceta", "Siracusa. È la Terra che gira, non il cielo."),
+        "timColore": ("Empedocle", "Agrigento. Tutto nasce mescolando quattro elementi."),
+        "timAria": ("Diogene", "Apollonia. Anche per lui il principio è l'aria."),
+        "timScena": ("Agatarco", "Samo. Dipinse scene in prospettiva per il teatro."),
+        "tapeDrive": ("Eraclito", "Efeso. Tutto scorre, come il nastro.")]
 }
 
 /// Tasto con la lucina
@@ -647,7 +660,7 @@ final class FrontPanel: FlippedView {
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
     lazy var groupTips: [String] = groups.map { $0.toolTip ?? "" }
-    let keyAll = FrontKey("Demiurgo", tip: "")
+    let keyAll = FrontKey("Demiurgo", tip: ""), keyTir = FrontKey("Tiranno", tip: "")
     let keyScr = FrontKey("Schermi", tip: "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra")
     let scrL = ScreenView([.dist, .dyn, .freq, .wave, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
@@ -677,7 +690,8 @@ final class FrontPanel: FlippedView {
         var x: CGFloat = 58
         for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 5 }
         on(bar, keyA, 544, 648, 42, 41); on(bar, keyB, 590, 648, 42, 41); on(bar, keyOrig, 636, 648, 84, 41); on(bar, keyScr, 724, 648, 78, 41)
-        on(bar, keyAll, 822, 648, 104, 41); on(bar, keyOn, 946, 648, 96, 41)
+        on(bar, keyAll, 814, 648, 84, 41); on(bar, keyTir, 902, 648, 74, 41); on(bar, keyOn, 986, 648, 56, 41)
+        keyTir.lamp = Front.amber
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
         on(head, mini, 180, 34, 72, 64)
@@ -717,6 +731,7 @@ extension AppController {
         f.keyB.onClick = { [weak self] in self?.selectB(); self?.frontRefresh() }
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
         f.keyAll.onClick = { [weak self] in self?.demiurgoPressed() }
+        f.keyTir.onClick = { [weak self] in self?.tirannoPressed() }
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
@@ -761,7 +776,7 @@ extension AppController {
     }
     func namesShow() {
         let f = frontPanel
-        for k in f.groups + [f.keyOrig, f.keyAll] { k.needsDisplay = true }
+        for k in f.groups + [f.keyOrig, f.keyAll, f.keyTir] { k.needsDisplay = true }
         for (k, tip) in zip(f.groups, f.groupTips) { k.toolTip = tip + Antichi.tip(Antichi.keys[k.title]) }
         for k in f.knobs + colorePage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
         f.needsDisplay = true
@@ -916,7 +931,8 @@ extension AppController {
         // 0.26.3 a zero si dice chi se ne occupa
         if k.fixed && sup.on && t == x.off {
             let timbro = supSingle && sup.mode("Timbro") == .auto
-            if x.key == "timColore" && timbro { t = "lo fanno le Armoniche" }
+            if let z = demiZero(x.key) { t = z }
+            else if x.key == "timColore" && timbro { t = "lo fanno le Armoniche" }
             else if x.key == "timAria" && timbro { t = "la fanno i Filtri" }
             else if x.key.hasPrefix("pal") || x.key.hasPrefix("bax") {   // 0.28.1 prima diceva "tua" anche quando la teneva ferma lui
                 let who = x.key.hasPrefix("pal") ? "Palette" : "Analogico", m = sup.mode(who)
@@ -1047,7 +1063,7 @@ extension AppController {
             }
             if left > 0 && audio.running && !bypass { s = "decide fra \(left) s" }
         }
-        if demiurgo && sup.on && s == "Supervisore" { s = "Demiurgo" }
+        if demiurgo && sup.on && s == "Supervisore" { s = tiranno ? "Tiranno" : "Demiurgo" }
         if Antichi.on && s == "Supervisore" { s = "Timeo · Supervisore" }
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }

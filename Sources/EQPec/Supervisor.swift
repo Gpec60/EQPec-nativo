@@ -290,12 +290,12 @@ extension AppController {
     /// funzioni DSP che il Supervisore non accende mai: comprimono o cambiano il volume
     /// 0.21.0 un solo comando per compito: bassi, alti e presenza ai Filtri; armoniche al generatore e al nastro; attacchi all'Attacco; spazio alla Scena.
     /// I doppioni (Palette, Pultec, Baxandall, Colore, Aria e alcune funzioni DSP) il Supervisore li usa solo se li metti su «Acceso, dosa lui».
-    var supSingle: Bool { d.object(forKey: "supSingle") as? Bool ?? true }
+    var supSingle: Bool { demiurgo ? !tiranno : (d.object(forKey: "supSingle") as? Bool ?? true) }
     static let supDoubles: Set<String> = ["Calore", "Bassi", "Acuti", "Presenza", "Brillantezza", "Bassi+", "Respiro"]
     static let supNoDSP: Set<String> = ["Compressore", "Livello intelligente", "Loudness", "Anti-distorsione", "Punch", "EQ dinamico", "De-esser"]
 
     var sup: Supervisor { Supervisor.shared }
-    var supPaletteActive: Bool { sup.active("Palette") && !(supSingle && sup.mode("Palette") == .auto) }
+    var supPaletteActive: Bool { sup.active("Palette") && !(supSingle && !demiHas("Palette") && sup.mode("Palette") == .auto) }
     var supDSPActive: Bool { sup.active("DSP") }
 
     func supSetup() {
@@ -498,7 +498,7 @@ extension AppController {
         let mAna = sup.mode("Analogico")
         if mAna == .auto || mAna == .dose {
             var p2 = plan
-            let solo = supSingle && mAna == .auto   // 0.21.0 il tono lo correggono i Filtri
+            let solo = supSingle && !demiHas("Pultec") && mAna == .auto   // 0.21.0 il tono lo correggono i Filtri
             if solo { p2.pulLowBoost = 0; p2.pulLowAtten = 0; p2.pulHighBoost = 0; p2.baxBass = 0; p2.baxTreble = 0 }
             // 0.20.0 non solo il genere: anche il disco. Deciso nei primi 30 s, poi fermo; dosi piccole perche' correggono gia' Filtri e Palette
             if Date().timeIntervalSince(supDecidedAt) < 35 || supDisc == nil { supDisc = (r.dev["bass"] ?? 0, r.dev["air"] ?? 0) }
@@ -522,19 +522,20 @@ extension AppController {
             flag("timOn", mTim == .dose ? true : plan.timOn)
             let f = supDose["Timbro"] ?? 1   // 0.18.0 il giudizio puo' chiedere meno
             let one = supSingle && !dose   // 0.21.0 le armoniche le fa il generatore, l'aria i Filtri
-            ramp("timColore", dose ? 0.2 * f : one ? 0 : plan.colore * f, 0.1); ramp("timAria", dose ? 0.3 * f : one ? 0 : plan.aria * f, 0.1)
+            ramp("timColore", dose ? 0.2 * f : one && !demiColorTim ? 0 : plan.colore * f, 0.1); ramp("timAria", dose ? 0.3 * f : one && !demiAirTim ? 0 : plan.aria * f, 0.1)
             let sc = dose ? 0.8 : plan.scena
             // 0.18.2 Attacco solo dove il piano lo vuole; il giudizio puo' abbassarlo (e sotto la meta' lo spegne)
             let fa = supDose["Attacco"] ?? 1
             ramp("timScena", sc > 1 ? 1 + (sc - 1) * f : sc, 0.1); ramp("timAttacco", fa < 0.5 ? 0 : plan.attacco * fa, 0.05)
         }
         // 0.21.0 Palette: un doppione dei Filtri, torna piano a zero
-        if supSingle && sup.mode("Palette") == .auto { for i in 0..<6 { ramp("pal\(i)", 0, 0.5) } }
+        if !supPaletteActive && sup.mode("Palette") == .auto { for i in 0..<6 { ramp("pal\(i)", 0, 0.5) } }
         // Armoniche: per cambiare tipo prima scendono a zero
         let mHarm = sup.mode("Armoniche")
         if mHarm == .auto || mHarm == .dose {
             var type = plan.harmType, amt = plan.harmAmount, band = plan.harmBand
             if mHarm == .dose && type == 0 { type = 1; amt = 0.3; band = 0 }
+            if mHarm == .auto && supSingle && demiColorTim { type = 0 }   // 0.29.0 il colore lo fa il Timbro
             amt *= supDose["Armoniche"] ?? 1
             let curType = d.integer(forKey: "harmType")
             if curType != 0 && curType != type {
@@ -577,7 +578,7 @@ extension AppController {
         let ht = d.integer(forKey: "harmType")
         if ht > 0 { parts.append(String(format: "Armoniche %@ %.1f", ["", "pari", "dispari", "miste"][min(3, ht)], d.double(forKey: "harmAmount"))) }
         if d.bool(forKey: "tapeOn") { parts.append(String(format: "Nastro %@ %.1f", d.integer(forKey: "tapeSpeed") == 0 ? "15 ips" : "30 ips", d.double(forKey: "tapeDrive"))) }
-        if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? "Filtri: nessuno serve" : "Filtri: " + l.joined(separator: "; ")) }
+        if advAuto { let l = advActive.map { advFilterLine($0) }; parts.append(l.isEmpty ? (demiurgo && demiTone != "Filtri" ? "Tono: " + demiTone : "Filtri: nessuno serve") : "Filtri: " + l.joined(separator: "; ")) }
         if advDSP && !advOwned.isEmpty { parts.append("DSP: " + advOwned.sorted().joined(separator: ", ")) }
         let dyn = drIn > 0 ? String(format: " · dinamica: %@", lost >= 2.0 ? String(format: "scende %.1f dB", lost) : "intatta") : ""
         sup.status(hears: (supUncertain ? "Stima incerta → " : "Sento: ") + "\(Advisor.sceneNames[supScene]) (\(supHow))" + dyn,
