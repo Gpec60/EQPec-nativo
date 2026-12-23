@@ -2265,6 +2265,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if Presets.bandFreqs != bf {   // scala delle bande cambiata: etichette nuove
             Presets.bandFreqs = bf
             SlidersView.bandLabels = cur.dsp.barkOn ? bf.map { DSPData.freqLabel($0) } : SlidersView.isoLabels
+            applyParam()   // 0.36.2 i puntini grigi si ricalcolano sulle frequenze nuove
             sliders.needsDisplay = true
         }
         if dspPanel.setup != cur.dsp { dspPanel.setup = cur.dsp }
