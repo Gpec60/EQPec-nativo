@@ -179,7 +179,7 @@ extension AppController {
         loudAutoOff(); hpMute = false
         cur.dsp.allOff()                                  // le funzioni rimaste accese a mano: quelle che servono le riaccende lui
         // 0.40.4 subito al volume dell'originale (prima partiva piano e saliva in un minuto); se i picchi non ci stanno scende lui
-        cur.level = parLevel(cur) ?? min(cur.level, -2); pkAt0 = 0
+        cur.level = parLevel(cur) ?? min(cur.level, -2); pkAt0 = 0; levelHand = false
         d.set(cur.level, forKey: "userLevel")
         for s in Supervisor.scenarios { sup.setMode(s, .auto) }
         d.set(true, forKey: "filtAuto"); d.set(0, forKey: "genrePreset")
@@ -214,7 +214,7 @@ extension AppController {
         cur.dsp.allOff(); cur.advisor = []; cur.advFrom = ""
         loudAutoOff()
         DACPanel.shared.supSet(Self.saporiBase.merging(["timOn": false]) { $1 })
-        cur.level = parLevel(cur) ?? had.level
+        cur.level = parLevel(cur) ?? had.level; levelHand = false; pkAt0 = 0
         for s in Supervisor.scenarios { if let m = b["mode_" + s] as? Int, let v = SupMode(rawValue: m) { sup.setMode(s, v) } }
         if let f = b["filt"] as? Bool { d.set(f, forKey: "filtAuto") } else { d.removeObject(forKey: "filtAuto") }
         d.set(cur.level, forKey: "userLevel")

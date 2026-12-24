@@ -135,7 +135,7 @@ extension AppController {
     /// 0.41.0 col Demiurgo, o con «Volume giusto da solo», chi cambia cuffia o preset resta al volume dell'originale
     func parNow() {
         guard demiurgo || anaAuto, let l = parLevel(cur) else { return }
-        cur.level = l; d.set(l, forKey: "userLevel"); pkAt0 = 0
+        cur.level = l; d.set(l, forKey: "userLevel"); pkAt0 = 0; levelHand = false
     }
     /// 0.41.0 un'impostazione presa da fuori (preset, disco, uscita, memoria): sotto al Demiurgo valgono solo curva e cuffia
     func demiTidy(_ had: Setup) {
