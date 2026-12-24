@@ -380,6 +380,7 @@ extension AppController {
         var fmt = trackCodec
         if trackBits > 0 { fmt += (fmt.isEmpty ? "" : " · ") + "\(trackBits) bit" }
         if trackRate > 0 { fmt += (fmt.isEmpty ? "" : " · ") + Self.khzText(trackRate) }
+        if trackRate > 0 && !kbpsText().isEmpty { fmt += " · " + kbpsText() }
         var dr = "la misuro…"
         if drIn >= 0 {
             dr = String(format: "DR %.0f", drIn)

@@ -1857,6 +1857,40 @@ void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzf
     }
     if (f16) *f16 = nz ? (double)on16 / nz : 0; if (f24) *f24 = nz ? (double)on24 / nz : 0; if (nzfrac) *nzfrac = n ? (double)nz / n : 0;
 }
+// residuo di una predizione lineare di ordine 8, in bit per campione
+static double lossless_bits(const double *x, int n) {
+    const int P = 8;
+    double r[P + 1], a[P + 1] = {1}, t[P + 1];
+    for (int k = 0; k <= P; k++) { double s = 0; for (int i = k; i < n; i++) s += x[i] * x[i - k]; r[k] = s; }
+    if (r[0] < 1) return 0.3;
+    double e = r[0] * (1 + 1e-9);
+    for (int m = 1; m <= P && e > 0; m++) {
+        double s = r[m]; for (int j = 1; j < m; j++) s += a[j] * r[m - j];
+        const double k = -s / e;
+        for (int j = 1; j < m; j++) t[j] = a[j] + k * a[m - j];
+        for (int j = 1; j < m; j++) a[j] = t[j];
+        a[m] = k; e *= 1 - k * k;
+    }
+    double q = 0;
+    for (int i = P; i < n; i++) { double v = x[i]; for (int j = 1; j <= P; j++) v += a[j] * x[i - j]; q += std::fabs(std::floor(v + 0.5)); }
+    return std::log2(2 * 2.718281828 * (q / (n - P) + 0.35));
+}
+double eqc_lossless_kbps(const float *l, const float *r, int n, int bits, double fs) {
+    if (!l || !r || n < 4096 || bits < 8 || bits > 32) return 0;
+    const int raw = bits >= 24 ? 8 : 0;   // a 24 bit ALAC scrive gli 8 bit bassi cosi' come sono
+    const double sc = std::ldexp(1.0, bits - 1 - raw);
+    std::vector<double> L(4096), R(4096), S(4096), M(4096);
+    double tot = 0, pk = 0; int nb = 0;
+    for (int o = 0; o + 4096 <= n; o += 4096, nb++) {
+        for (int i = 0; i < 4096; i++) {
+            L[i] = std::floor(l[o + i] * sc); R[i] = std::floor(r[o + i] * sc); S[i] = L[i] - R[i]; M[i] = 0.5 * (L[i] + R[i]);
+            pk = std::fmax(pk, std::fmax(std::fabs(L[i]), std::fabs(R[i])));
+        }
+        const double b = lossless_bits(L.data(), 4096), c = lossless_bits(R.data(), 4096), d = lossless_bits(S.data(), 4096), e = lossless_bits(M.data(), 4096);
+        tot += 2 * raw + std::fmin(2.0 * (bits - raw), std::fmin(b + c, std::fmin(d + std::fmin(b, c), d + e)));
+    }
+    return pk < 1 ? 0 : tot / nb * fs / 1000;
+}
 int eqc_estimate_input(const float *x, int n, double fs, double *hf_db) {
     if (hf_db) *hf_db = -200;
     if (!x || n < 1024) return -1;

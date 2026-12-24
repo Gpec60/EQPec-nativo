@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.4"
+let appVersion = "0.36.5"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -85,9 +85,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let e = err { Log.write("Musica: \(c) non riuscito \(e)"); flash("Musica non risponde: serve il permesso Automazione (Preferenze di Sistema › Sicurezza e Privacy › Privacy › Automazione)") }
         genreTicks = 0   // il titolo si aggiorna subito
     }
-    @objc func musicPrev() { musicCommand("previous track") }
-    @objc func musicPlayPause() { musicCommand("playpause") }
-    @objc func musicNext() { musicCommand("next track") }
+    @objc func musicPrev() { if nowPlaying.isEmpty && other.active { other.send(5); genreTicks = 0 } else { musicCommand("previous track") } }
+    @objc func musicPlayPause() { if nowPlaying.isEmpty && other.active { other.send(2); genreTicks = 0 } else { musicCommand("playpause") } }
+    @objc func musicNext() { if nowPlaying.isEmpty && other.active { other.send(4); genreTicks = 0 } else { musicCommand("next track") } }
     /// 0.18.1 dal primo brano del disco scelto in Musica (o di quello che suona)
     @objc func musicAlbumStart() {
         let src = """
@@ -139,6 +139,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Log.write("frequenza: \(Self.rateChoices[rateMode])")
         if powered { startAudio() }
     }
+    /// "256 kbps" se si sa, "circa 850 kbps" se e' la media stimata del Lossless
+    func kbpsText() -> String {
+        if trackKbps > 0 { return String(format: "%.0f kbps", trackKbps) }
+        guard trackCodec == "ALAC", kbpsN >= 5 else { return "" }
+        return String(format: "circa %.0f kbps", (kbpsSum / kbpsN / 50).rounded() * 50)
+    }
+    /// 0.36.5 il Lossless non ha un bitrate fisso e Musica non lo dice: si calcola quanto occuperebbe la musica che entra, e si fa la media del brano
+    func tickKbps() {
+        guard trackCodec == "ALAC", trackBits >= 16, trackKbps <= 0, trackRate > 0, audio.running, !nowPlaying.isEmpty else { return }
+        let st = audio.recentStereo(8192)
+        let k = eqc_lossless_kbps(st.inL, st.inR, 8192, Int32(trackBits), trackRate)
+        if k > 0 { kbpsSum += k; kbpsN += 1 }
+    }
     /// testo per la barra in basso: "brano 96 kHz → uscita 96 kHz · 24 bit"
     func rateText() -> (String, String) {
         let o = Self.khzText(audio.sampleRate)
@@ -154,7 +167,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if trackBits > 0 { inB = " · \(trackBits) bit" }   // 0.13.6 dal registro di Musica: il formato vero del brano
         let hi = inHF > -70 && trackBits == 0 ? " · alta risoluzione" : ""
         let src = trackRate > 0 ? "brano " + (trackCodec.isEmpty ? "" : trackCodec + " ") + Self.khzText(trackRate) : "ingresso \(o)"
-        let text = "\(src)\(inB)\(hi) → \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
+        let kb = trackRate > 0 ? kbpsText() : ""
+        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
@@ -215,6 +229,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // 0.13.6 formato del brano: AppleScript (file locali) o registro di Musica (anche streaming Lossless)
     let musicFmt = MusicFormat()
     var asRate = 0.0, trackStart = Date(), trackBits = 0, trackCodec = "", trackFromLog = false
+    var asKbps = 0.0, trackKbps = 0.0, kbpsSum = 0.0, kbpsN = 0.0   // 0.36.5 bitrate: dichiarato, o media stimata per il Lossless
+    let other = OtherPlayer()
     var musicFailLogged = false
     func updateTrackFormat() {
         if !musicFmt.failed.isEmpty && !musicFailLogged { musicFailLogged = true; Log.write("registro di Musica non leggibile: \(musicFmt.failed)") }
@@ -224,7 +240,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if abs(i.rate - r) < 1 { b = i.bits; c = MusicFormat.codecName(i.codec) + (i.lossless && !["ALAC", "FLAC"].contains(MusicFormat.codecName(i.codec)) ? " lossless" : "") }
         }
         if nowPlaying.isEmpty { r = 0 }
+        if c != trackCodec || b != trackBits { kbpsSum = 0; kbpsN = 0 }
         trackBits = b; trackCodec = c; trackFromLog = fromLog
+        let raw = nowPlaying.isEmpty ? "" : (musicFmt.info(trackStart: trackStart)?.codec ?? "")
+        trackKbps = nowPlaying.isEmpty ? 0 : asKbps > 0 ? asKbps : c == "AAC" && raw == "qaac" ? 256 : 0   // lo streaming AAC di Apple Music e' a 256
         if r != trackRate { trackRate = r; if r > 0 { Log.write("brano a \(r) Hz" + (b > 0 ? ", \(b) bit" : "") + (c.isEmpty ? "" : " \(c)") + (fromLog ? " (dal registro di Musica)" : "")) }; nativeCheck() }
     }
     var slNote = ""
@@ -323,13 +342,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     try
                         set sr to sample rate of t
                     end try
+                    set br to 0
+                    try
+                        set br to bit rate of t
+                    end try
                     set pp to 0
                     set du to 0
                     try
                         set pp to ((player position) * 1000 as integer)
                         set du to ((duration of t) as integer)
                     end try
-                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text) & tab & (pp as text) & tab & (du as text)
+                    return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text) & tab & (pp as text) & tab & (du as text) & tab & (br as text)
                 end if
             end tell
         end if
@@ -2338,10 +2361,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let pr = r.components(separatedBy: "\t")
             let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             asRate = sr
+            asKbps = (!musicErr && pr.count >= 8) ? (Double(pr[7].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
             trackPos = (!musicErr && pr.count >= 7) ? (Int(pr[5].trimmingCharacters(in: .whitespaces)) ?? 0) : 0   // millesimi
             songClock(Double(trackPos) / 1000)
             trackLen = (!musicErr && pr.count >= 7) ? (Int(pr[6].trimmingCharacters(in: .whitespaces)) ?? 0) : 0
-            if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); drBlocks = []; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
+            if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); drBlocks = []; kbpsSum = 0; kbpsN = 0; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
+            if nowPlaying.isEmpty {   // 0.36.5 niente da Musica: guardo se suona un altro programma
+                other.poll()
+                if other.active { songClock(other.position); trackLen = Int(other.length) }
+            }
             updateTrackFormat()
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
             if cur.dsp.followOn {
@@ -3487,6 +3515,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tickLoudness()   // 0.16.3
         tickInputTrim()  // 0.16.3
         tickAlbumMemory() // 0.16.3
+        if tickCount2 % 4 == 0 { tickKbps() }
         if tickCount2 % 2 == 0 { DACPanel.shared.source(trackBits: trackBits, inBits: inBits, rate: audio.sampleRate) }   // 0.14.0
         if tickCount2 % 2 == 0 && audio.running && !bypass {   // ogni secondo: bit del segnale in ingresso (maggioranza degli ultimi 5)
             var hf = -200.0

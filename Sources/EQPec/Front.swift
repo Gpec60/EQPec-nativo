@@ -792,7 +792,7 @@ extension AppController {
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
         f.kPlay.onClick = { [weak self] in self?.musicPlayPause() }
         f.kNext.onClick = { [weak self] in self?.musicNext() }
-        f.track.onSeek = { [weak self] s in self?.posClock = Double(s); self?.posAt = Date(); self?.musicCommand("set player position to \(s)") }
+        f.track.onSeek = { [weak self] s in if self?.nowPlaying.isEmpty ?? true { return }; self?.posClock = Double(s); self?.posAt = Date(); self?.musicCommand("set player position to \(s)") }
         host.addSubview(f); host.addSubview(f.head); host.addSubview(f.bar)
         for (i, k) in f.groups.enumerated() { k.onClick = { [weak self] in self?.openGroup(i) } }
         needleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.needleTick() }
@@ -1095,7 +1095,7 @@ extension AppController {
     }
     func frontFast(_ pk: [Float]) {
         let f = frontPanel
-        f.track.pos = nowPlaying.isEmpty ? 0 : min(Double(max(0, trackLen)), posClock + Date().timeIntervalSince(posAt))
+        f.track.pos = nowPlaying.isEmpty ? (other.active ? other.position : 0) : min(Double(max(0, trackLen)), posClock + Date().timeIntervalSince(posAt))
         screensFast(pk)
         if !colorePage.isHidden && colorePage.curve.spectrum != spec { colorePage.curve.spectrum = spec }
         guard !f.isHidden else { return }
@@ -1114,8 +1114,13 @@ extension AppController {
         let denied = musicErr && musicErrCode == -1743
         if nowPlaying.isEmpty {
             let sound = audio.running && outPeakHold > 0.003   // suona qualcosa che non viene da Musica: un video, il browser
+            if other.active {   // 0.36.5
+                let who: [String] = [other.app, other.album, other.artist].filter { !$0.isEmpty }
+                t1 = other.title; t2 = who.joined(separator: "  ·  ")
+            } else {
             t1 = sound ? "Audio del Mac" : "Nessun brano"
             t2 = denied ? "Per vedere i titoli di Musica serve il permesso Automazione: clicca qui" : (sound ? "un video, il browser o un'altra app" : "")
+            }
         }
         f.track.title = t1; f.track.artist = t2; f.track.len = trackLen
         f.track.onText = nil
@@ -1124,7 +1129,7 @@ extension AppController {
                 if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") { NSWorkspace.shared.open(u) }
             }
         }
-        f.kPlay.playing = !nowPlaying.isEmpty
+        f.kPlay.playing = !nowPlaying.isEmpty || (other.active && other.playing)
         let gi = tabGroups.firstIndex { g in g.pages.contains { $0.1 == curTab } } ?? 0
         for (i, k) in f.groups.enumerated() { k.on = i == gi }
         f.keyA.on = active == 0; f.keyB.on = active == 1; f.keyOrig.on = bypass

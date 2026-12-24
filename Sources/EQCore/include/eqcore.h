@@ -179,6 +179,8 @@ int eqc_estimate_input(const float *x, int n, double fs, double *hf_db);
 void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzfrac);
 int eqc_pick_format(int n, const int *bits, const int *is_float, const double *rmin, const double *rmax, const int *channels,
                     double rate, int channels_wanted);
+// 0.36.5 bitrate stimato (kbps) di questo tratto se fosse compresso senza perdita (tipo ALAC); 0 in silenzio
+double eqc_lossless_kbps(const float *l, const float *r, int n, int bits, double fs);
 // Risposta (dB) della curva attuale alle frequenze date: per il grafico.
 void eqc_response(eqc_engine *e, const double *freqs, double *out_db, int n);
 // Picco piu' alto della curva (dB): per suggerire il Livello.

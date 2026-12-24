@@ -13,8 +13,8 @@ final class MusicFormat {
     var onChange: (() -> Void)?
     private var proc: Process?
     private var partial = Info(), partialAt = Date.distantPast
-    private var buf = ""
-    static let predicate = "process == \"Music\" AND category == \"ampplay\""
+    private var buf = "", waiting = 0
+    static let predicate = "process == \"Music\" AND (category == \"ampplay\" OR eventMessage CONTAINS \"subaq_buildCAAudioQueue\" OR eventMessage CONTAINS \"ACAppleLosslessDecoder\")"
 
     static func value(_ s: String, _ key: String, _ end: String) -> String? {
         guard let r = s.range(of: key) else { return nil }
@@ -25,6 +25,20 @@ final class MusicFormat {
     }
     /// legge una riga; ritorna un formato completo quando trova la frequenza
     func feed(_ line: String, at now: Date) -> Info? {
+        // 0.36.5 macOS 11 non scrive le righe «ampplay»: il formato si legge dal decodificatore Lossless e dalla coda audio
+        if line.contains("ACAppleLosslessDecoder") {
+            guard line.contains("Input format:"), let r = Self.value(line, "ch,", " Hz").flatMap({ Double($0) }), r >= 8000, r <= 768000 else { return nil }
+            var i = Info(); i.rate = r; i.codec = "alac"; i.lossless = true; i.at = now
+            i.bits = Self.value(line, "from ", "-bit source").flatMap({ Int($0) }) ?? 0
+            return i
+        }
+        if line.contains("subaq_buildCAAudioQueue") {
+            guard line.contains("Created new AudioQueue"), let c = Self.value(line, "for format '", "'"),
+                  let r = Self.value(line, "sampleRate:", " ").flatMap({ Double($0) }), r >= 8000, r <= 768000 else { return nil }
+            if Self.codecName(c) == "ALAC" { return nil }   // lo dice meglio il decodificatore, con i bit
+            var i = Info(); i.rate = r; i.codec = c; i.at = now
+            return i
+        }
         if now.timeIntervalSince(partialAt) > 2 { partial = Info() }   // pezzi di un brano precedente: si buttano
         var touched = false
         if let c = Self.value(line, "sdFormatID = ", ",") ?? Self.value(line, "asbdFormatID = ", ",") { partial.codec = c; touched = true }
@@ -38,12 +52,16 @@ final class MusicFormat {
         return i
     }
     private func add(_ i: Info) {
+        // Musica parte in AAC e mezzo secondo dopo passa al Lossless: l'AAC di passaggio non conta
+        if i.lossless, let l = history.last, Self.codecName(l.codec) == "AAC", i.at.timeIntervalSince(l.at) < 3 { history.removeLast() }
         if let l = history.last, l.rate == i.rate, l.bits == i.bits, l.codec == i.codec, i.at.timeIntervalSince(l.at) < 2 { return }
         history.append(i); if history.count > 8 { history.removeFirst() }
     }
     /// il formato del brano partito a `start`: l'ultimo annunciato prima di start + 5 s (quello annunciato dopo e' il brano seguente)
     func info(trackStart start: Date) -> Info? {
-        history.last { $0.at <= start.addingTimeInterval(5) }
+        let base = history.last { $0.at <= start.addingTimeInterval(5) }
+        if let b = base, b.lossless { return b }   // con la rete lenta il Lossless arriva anche dopo: nel primo minuto e mezzo vale
+        return history.first { $0.lossless && $0.at > start.addingTimeInterval(5) && $0.at <= start.addingTimeInterval(90) } ?? base
     }
     func start() {
         guard !started else { return }
@@ -86,7 +104,15 @@ final class MusicFormat {
         buf += s
         while let r = buf.range(of: "\n") {
             let line = String(buf[..<r.lowerBound]); buf.removeSubrange(..<r.upperBound)
-            if let i = feed(line, at: Date()) { add(i); onChange?() }
+            guard let i = feed(line, at: Date()) else { continue }
+            if Self.codecName(i.codec) == "AAC" {   // si aspetta: se arriva il Lossless, l'uscita non cambia frequenza due volte
+                waiting += 1
+                let k = waiting
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    guard let self = self, k == self.waiting else { return }
+                    self.add(i); self.onChange?()
+                }
+            } else { waiting += 1; add(i); onChange?() }
         }
         if buf.count > 20000 { buf = "" }
     }
