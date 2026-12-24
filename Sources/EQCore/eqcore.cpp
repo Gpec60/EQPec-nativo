@@ -173,6 +173,36 @@ double mag_db(const Coef &c, double fs, double f) {
 
 }  // namespace
 
+// 0.40.5 il picco piu' alto fra un campione e l'altro: 7 filtri da kOsT coefficienti
+#if defined(__x86_64__)
+__attribute__((target("avx"))) static double os_peak_avx(const double *c, const double *h) {
+    double tp = 0;
+    for (int ph = 1; ph < kOsF; ph++, c += kOsT) {
+        __m256d a = _mm256_setzero_pd(), b = a, d = a;
+        for (int j = 0; j < kOsT; j += 12) {
+            a = _mm256_add_pd(a, _mm256_mul_pd(_mm256_loadu_pd(c + j), _mm256_loadu_pd(h + j)));
+            b = _mm256_add_pd(b, _mm256_mul_pd(_mm256_loadu_pd(c + j + 4), _mm256_loadu_pd(h + j + 4)));
+            d = _mm256_add_pd(d, _mm256_mul_pd(_mm256_loadu_pd(c + j + 8), _mm256_loadu_pd(h + j + 8)));
+        }
+        double t[4]; _mm256_storeu_pd(t, _mm256_add_pd(_mm256_add_pd(a, b), d));
+        tp = std::fmax(tp, std::fabs(t[0] + t[1] + t[2] + t[3]));
+    }
+    return tp;
+}
+#endif
+static inline double os_peak(const double *c, const double *h) {
+#if defined(__x86_64__)
+    if (eqdac::has_avx()) return os_peak_avx(c, h);
+#endif
+    double tp = 0;
+    for (int ph = 1; ph < kOsF; ph++, c += kOsT) {
+        double a = 0, b = 0, d = 0, f = 0;
+        for (int j = 0; j < kOsT; j += 4) { a += c[j] * h[j]; b += c[j + 1] * h[j + 1]; d += c[j + 2] * h[j + 2]; f += c[j + 3] * h[j + 3]; }
+        tp = std::fmax(tp, std::fabs(a + b + d + f));
+    }
+    return tp;
+}
+
 struct eqc_engine {
     // stato dell'interfaccia (solo thread interfaccia)
     double fs;
@@ -250,7 +280,7 @@ struct eqc_engine {
     double linDry[kLinDly][2]; int linDpos;
     double dynSc[4][2][2], dynZ[4][2][2], dynEnv[4], dynGdb[4]; Coef dynC[4]; std::atomic<float> dynMin;
     double alBuf[kAlN][2]; int alPos, alXf, alFromN0[2]; double alFrom[2][kAlT];
-    double osH[kOsF][kOsT], osHist[2][kOsT]; double boxR[kLA], boxSum; int boxPos;
+    double osH[kOsF][kOsT], osHist[2][2 * kOsT]; int osPos, osQuiet[2], needQuiet; double osL1, osCeil; double boxR[kLA], boxSum; int boxPos;
     double lcZ[2][2][2][2], lcPre, lcPost, lcG, lcDbNow, lcSsPre, lcSsPost; int lcN; std::atomic<float> lcDb;
     unsigned rng; double dErr[2][3];
     double headroom;   // dB, <= 0
@@ -647,7 +677,8 @@ eqc_engine *eqc_create(double fs) {
             double w = i0(beta * std::sqrt(std::fmax(0, 1 - r * r))) / i0(beta);
             e->osH[n % kOsF][n / kOsF] = sn * w;
         }
-        for (int ph = 0; ph < kOsF; ph++) { double sum = 0; for (int j = 0; j < kOsT; j++) sum += e->osH[ph][j]; for (int j = 0; j < kOsT; j++) e->osH[ph][j] /= sum; }
+        for (int ph = 0; ph < kOsF; ph++) { double sum = 0; for (int j = 0; j < kOsT; j++) sum += e->osH[ph][j]; for (int j = 0; j < kOsT; j++) e->osH[ph][j] /= sum;
+            double l1 = 0; for (int j = 0; j < kOsT; j++) l1 += std::fabs(e->osH[ph][j]); e->osL1 = std::fmax(e->osL1, l1); }
         std::memset(e->osHist, 0, sizeof(e->osHist));
     }
     for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1; e->boxPos = 0;
@@ -1045,7 +1076,7 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (e->mix < mixTarget) e->mix = std::fmin(mixTarget, e->mix + mixStep);
         else if (e->mix > mixTarget) e->mix = std::fmax(mixTarget, e->mix - mixStep);
         e->gainNow += (p.gain - e->gainNow) * gainCoef;
-        const double wet = 0.5 - 0.5 * std::cos(M_PI * e->mix);  // dissolvenza morbida
+        const double wet = e->mix >= 1 ? 1 : e->mix <= 0 ? 0 : 0.5 - 0.5 * std::cos(M_PI * e->mix);  // dissolvenza morbida
 
         double xs[2], dry[2];
         for (int ch = 0; ch < 2; ch++) {   // ingresso non valido o assurdo (oltre +12 dB sopra il fondo scala): non deve rompere i filtri
@@ -1456,23 +1487,24 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (lt == EQC_LIM_TRUEPEAK || lt >= EQC_LIM_SLOW) {
             // stima del picco vero (anche fra un campione e l'altro) e anticipo di kLA campioni
             double tp = 0;
+            if (ceil != e->osCeil) { e->osCeil = ceil; e->osQuiet[0] = e->osQuiet[1] = 0; }
+            e->osPos = e->osPos == 0 ? kOsT - 1 : e->osPos - 1;
             for (int ch = 0; ch < 2; ch++) {   // sovracampionamento x8 (interpolatore a 192 coefficienti): picchi fra i campioni
-                double *h = e->osHist[ch];
-                for (int j = kOsT - 1; j > 0; j--) h[j] = h[j - 1];
-                h[0] = xs[ch];
-                tp = std::fmax(tp, std::fabs(xs[ch]));
-                for (int ph = 1; ph < kOsF; ph++) {
-                    double v = 0; const double *c = e->osH[ph];
-                    for (int j = 0; j < kOsT; j++) v += c[j] * h[j];
-                    tp = std::fmax(tp, std::fabs(v));
-                }
+                const double ax = std::fabs(xs[ch]);
+                e->osHist[ch][e->osPos] = e->osHist[ch][e->osPos + kOsT] = xs[ch];   // finestra sempre contigua, dal piu' nuovo
+                tp = std::fmax(tp, ax);
+                // 0.40.5 se gli ultimi campioni sono bassi, nessun picco fra loro puo' arrivare alla soglia: si salta (stesso risultato)
+                if (ax * e->osL1 > ceil) e->osQuiet[ch] = 0; else if (e->osQuiet[ch] < kOsT) e->osQuiet[ch]++;
+                if (e->osQuiet[ch] >= kOsT) continue;
+                tp = std::fmax(tp, os_peak(e->osH[1], e->osHist[ch] + e->osPos));
             }
             e->need[e->lpos] = tp > ceil ? ceil / tp : 1.0;
             // minimo sugli ultimi H campioni, poi media mobile di H: il guadagno scende con una rampa liscia
             // e arriva al valore chiesto esattamente quando il picco esce (H = anticipo - ritardo della stima)
             const int H = kLA - kOsT / 2 + 1;   // ritardo della stima: kOsT/2 campioni
             double mn = 1.0;
-            for (int k = 0; k < H; k++) { int i = e->lpos - k; if (i < 0) i += kLA; mn = std::fmin(mn, e->need[i]); }
+            if (e->need[e->lpos] < 1.0) e->needQuiet = 0; else if (e->needQuiet < H) e->needQuiet++;
+            if (e->needQuiet < H) for (int k = 0; k < H; k++) { int i = e->lpos - k; if (i < 0) i += kLA; mn = std::fmin(mn, e->need[i]); }
             int bp = e->boxPos;
             e->boxSum += mn - e->boxR[bp]; e->boxR[bp] = mn;
             e->boxPos = bp + 1 >= H ? 0 : bp + 1;

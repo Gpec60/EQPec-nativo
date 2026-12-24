@@ -10,7 +10,7 @@
 #include <vector>
 #include <complex>
 #if defined(__x86_64__)
-#include <xmmintrin.h>
+#include <immintrin.h>
 #elif defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -71,7 +71,6 @@ inline float dot(const float *a, const float *b, int n) {
 }
 
 #if defined(__x86_64__)
-#include <immintrin.h>
 __attribute__((target("avx"))) inline float dot_avx(const float *a, const float *b, int n) {
     int i = 0;
     __m256 s0 = _mm256_setzero_ps(), s1 = _mm256_setzero_ps(), s2 = _mm256_setzero_ps(), s3 = _mm256_setzero_ps();
@@ -128,6 +127,12 @@ inline double bessel0(double x) { double s = 1, t = 1; for (int k = 1; k < 40; k
 struct Rng {
     unsigned long long s;
     double uni() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (double)(s >> 11) * (1.0 / 9007199254740992.0); }
+    // 0.40.5 quasi gaussiano e molto piu' leggero: somma di quattro numeri a caso presi da un'estrazione sola (media 0, varianza 1)
+    double gaussFast() {
+        s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+        const int t = (int)(s >> 48) + (int)((s >> 32) & 65535) + (int)((s >> 16) & 65535) + (int)(s & 65535);
+        return (t * (1.0 / 65536.0) - 2.0) * 1.7320508075688772;
+    }
     double gauss() { double u = uni(), v = uni(); return std::sqrt(-2 * std::log(u + 1e-300)) * std::cos(2 * M_PI * v); }
 };
 
@@ -365,6 +370,8 @@ struct Dac {
         st.wDir += std::max(-step, std::min(step, tDir - st.wDir));
         st.wDif += std::max(-step, std::min(step, tDif - st.wDif));
         const int uw = st.ui, lw = st.li;
+        const bool jit = c.jitR > 0 || c.jitP > 0;
+        const double js = jit ? std::sin(st.jPh) : 0, jc = jit ? std::cos(st.jPh) : 0;   // dentro un campione la fase cambia pochissimo
         for (int ch = 0; ch < 2; ch++) {
             double in = std::isfinite(xs[ch]) ? std::max(-1.0, std::min(1.0, xs[ch])) : 0.0;
             st.upH[ch][uw] = st.upH[ch][uw + kRingUp] = (float)in;
@@ -414,7 +421,7 @@ struct Dac {
                 double av = (a / c.top - 0.5) * 2.0 / kHr;
                 if (c.jitR > 0 || c.jitP > 0) {   // 0.18.0 l'orologio campiona un po' prima o dopo: errore = ritardo x pendenza
                     const double slope = (av - st.jPrev[ch]) * c.fo;
-                    const double dt = c.jitR * st.rng.gauss() + c.jitP * std::sin(st.jPh + c.jitW * p);
+                    const double dt = c.jitR * st.rng.gaussFast() + c.jitP * (js + jc * c.jitW * p);
                     st.jPrev[ch] = av;
                     av += std::max(-0.01, std::min(0.01, dt * slope));
                 }
@@ -446,7 +453,7 @@ struct Dac {
         st.ui = (uw + 1) & (kRingUp - 1);
         st.li = (lw + 1) & (kRingUp - 1);
         st.di = (st.di + osr) & (kRingDn - 1);
-        st.jPh = std::fmod(st.jPh + c.jitW * osr, 2 * M_PI);
+        st.jPh += c.jitW * osr; if (st.jPh > 2 * M_PI) st.jPh -= 2 * M_PI;
     }
 };
 
