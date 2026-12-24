@@ -199,3 +199,92 @@ extension AppController {
         return it
     }
 }
+
+/// 0.39.1 si dice a parole com'e' il suono, e le bande si spostano di poco
+final class TellWindow: NSObject {
+    static let shared = TellWindow()
+    private var win: NSPanel?
+    private var boxes: [ActionBox] = []
+    let note = NSTextField(wrappingLabelWithString: "")
+    var onTell: ((Int) -> Void)?
+    static let words = ["Squillante", "Cupo", "Troppi bassi", "Pochi bassi", "Voci lontane", "Voci addosso"]
+    func show() {
+        if win == nil { build() }
+        win?.makeKeyAndOrderFront(nil)
+    }
+    private func build() {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 262), styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        p.title = "Dillo al Demiurgo"
+        p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.isFloatingPanel = true
+        p.appearance = NSAppearance(named: .darkAqua); p.backgroundColor = Theme.bg
+        let v = FlippedView(frame: NSRect(x: 0, y: 0, width: 340, height: 262)); p.contentView = v
+        let t = label("Com'è il suono adesso?", 13, Theme.ink); t.frame = NSRect(x: 16, y: 12, width: 308, height: 20); v.addSubview(t)
+        func key(_ title: String, _ k: Int, _ r: NSRect) {
+            let b = NSButton(title: title, target: nil, action: nil); b.bezelStyle = .rounded; b.frame = r
+            let box = ActionBox { [weak self] _ in self?.onTell?(k) }
+            boxes.append(box); b.target = box; b.action = #selector(ActionBox.fire(_:))
+            v.addSubview(b)
+        }
+        for (i, w) in Self.words.enumerated() {
+            let col = CGFloat(i % 2), row = CGFloat(i / 2)
+            key(w, i, NSRect(x: 12 + col * 158, y: 40 + row * 36, width: 156, height: 30))
+        }
+        key("Va bene così", 6, NSRect(x: 12, y: 152, width: 314, height: 32))
+        note.font = Theme.font(11, .regular); note.textColor = Theme.dim
+        note.frame = NSRect(x: 16, y: 192, width: 308, height: 60); v.addSubview(note)
+        p.center(); win = p
+    }
+}
+
+extension AppController {
+    @objc func tellOpen() {
+        let w = TellWindow.shared
+        w.onTell = { [weak self] k in self?.tell(k) }
+        w.note.stringValue = "Ogni tasto sposta il suono di poco. Premi, ascolta mezzo minuto, e se serve premi ancora. Per tornare indietro premi il contrario."
+        w.show()
+    }
+    func tell(_ k: Int) {
+        let w = TellWindow.shared
+        guard powered, !bypass, !gara.on else { w.note.stringValue = "Prima accendi EQPec, spegni Parmenide e finisci la gara."; return }
+        if k < 6 {
+            // centro (Hz), dB, da che parte continua: -1 in giu', 1 in su, 0 da nessuna
+            let plan: [(Double, Double, Int)] = [(5000, -1.5, 1), (5000, 1.5, 1), (160, -1.5, -1), (160, 1.5, -1), (2200, 1.5, 0), (2200, -1.5, 0)]
+            let (f0, db, side) = plan[k]
+            pushUndo()
+            let old = cur
+            var g = cur.gains
+            for i in 0..<31 {
+                let x: Double = log2(Presets.bandFreqs[i] / f0)
+                let inside: Bool = side == 0 ? abs(x) < 0.35 : x * Double(side) > 0
+                let edge: Double = side == 0 ? abs(x) - 0.35 : -x * Double(side)
+                let s: Double = inside ? 1 : max(0, 1 - edge)          // sfuma in un'ottava
+                g[i] = max(-12, min(12, ((g[i] + db * s) * 10).rounded() / 10))
+            }
+            if g == old.gains { w.note.stringValue = "Qui le bande sono già al massimo."; return }
+            taste.ramp += 1                                             // se stavo passando a un'altra curva, mi fermo
+            cur.gains = g
+            if garaSpec.reduce(0, +) > 0 {
+                let dl: Double = garaLoud(old) - garaLoud(cur)
+                cur.level = max(-24, min(12, cur.level + max(-3, min(3, dl))))
+                d.set(cur.level, forKey: "userLevel")
+            }
+            pkAt0 = 0
+            applySetup(); refreshCurve(); saveState()
+        }
+        let said: String = k < 6 ? TellWindow.words[k] : "Va bene così"
+        diaryEvent("«" + said + "»", who: "Tu")
+        w.note.stringValue = said + (k < 6 ? ": fatto. " : ". ") + tasteSay()
+    }
+    /// lo segna subito; ritorna cosa ha fatto, in parole
+    private func tasteSay() -> String {
+        guard demiurgo, tasteOn else { return "Il Demiurgo è spento, quindi non lo imparo." }
+        guard supScene >= 0, !supUncertain, audio.running else { return "Non so ancora che genere è: fra un po' premi «Va bene così» e lo imparo." }
+        let hp = tasteHP
+        if taste.hp != hp || taste.scene != supScene || taste.track != nowPlaying {
+            taste.hp = hp; taste.scene = supScene; taste.track = nowPlaying; taste.since = Date()
+        }
+        taste.seen = cur.gains; taste.seenAt = Date()
+        tasteVote(soft: false)
+        return "Imparato per " + Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, supScene))] + "."
+    }
+}

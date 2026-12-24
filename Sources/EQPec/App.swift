@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.39.0"
+let appVersion = "0.39.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3874,6 +3874,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         au.addItem(withTitle: "Epidauro: ascolta in un luogo…", action: #selector(roomOpen), keyEquivalent: "").target = self   // 0.38.0
         do {   // 0.39.0
+            au.addItem(withTitle: "Dillo al Demiurgo: com'è il suono?", action: #selector(tellOpen), keyEquivalent: "").target = self   // 0.39.1
             au.addItem(pariMenu())
             let tf = au.addItem(withTitle: "Tiranno a dose piena", action: #selector(toggleTirFull(_:)), keyEquivalent: "")
             tf.target = self; tf.state = tirFull ? .on : .off
