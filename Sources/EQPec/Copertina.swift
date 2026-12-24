@@ -53,7 +53,7 @@ extension AppController {
     }
     private func coverFromMusic() -> NSImage? {
         var err: NSDictionary?
-        let s = "tell application \"Music\"\ntry\nreturn raw data of artwork 1 of current track\nend try\nend tell\nreturn \"\""
+        let s = "with timeout of 3 seconds\ntell application \"Music\"\ntry\nreturn raw data of artwork 1 of current track\nend try\nend tell\nend timeout\nreturn \"\""
         guard let r = NSAppleScript(source: s)?.executeAndReturnError(&err), err == nil, r.data.count > 500 else { return nil }
         return NSImage(data: r.data)
     }

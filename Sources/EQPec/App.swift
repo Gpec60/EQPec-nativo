@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.43.0"
+let appVersion = "0.43.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -103,7 +103,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // 0.13.1 comandi dell'app Musica
     func musicCommand(_ c: String) {
         var err: NSDictionary?
-        NSAppleScript(source: "tell application \"Music\" to \(c)")?.executeAndReturnError(&err)
+        NSAppleScript(source: "with timeout of 4 seconds\ntell application \"Music\" to \(c)\nend timeout")?.executeAndReturnError(&err)
         if let e = err { Log.write("Musica: \(c) non riuscito \(e)"); flash("Musica non risponde: serve il permesso Automazione (Preferenze di Sistema › Sicurezza e Privacy › Privacy › Automazione)") }
         genreTicks = 0   // il titolo si aggiorna subito
     }
@@ -325,6 +325,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var taste = TasteState()   // 0.39.0
     var cover = CoverState()   // 0.42.0
     var skyPaused = false      // 0.43.0
+    var lastMusic = ""         // 0.43.1
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
     var drops: [(at: Date, why: String)] = []
     var lastSkips: UInt = 0
@@ -398,6 +399,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Brano in riproduzione in Musica: "titolo, artista, genere" separati da tabulazioni (vuoto se Musica e' chiusa o ferma).
     lazy var musicScript = NSAppleScript(source: """
         if application "Music" is running then
+            with timeout of 2 seconds
             tell application "Music"
                 if player state is playing then
                     set t to current track
@@ -418,6 +420,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     return (name of t) & tab & (artist of t) & tab & (genre of t) & tab & (album of t) & tab & (sr as text) & tab & (pp as text) & tab & (du as text) & tab & (br as text)
                 end if
             end tell
+            end timeout
         end if
         return ""
         """)
@@ -2450,7 +2453,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         genreTicks += 1
         if genreTicks % 2 == 1 {   // ogni secondo: il Consigliere sa subito quando cambia brano
             var err: NSDictionary?
-            let r = musicScript?.executeAndReturnError(&err).stringValue ?? ""
+            var r = musicScript?.executeAndReturnError(&err).stringValue ?? ""
+            if (err?["NSAppleScriptErrorNumber"] as? Int) == -1712 {   // 0.43.1 Musica occupata: tengo quello che sapevo e la lascio in pace 5 secondi
+                Log.write("Musica non risponde entro 2 secondi: riprovo fra poco")
+                err = nil; r = lastMusic; genreTicks = -9
+            } else { lastMusic = r }
             var g = ""
             if err != nil {
                 if !musicErr { Log.write("Musica non risponde (permesso Automazione?) \(err ?? [:])") }

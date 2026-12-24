@@ -328,11 +328,11 @@ struct State {
 };
 
 struct Dac {
-    Cfg *cur = nullptr;
+    Cfg *cur = nullptr, *held = nullptr;   // held: gia' preso dal thread audio, entra a dissolvenza finita
     std::atomic<Cfg *> pending{nullptr}, retired{nullptr};
     State st;
     Dac() { st.clear(); }
-    ~Dac() { delete cur; delete pending.load(); delete retired.load(); }
+    ~Dac() { delete cur; delete held; delete pending.load(); delete retired.load(); }
     // thread interfaccia
     void publish(Cfg *c) {
         delete retired.exchange(nullptr, std::memory_order_acq_rel);
@@ -346,16 +346,15 @@ struct Dac {
     void tick(double *xs, double fs) {
         const double step = 1.0 / (0.020 * fs);
         bool change = false;
-        Cfg *nx = pending.load(std::memory_order_acquire);
-        if (nx && !retired.load(std::memory_order_acquire)) {
+        // 0.43.1 prima si prende, poi si guarda: quello lasciato in "pending" l'interfaccia lo puo' cancellare in ogni momento
+        if (!held && pending.load(std::memory_order_acquire) && !retired.load(std::memory_order_acquire)) held = pending.exchange(nullptr, std::memory_order_acq_rel);
+        if (held) {
             // cambia solo il convertitore o l'ascolto: subito; cambia il percorso: prima si sfuma
-            if (cur && (!samePath(*cur, *nx)) && st.fade > 0) change = true;
+            const bool same = cur && samePath(*cur, *held);
+            if (cur && !same && st.fade > 0) change = true;
             else {
-                nx = pending.exchange(nullptr, std::memory_order_acq_rel);
-                if (nx) {
-                    if (!cur || !samePath(*cur, *nx)) st.clear();
-                    retired.store(cur, std::memory_order_release); cur = nx;
-                }
+                if (!same) st.clear();
+                retired.store(cur, std::memory_order_release); cur = held; held = nullptr;
             }
         }
         if (!cur || !cur->on) return;

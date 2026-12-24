@@ -84,7 +84,11 @@ final class MusicFormat {
                 if !self.history.isEmpty { self.onChange?() }
             }
         }
-        // 2) i brani che arrivano
+        listen()
+    }
+    private var again = 0, closing = false
+    /// 2) i brani che arrivano. 0.43.1 se il comando finisce da solo riparte (fino a 5 volte): senza, "Nativa" restava ferma sull'ultima frequenza
+    private func listen() {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/log")
         p.arguments = ["stream", "--predicate", Self.predicate]
         let out = Pipe(), err = Pipe(); p.standardOutput = out; p.standardError = err
@@ -96,7 +100,17 @@ final class MusicFormat {
         }
         p.terminationHandler = { [weak self] pr in
             let e = String(decoding: err.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { self?.failed = "log stream finito (\(pr.terminationStatus))" + (e.isEmpty ? "" : ": " + String(e.prefix(160))) }
+            DispatchQueue.main.async {
+                guard let self = self, !self.closing else { return }
+                self.failed = "log stream finito (\(pr.terminationStatus))" + (e.isEmpty ? "" : ": " + String(e.prefix(160)))
+                Log.write("formato dei brani: " + self.failed)
+                guard self.again < 5 else { return }
+                self.again += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5 * Double(self.again)) { [weak self] in
+                    guard let self = self, !self.closing else { return }
+                    self.failed = ""; self.buf = ""; self.listen()
+                }
+            }
         }
         do { try p.run(); proc = p } catch { failed = "log stream: \(error.localizedDescription)" }
     }
@@ -116,7 +130,7 @@ final class MusicFormat {
         }
         if buf.count > 20000 { buf = "" }
     }
-    func stop() { proc?.terminate(); proc = nil }
+    func stop() { closing = true; proc?.terminate(); proc = nil }
     /// "2026-12-13 10:20:50.123456+0100" all'inizio della riga di log show
     static func stamp(_ s: String) -> Date? {
         guard s.count > 26 else { return nil }

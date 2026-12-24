@@ -24,7 +24,7 @@ say "EQPec $VER"
 if [ "${1:-}" != "--senza-prove" ]; then
   say "Prove del motore audio"
   T=$(mktemp -d)
-  for t in core studio filters native impianto protect solo colore dac timbre analog dr bitperfect dacan famosi match sapori room universo; do
+  for t in core studio filters native impianto protect solo colore dac timbre analog dr bitperfect dacan famosi match sapori room universo stress; do
     clang++ -std=c++17 -O2 -ISources/EQCore/include Sources/EQCore/eqcore.cpp "Tests/${t}_test.cpp" -o "$T/$t"
     "$T/$t" >/dev/null
     echo "  ok  $t"

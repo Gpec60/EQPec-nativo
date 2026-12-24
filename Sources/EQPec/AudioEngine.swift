@@ -475,7 +475,7 @@ final class AudioEngine {
             var aa = a
             guard AudioObjectHasProperty(dev.id, &aa) else { continue }
             let g = gen
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in if self?.gen == g { action() } }
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in if self?.gen == g { action() } }
             if AudioObjectAddPropertyListenerBlock(dev.id, &aa, DispatchQueue.main, block) == noErr {
                 listeners.append((dev.id, a, block))
             }
@@ -535,7 +535,8 @@ enum Log {
     static let url: URL = {
         let u = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/EQPec.log")
         if let a = try? FileManager.default.attributesOfItem(atPath: u.path), (a[.size] as? Int ?? 0) > 1_000_000 {
-            try? FileManager.default.removeItem(at: u)
+            let old = u.deletingPathExtension().appendingPathExtension("vecchio.log")   // 0.43.1 non si butta: serve per capire cosa e' successo ieri
+            try? FileManager.default.removeItem(at: old); try? FileManager.default.moveItem(at: u, to: old)
         }
         return u
     }()
