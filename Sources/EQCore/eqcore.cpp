@@ -1857,6 +1857,26 @@ void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzf
     }
     if (f16) *f16 = nz ? (double)on16 / nz : 0; if (f24) *f24 = nz ? (double)on24 / nz : 0; if (nzfrac) *nzfrac = n ? (double)nz / n : 0;
 }
+double eqc_flavor_db(double fs, const float *l, const float *r, int n, const eqc_timbre *t, const eqc_analog *a) {
+    if (!l || !r || n < 8192 || fs < 8000) return 0;
+    double pw[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        eqc_engine *e = eqc_create(fs);
+        if (!e) return 0;
+        eqc_set_limiter(e, EQC_LIM_OFF, 0);
+        if (k) { if (t) eqc_set_timbre(e, t); if (a) eqc_set_analog(e, a); }
+        std::vector<float> x(l, l + n), y(r, r + n);
+        for (int i = 0; i < n; i += 512) eqc_process(e, &x[i], &y[i], &x[i], &y[i], std::min(512, n - i));
+        eqc_destroy(e);
+        const Coef hs = design(EQC_HIGHSHELF, fs, 1500, 4, 0.7071), hp = design_pass(EQC_HIGHPASS, fs, 38, 0.5);
+        double z[2][2][2] = {};
+        for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) {
+            const double v = bq(hs, z[c][1], bq(hp, z[c][0], c ? y[i] : x[i]));
+            if (i >= 4096) pw[k] += v * v;
+        }
+    }
+    return pw[0] > 1e-9 && pw[1] > 1e-9 ? 10 * std::log10(pw[1] / pw[0]) : 0;
+}
 // residuo di una predizione lineare di ordine 8, in bit per campione
 static double lossless_bits(const double *x, int n) {
     const int P = 8;

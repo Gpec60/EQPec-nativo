@@ -142,7 +142,7 @@ final class AnalysisPanel: FlippedView {
         let tt = label("", 10)
         tt.attributedStringValue = NSAttributedString(string: "TEST ALLA CIECA", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.accent])
         put(tt, 4, 398, 130, 14); testTitle = tt
-        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B", "DAC contro DAC", "Gara: il tuo suono"])
+        abxMode.addItems(withTitles: ["EQPec contro originale", "Memoria A contro B", "DAC contro DAC", "Gara: il tuo suono", "Gara dei sapori"])
         abxMode.controlSize = .small
         let mb = box { [weak self] _ in guard let self = self else { return }; self.showPick(); self.onABX?(10 + self.abxMode.indexOfSelectedItem) }
         abxMode.target = mb; abxMode.action = #selector(ActionBox.fire(_:))
@@ -198,7 +198,7 @@ final class AnalysisPanel: FlippedView {
         dacA.isHidden = closed || !dac; dacB.isHidden = closed || !dac
         testHint?.isHidden = closed || abxMode.indexOfSelectedItem >= 2
         // 0.36.0 nella gara gli stessi tasti dicono altro
-        let g = abxMode.indexOfSelectedItem == 3
+        let g = abxMode.indexOfSelectedItem >= 3
         if abxButtons.count == 6 {
             abxButtons[2].isHidden = closed || g
             let t = g ? ["A", "B", "X", "Meglio A", "Meglio B", garaOver ? "Ricomincia" : "Uguali"] : ["A", "B", "X", "X è A", "X è B", "Nuovo test"]

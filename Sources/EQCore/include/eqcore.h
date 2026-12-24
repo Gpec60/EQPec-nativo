@@ -238,6 +238,8 @@ typedef struct {
     int tape_on; double tape_drive; int tape_speed;   // nastro: saturazione 0..4, velocita' 0 = 15 ips, 1 = 30 ips
     double palette[6];      // 0.16.0 Palette: 22 Hz, 120 Hz, 500 Hz, 2,5 kHz, 6 kHz, 18 kHz (dB; estremi +-12, medi +-6)
 } eqc_analog;
+// 0.37.0 quanti dB (pesati come l'orecchio) aggiungono Timbro e Analogico a questo pezzo di musica: per pareggiare il volume nella gara dei sapori
+double eqc_flavor_db(double fs, const float *l, const float *r, int n, const eqc_timbre *t, const eqc_analog *a);
 void eqc_set_analog(eqc_engine *e, const eqc_analog *a);
 /* 0.15.0 Analisi (thread interfaccia): spettro in dBFS su nbins bande logaritmiche fra fmin e fmax (il massimo in ogni banda) */
 void eqc_spectrum(const float *x, int n, double fs, float *db, int nbins, double fmin, double fmax);

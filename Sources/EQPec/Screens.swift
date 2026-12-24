@@ -435,7 +435,7 @@ extension AppController {
             let left = 30 - Int(Date().timeIntervalSince(supDecidedAt))
             var what: String = Supervisor.plan(supScene).why
             if demiurgo && !demiWhy.isEmpty { what = "tono: \(demiTone), \(demiWhy)" }
-            if tiranno { what += " · voci e corde avanti di 2 dB" }
+            if tiranno { what += tirNames.isEmpty ? " · voci e corde avanti di 2 dB" : " · " + tirNames }
             let chief: String = tiranno ? "Tiranno" : (demiurgo ? "Demiurgo" : "Supervisore")
             r.append((chief, full + ": " + what, left > 0 ? "fra \(left) s" : "deciso", left > 0 ? Front.amber : Front.green))
         }

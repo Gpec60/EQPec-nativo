@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.36.5"
+let appVersion = "0.37.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -85,9 +85,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let e = err { Log.write("Musica: \(c) non riuscito \(e)"); flash("Musica non risponde: serve il permesso Automazione (Preferenze di Sistema › Sicurezza e Privacy › Privacy › Automazione)") }
         genreTicks = 0   // il titolo si aggiorna subito
     }
-    @objc func musicPrev() { if nowPlaying.isEmpty && other.active { other.send(5); genreTicks = 0 } else { musicCommand("previous track") } }
-    @objc func musicPlayPause() { if nowPlaying.isEmpty && other.active { other.send(2); genreTicks = 0 } else { musicCommand("playpause") } }
-    @objc func musicNext() { if nowPlaying.isEmpty && other.active { other.send(4); genreTicks = 0 } else { musicCommand("next track") } }
+    /// 0.37.0 un video in pausa non conta, se intanto suona qualcos'altro
+    var otherShown: Bool { other.active && (other.playing || outPeakHold <= 0.003) }
+    @objc func musicPrev() { if nowPlaying.isEmpty && otherShown { other.send(5); genreTicks = 0 } else { musicCommand("previous track") } }
+    @objc func musicPlayPause() { if nowPlaying.isEmpty && otherShown { other.send(2); genreTicks = 0 } else { musicCommand("playpause") } }
+    @objc func musicNext() { if nowPlaying.isEmpty && otherShown { other.send(4); genreTicks = 0 } else { musicCommand("next track") } }
     /// 0.18.1 dal primo brano del disco scelto in Musica (o di quello che suona)
     @objc func musicAlbumStart() {
         let src = """
@@ -293,6 +295,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
+    var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
     let garaSide = GaraCover(frame: .zero), garaMid = GaraCover(frame: .zero)
     var dacPgLens = false
     var dacOutItem: NSMenuItem? = nil
@@ -1742,7 +1745,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     func abx(_ act: Int) {   // 0 A, 1 B, 2 X, 3 risposta "X e' A", 4 risposta "X e' B", 5 nuovo test, 10/11 modo
         let p = analysisPanel
-        if act == 13 { abxDacEnd(); abxMode = 3; garaStart(); return }
+        if act == 13 || act == 14 { garaEnd(restore: true); abxDacEnd(); abxMode = 3; garaSaporiMode = act == 14; garaStart(); return }
         if act >= 10 { garaEnd(restore: true) }
         if abxMode == 3 && act <= 5 { garaAct(act); return }
         switch act {
@@ -1908,7 +1911,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if anaInSpec.count == 200, let top = anaInSpec.max(), top > -70 {
             var cut = 20000.0
             for i in stride(from: 199, through: 0, by: -1) where anaInSpec[i] > top - 65 { cut = 20 * pow(1000, (Double(i) + 0.5) / 200); break }
-            if cut < 15500 { notes.append(String(format: "sopra %.1f kHz non c'è niente (streaming in qualità ridotta o audio di un video): l'EQ non può ricreare quegli alti", cut / 1000).replacingOccurrences(of: ".", with: ",")) }
+            if cut < 15500 && !(trackCodec == "ALAC" && !nowPlaying.isEmpty) { notes.append(String(format: "sopra %.1f kHz non c'è niente (streaming in qualità ridotta o audio di un video): l'EQ non può ricreare quegli alti", cut / 1000).replacingOccurrences(of: ".", with: ",")) }
         }
         if drIn > 0 && drIn < 8.5 { notes.append(String(format: "è molto compresso già nel disco (DR %.0f): il «pompato» è nella registrazione, non in EQPec", drIn)) }
         return notes.isEmpty ? nil : "Il brano: " + notes.joined(separator: "; ") + "."
@@ -2368,7 +2371,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if nowPlaying != lastTrack { lastTrack = nowPlaying; trackStart = Date(); drBlocks = []; kbpsSum = 0; kbpsN = 0; if !nowPlaying.isEmpty { advisor.reset() } }   // brano nuovo: il Consigliere riascolta (pochi secondi)
             if nowPlaying.isEmpty {   // 0.36.5 niente da Musica: guardo se suona un altro programma
                 other.poll()
-                if other.active { songClock(other.position); trackLen = Int(other.length) }
+                if !other.playing { other.pollQobuz() }
+                if otherShown { songClock(other.position); trackLen = Int(other.length) }
             }
             updateTrackFormat()
             trackLabel.stringValue = nowPlaying.isEmpty ? "" : "♪   " + nowPlaying
@@ -3820,6 +3824,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
         au.addItem(withTitle: "Gara: trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
+        au.addItem(withTitle: "Gara dei sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
+        au.addItem(withTitle: "Esporta il suono per il DAC vero (CamillaDSP)…", action: #selector(exportCamilla), keyEquivalent: "").target = self
         let hpAir = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
         hpAir.target = self; hpAir.state = airHP ? .on : .off; airItem = hpAir
         let hpOff = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")

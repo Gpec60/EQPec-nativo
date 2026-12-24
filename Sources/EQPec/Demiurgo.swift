@@ -10,7 +10,15 @@ extension AppController {
     /// 0.35.0 Demiurgo da solo: fedele. Corregge la cuffia e i difetti veri del disco, e basta
     var demiClean: Bool { demiurgo }
     /// 0.36.3 l'unico compito del Tiranno: +2 dB larghi attorno a 2 kHz, sopra a tutto il resto
-    var tirFront: [Filter] { tiranno && !gara.on ? [Filter(type: "peaking", freq: 2000, gain: 2, q: 0.6)] : [] }
+    var tirFront: [Filter] { tiranno && !gara.on && d.dictionary(forKey: "tirFlavor") == nil ? [Filter(type: "peaking", freq: 2000, gain: 2, q: 0.6)] : [] }
+    /// 0.37.0 i sapori che hanno vinto la gara: se ci sono, il Tiranno sono loro
+    var tirSet: [String: Any] {
+        guard tiranno, !gara.on, let v = d.dictionary(forKey: "tirFlavor") else { return [:] }
+        var o: [String: Any] = [:]
+        for (k, x) in v { o[k] = Supervisor.typed(k, x) }
+        return o
+    }
+    var tirNames: String { d.dictionary(forKey: "tirFlavor") == nil ? "" : (d.stringArray(forKey: "tirNames") ?? []).joined(separator: ", ") }
     func demiHas(_ tone: String) -> Bool { demiurgo && demiTone == tone }
     var demiColorTim: Bool { demiurgo && demiColor == "Timbro" }
     var demiAirTim: Bool { demiurgo && demiAir }
@@ -74,13 +82,17 @@ extension AppController {
         garaEnd(restore: true)
         if tiranno {
             d.set(false, forKey: "tiranno")
+            if !tirNames.isEmpty { DACPanel.shared.supSet(Self.saporiBase) }
             diaryEvent("Tiranno spento", who: "Tu")
-            flash("Tiranno spento: voci e corde tornano al loro posto")
+            flash(tirNames.isEmpty ? "Tiranno spento: voci e corde tornano al loro posto" : "Tiranno spento: via i sapori")
         } else {
             if !demiurgo { demiurgoPressed() }
             d.set(true, forKey: "tiranno")
-            diaryEvent("Tiranno acceso: musicisti più avanti", who: "Tu")
-            flash("Tiranno acceso: voci e corde un passo avanti. Il volume si pareggia da solo in un minuto")
+            let t = tirSet
+            if !t.isEmpty { DACPanel.shared.supSet(Self.saporiBase.merging(t) { $1 }) }
+            let what: String = t.isEmpty ? "voci e corde un passo avanti" : tirNames
+            diaryEvent("Tiranno acceso: " + what, who: "Tu")
+            flash("Tiranno acceso: " + what + ". Il volume si pareggia da solo in un minuto")
         }
         pkAt0 = 0   // la curva cambia: i picchi si rimisurano
         applySetup(); refreshCurve(); saveState(); frontRefresh()
@@ -199,7 +211,12 @@ extension AppController {
         if k.toolTip != t { k.toolTip = t }
         let q = frontPanel.keyTir, tt = tiranno
         q.on = tt && !bypass
-        let u: String = (tt ? "Tiranno acceso: musicisti più avanti. Premi per tornare al Demiurgo." : "Tiranno: porta voci e corde un passo avanti (2 dB attorno a 2 kHz). Il resto lo fa il Demiurgo, che si accende con lui.") + Antichi.tip(Antichi.keys["Tiranno"])
+        let names: String = tirNames
+        var u: String
+        if tt { u = "Tiranno acceso: " + (names.isEmpty ? "musicisti più avanti" : names) + ". Premi per tornare al Demiurgo." }
+        else if names.isEmpty { u = "Tiranno: porta voci e corde un passo avanti (2 dB attorno a 2 kHz). Il resto lo fa il Demiurgo, che si accende con lui." }
+        else { u = "Tiranno: i sapori che hai scelto alla cieca (" + names + "), sopra al Demiurgo, che si accende con lui." }
+        u += Antichi.tip(Antichi.keys["Tiranno"])
         if q.toolTip != u { q.toolTip = u }
     }
 }

@@ -1095,7 +1095,7 @@ extension AppController {
     }
     func frontFast(_ pk: [Float]) {
         let f = frontPanel
-        f.track.pos = nowPlaying.isEmpty ? (other.active ? other.position : 0) : min(Double(max(0, trackLen)), posClock + Date().timeIntervalSince(posAt))
+        f.track.pos = nowPlaying.isEmpty ? (otherShown ? other.position : 0) : min(Double(max(0, trackLen)), posClock + Date().timeIntervalSince(posAt))
         screensFast(pk)
         if !colorePage.isHidden && colorePage.curve.spectrum != spec { colorePage.curve.spectrum = spec }
         guard !f.isHidden else { return }
@@ -1114,12 +1114,12 @@ extension AppController {
         let denied = musicErr && musicErrCode == -1743
         if nowPlaying.isEmpty {
             let sound = audio.running && outPeakHold > 0.003   // suona qualcosa che non viene da Musica: un video, il browser
-            if other.active {   // 0.36.5
+            if otherShown {   // 0.36.5
                 let who: [String] = [other.app, other.album, other.artist].filter { !$0.isEmpty }
                 t1 = other.title; t2 = who.joined(separator: "  ·  ")
             } else {
-            t1 = sound ? "Audio del Mac" : "Nessun brano"
-            t2 = denied ? "Per vedere i titoli di Musica serve il permesso Automazione: clicca qui" : (sound ? "un video, il browser o un'altra app" : "")
+            t1 = sound ? (other.qobuz.isEmpty ? "Audio del Mac" : "Qobuz") : "Nessun brano"
+            t2 = denied ? "Per vedere i titoli di Musica serve il permesso Automazione: clicca qui" : (sound ? (other.qobuz.isEmpty ? "un video, il browser o un'altra app" : other.qobuz) : "")
             }
         }
         f.track.title = t1; f.track.artist = t2; f.track.len = trackLen
@@ -1129,7 +1129,7 @@ extension AppController {
                 if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") { NSWorkspace.shared.open(u) }
             }
         }
-        f.kPlay.playing = !nowPlaying.isEmpty || (other.active && other.playing)
+        f.kPlay.playing = !nowPlaying.isEmpty || (otherShown && other.playing)
         let gi = tabGroups.firstIndex { g in g.pages.contains { $0.1 == curTab } } ?? 0
         for (i, k) in f.groups.enumerated() { k.on = i == gi }
         f.keyA.on = active == 0; f.keyB.on = active == 1; f.keyOrig.on = bypass

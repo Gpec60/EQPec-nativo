@@ -24,11 +24,56 @@ struct GaraState {
     var otherIsB = true, wins = 0, playing = 0
     var heard: Set<Int> = []
     var said: [String] = []
+    var sapori = false                   // 0.37.0 gara dei sapori: cambiano i colori, bande e cuffia restano ferme
+    var champKeys: [String: Any] = [:], otherKeys: [String: Any] = [:], beforeKeys: [String: Any] = [:]
 }
 
 extension AppController {
     static let garaNames = ["cuffia corretta", "più corpo", "voci e corde vicine", "voci e corde lontane", "suono caldo", "canali vicini, come da due casse", "brano originale"]
 
+    // ---- 0.37.0 la gara dei sapori ----
+    static let saporiBase: [String: Any] = ["timOn": true, "timColore": 0.0, "timAttacco": 0.0, "timAria": 0.0, "timScena": 0.0, "harmType": 0, "harmAmount": 0.0,
+                                            "tapeOn": false, "pulLowBoost": 0.0, "pulLowAtten": 0.0, "pulHighBoost": 0.0, "pulHighAtten": 0.0]
+    static let sapori: [(String, [String: Any])] = [
+        ("armoniche calde", ["harmType": 1, "harmAmount": 3.5, "harmBand": 0, "harmOrder": 3]),
+        ("bassi rotondi", ["pulLowF": 2, "pulLowBoost": 4.0, "timColore": 1.0]),
+        ("più sala", ["timScena": 2.0]),
+        ("colpi più netti", ["timAttacco": 3.0]),
+        ("più aria", ["timAria": 1.0, "pulHighF": 4, "pulHighBoost": 3.0, "pulHighBw": 6.0])]   // il nastro no: misurato, non si sente
+    @objc func garaSaporiOpen() {
+        showTab(6)
+        analysisPanel.setTests(hidden: false)
+        analysisPanel.abxMode.selectItem(at: 4); analysisPanel.showPick()
+        abx(14)
+    }
+    /// quanti dB aggiungono i sapori accesi adesso, sulla musica che stai ascoltando
+    private func saporiLoud() -> Double {
+        let n = min(garaL.count, garaR.count)
+        guard n >= 8192 else { return 0 }
+        var t = DACPanel.shared.timbreSetting(), a = DACPanel.shared.analogSetting()
+        return eqc_flavor_db(audio.sampleRate, garaL, garaR, Int32(n), &t, &a)
+    }
+    private func saporiFinish() {
+        let k = gara.champKeys, said = gara.said
+        gara.on = false; gara.done = true; garaCovers(false)
+        cur = gara.before
+        if said.isEmpty {
+            d.removeObject(forKey: "tirFlavor"); d.removeObject(forKey: "tirNames")
+            DACPanel.shared.supSet(gara.beforeKeys)
+        } else {
+            var keep: [String: Any] = [:]
+            for (n, v) in Self.sapori where said.contains(n) { keep.merge(v) { $1 } }
+            d.set(keep, forKey: "tirFlavor"); d.set(said, forKey: "tirNames"); d.set(true, forKey: "tiranno")
+            DACPanel.shared.supSet(k)
+        }
+        pkAt0 = 0
+        applySetup(); saveState(); refreshCurve(); frontRefresh()
+        let what: String = said.isEmpty ? "nessun sapore ti piace più del Demiurgo pulito. Il Tiranno resta com'era" : said.joined(separator: ", ") + ". Adesso il Tiranno è questo, ed è acceso"
+        analysisPanel.abxText.stringValue = "Sapori: " + what + "."
+        analysisPanel.garaFace(done: true); analysisPanel.abxPlayingMark(-1)
+        diaryEvent("Gara dei sapori finita: " + what, who: "Tu")
+        flash("Sapori: " + what)
+    }
     @objc func garaOpen() {
         showTab(6)
         analysisPanel.setTests(hidden: false)
@@ -38,6 +83,11 @@ extension AppController {
     /// quanto suona forte questa musica, in energia pesata come l'orecchio
     func garaFeed(_ x: [Float]) {
         guard inHold > 0.001 else { return }
+        if audio.sampleRate > 0 {   // 0.37.0 gli ultimi 8 pezzetti di musica, per pareggiare il volume dei sapori
+            let st = audio.recentStereo(8192)
+            garaL += st.inL; garaR += st.inR
+            if garaL.count > 65536 { garaL.removeFirst(garaL.count - 65536); garaR.removeFirst(garaR.count - 65536) }
+        }
         let b = fft.octave(x, rate: audio.sampleRate, fraction: 3)
         guard b.count > 10 else { return }
         if garaSpec.count != b.count { garaSpec = [Double](repeating: 0, count: b.count) }
@@ -87,6 +137,14 @@ extension AppController {
         let isOther = (k == 1) == gara.otherIsB
         let s = isOther ? gara.other : gara.champ
         if bypass { toggleBypass() }
+        if gara.sapori {
+            DACPanel.shared.supSet(isOther ? gara.otherKeys : gara.champKeys)
+            cur = gara.before
+            cur.level = max(-24, min(12, gara.before.level - saporiLoud()))
+            applySetup()
+            analysisPanel.abxPlayingMark(k)
+            return
+        }
         cur = s.setup
         if !s.original { cur.level = max(-24, min(12, -garaLoud(s.setup))) }
         applySetup()
@@ -122,17 +180,32 @@ extension AppController {
     func garaStart() {
         if gara.on { garaEnd(restore: true) }
         guard powered, audio.running, inHold > 0.001, garaSpec.reduce(0, +) > 0 else {
+            gara.sapori = garaSaporiMode
             analysisPanel.abxText.stringValue = "Accendi EQPec e fai partire un brano che conosci, aspetta 10 secondi e premi Ricomincia."
             gara.done = true; analysisPanel.garaFace(done: true); return
         }
         if bypass { toggleBypass() }
-        gara = GaraState(); gara.on = true
+        if garaSaporiMode && !demiurgo {
+            gara.done = true; analysisPanel.garaFace(done: true)
+            analysisPanel.abxText.stringValue = "Prima accendi il Demiurgo, aspetta un minuto che il volume si pareggi, poi premi Ricomincia."
+            return
+        }
+        gara = GaraState(); gara.on = true; gara.sapori = garaSaporiMode
+        if gara.sapori {
+            for k in Supervisor.saporiKeys { if let o = d.object(forKey: k) { gara.beforeKeys[k] = Supervisor.typed(k, o) } }
+            gara.champKeys = Self.saporiBase
+        }
         gara.before = cur; gara.champ = GaraSound(setup: cur)
-        diaryEvent("Gara cominciata", who: "Tu")
+        diaryEvent(gara.sapori ? "Gara dei sapori cominciata" : "Gara cominciata", who: "Tu")
         garaNext()
     }
     private func garaNext() {
         gara.step += 1
+        if gara.sapori {
+            guard gara.step < Self.sapori.count else { saporiFinish(); return }
+            gara.otherKeys = gara.champKeys.merging(Self.sapori[gara.step].1) { $1 }
+            gara.round = 0; gara.wins = 0; gara.number += 1; garaRound(); return
+        }
         while gara.step < Self.garaNames.count {
             if let o = garaMake(gara.step) { gara.other = o; gara.round = 0; gara.wins = 0; gara.number += 1; garaRound(); return }
             gara.step += 1
@@ -160,7 +233,8 @@ extension AppController {
             if !otherWon { garaNext(); return }                     // resta chi vinceva gia'
             gara.wins += 1
             if gara.wins == 2 {
-                gara.champ = gara.other; gara.said.append(Self.garaNames[gara.step])
+                if gara.sapori { gara.champKeys = gara.otherKeys; gara.said.append(Self.sapori[gara.step].0) }
+                else { gara.champ = gara.other; gara.said.append(Self.garaNames[gara.step]) }
                 garaNext()
             } else { gara.round = 1; garaRound() }                  // una vittoria da sola puo' essere un caso: si rifa' a ordine rimescolato
         case 5: garaNext()
@@ -194,6 +268,7 @@ extension AppController {
         guard gara.on else { return }
         gara.on = false; garaCovers(false)
         if restore { cur = gara.before }
+        if gara.sapori { DACPanel.shared.supSet(gara.beforeKeys) }
         eqc_set_bypass_matched(audio.dsp, DACPanel.shared.bypassMatchedSetting ? 1 : 0)
         applySetup(); saveState(); refreshCurve()
         analysisPanel.abxPlayingMark(-1)

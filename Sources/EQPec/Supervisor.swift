@@ -41,6 +41,14 @@ final class Supervisor: NSObject, NSWindowDelegate {
                                 "Nastro": "saturazione dolce", "Analogico": "Pultec e Baxandall"]
     private let d = UserDefaults.standard
 
+    // 0.37.0 che tipo di valore e' ogni comando dei sapori: riletto dalle impostazioni e' solo un numero
+    static let bools: Set<String> = ["timOn", "tapeOn"], ints: Set<String> = ["harmType", "harmBand", "harmOrder", "pulLowF", "pulHighF", "tapeSpeed"]
+    static let saporiKeys = ["timOn", "timColore", "timAttacco", "timAria", "timScena", "harmType", "harmAmount", "harmBand", "harmOrder", "tapeOn", "tapeDrive", "tapeSpeed",
+                             "pulLowF", "pulLowBoost", "pulLowAtten", "pulHighF", "pulHighBoost", "pulHighBw", "pulHighAtten"]
+    static func typed(_ k: String, _ v: Any) -> Any {
+        guard let n = v as? NSNumber else { return v }
+        return bools.contains(k) ? n.boolValue as Any : ints.contains(k) ? n.intValue as Any : n.doubleValue as Any
+    }
     var on: Bool { d.bool(forKey: "supOn") }
     func mode(_ s: String) -> SupMode { SupMode(rawValue: d.object(forKey: "sup_" + s) as? Int ?? 1) ?? .auto }
     func active(_ s: String) -> Bool { on && (mode(s) == .auto || mode(s) == .dose) }
@@ -283,6 +291,7 @@ final class Supervisor: NSObject, NSWindowDelegate {
 
 // ---------- il lavoro, dentro EQPec ----------
 extension AppController {
+    static let supBools = Supervisor.bools, supInts = Supervisor.ints
     static let supKeys = ["dacOn", "dacFilter", "dacAfilter", "dacStage", "dacChar", "dacType", "dacBase", "dacOs", "dacBits", "timOn", "timColore", "timAttacco", "timAria", "timScena",
                           "harmType", "harmAmount", "harmBand", "harmOrder", "tapeOn", "tapeDrive", "tapeSpeed",
                           "pal0", "pal1", "pal2", "pal3", "pal4", "pal5", "aiTimbre", "advisorAuto", "advisorDSP", "advAll",
@@ -568,6 +577,12 @@ extension AppController {
                 pick("tapeSpeed", speed)
             } else if isOn {
                 if d.double(forKey: "tapeDrive") > 0.25 { ramp("tapeDrive", 0.2, 0.1) } else { set["tapeOn"] = false }
+            }
+        }
+        if supBackoff < 2 {   // 0.37.0 Tiranno: i sapori scelti nella gara, qualunque sia il genere
+            for (k, v) in tirSet {
+                set.removeValue(forKey: k)
+                if let b = v as? Bool, Self.supBools.contains(k) { flag(k, b) } else if let i = v as? Int, Self.supInts.contains(k) { pick(k, i) } else if let x = v as? Double { ramp(k, x, max(0.1, abs(x) / 6)) }
             }
         }
         supRamping = Set(set.keys.compactMap { supScenario(ofKey: $0) })   // 0.18.1
