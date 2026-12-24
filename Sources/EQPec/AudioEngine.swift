@@ -42,6 +42,9 @@ final class AudioEngine {
     var onRestartNeeded: ((String) -> Void)?
     /// 0.13.3: avviso per l'interfaccia (es. buffer alzato da solo dopo una raffica di fermi)
     var onNote: ((String) -> Void)?
+    /// 0.42.2 numero dell'avvio. macOS non toglie davvero gli ascoltatori scritti in Swift: quelli dell'avvio prima sentivano il cambio
+    /// di frequenza voluto da noi e facevano ripartire l'audio una seconda volta. Ora chi e' di un avvio vecchio tace
+    private var gen = 0
     private var overloadTimes: [Date] = []
     private var overloadLog: [Date] = []
     /// 0.41.0 fermi degli ultimi 5 minuti: uno all'avvio non deve restare scritto per tutta la giornata
@@ -434,6 +437,7 @@ final class AudioEngine {
 
     /// Ferma l'audio. Se restoreTo e' dato, rimette quell'uscita come uscita del Mac.
     func stop(restoreTo uid: String?) {
+        gen += 1
         if running { declareLatency(ms: 0) }
         for (obj, a, block) in listeners {
             var aa = a
@@ -470,7 +474,8 @@ final class AudioEngine {
         for a in addrs {
             var aa = a
             guard AudioObjectHasProperty(dev.id, &aa) else { continue }
-            let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
+            let g = gen
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in if self?.gen == g { action() } }
             if AudioObjectAddPropertyListenerBlock(dev.id, &aa, DispatchQueue.main, block) == noErr {
                 listeners.append((dev.id, a, block))
             }
@@ -502,7 +507,8 @@ final class AudioEngine {
 
     private func listen(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
         let a = CA.addr(sel)
-        let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
+        let g = gen
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in if self?.gen == g { action() } }
         var aa = a
         if AudioObjectAddPropertyListenerBlock(obj, &aa, DispatchQueue.main, block) == noErr {
             listeners.append((obj, a, block))

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.42.1"
+let appVersion = "0.42.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -88,7 +88,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if nativeKey != key { nativeKey = key; nativeTries = 0 }
         guard nativeTries < 2, !restartPending, Date().timeIntervalSince(nativeAt) > 5 else { return }
         nativeTries += 1; nativeAt = Date()
-        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)")
+        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: "cambio di frequenza", wait: 0.05)
     }
     var nativeKey = "", nativeNoted = "", nativeTries = 0, nativeAt = Date.distantPast
     /// 0.37.1 perche' l'uscita non e' alla frequenza del brano ("" = lo e', o non e' su nativa)
@@ -909,12 +909,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.startAudio()
         }
     }
-    func scheduleRestart(_ why: String) {
+    func scheduleRestart(_ why: String, short: String = "", wait: Double = 0.4) {
         guard !restartPending, !quitting, powered else { return }
         Log.write("riavvio audio: " + why)
-        if audio.running && silentTicks < 4 { dropNote(why) }   // 0.42.1
+        if audio.running && silentTicks < 4 { dropNote(short.isEmpty ? why : short) }   // 0.42.1
         restartPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             self.restartPending = false
             if !self.quitting && self.powered { self.startAudio() }
         }
