@@ -2006,6 +2006,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             p.summary.stringValue = bypass ? "EQPec in Bypass: esce il suono originale, nessuna aggiunta." : "EQPec è spento."
             p.map.relDb = []; p.map.needsDisplay = true; p.causes.stringValue = ""; return
         }
+        if roomOn && !p.dacOnly {   // la stanza aggiunge riflessioni: non sono distorsione
+            p.summary.stringValue = "Con Epidauro acceso questa misura non vale: conterebbe le riflessioni della sala come suoni nuovi. Spegnilo per misurare."
+            p.map.relDb = []; p.map.needsDisplay = true; p.causes.stringValue = ""; return
+        }
         if gara.on { garaSeen = Date() }
         if Date().timeIntervalSince(garaSeen) < 12 {   // 0.38.1 passando da A a B la misura vedeva il cambio di suono e lo chiamava distorsione
             p.summary.stringValue = "Misura ferma durante la gara: riparte da sola fra qualche secondo."
