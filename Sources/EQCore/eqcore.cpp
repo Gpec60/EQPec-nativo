@@ -10,6 +10,8 @@
 #include <memory>
 #include <algorithm>
 #include "conv.h"
+#include "eqcore.h"
+#include "room.h"
 #include "lin.h"
 #include "dac.h"
 #include "timbre.h"
@@ -226,6 +228,10 @@ struct eqc_engine {
     eqconv::IR *convCur;
     std::atomic<eqconv::IR *> convPending, convRetired;
     double convFade, cdly[eqconv::B][2]; int cpos;
+    // 0.38.0 Epidauro: quello che suona, quello che entra, e la dissolvenza
+    struct RoomSlot { eqroom::Kernel *k = nullptr; };
+    std::atomic<RoomSlot *> roomPend{nullptr}; std::atomic<RoomSlot *> roomOld{nullptr};
+    RoomSlot *roomA = nullptr, *roomB = nullptr; double roomX = 0;
     // livello intelligente
     double agcG, agcMs, agcEnv, blkSs, blkPk, agcQuiet; int blkN; std::atomic<float> agcDb;
     double protG, protEnv, protHold, prPk; int prN; std::atomic<float> protDb, protPkDb, protTgDb;   // 0.13.6 protezione
@@ -571,6 +577,7 @@ static void reset_state(eqc_engine *e) {
     std::memset(e->alBuf, 0, sizeof(e->alBuf)); e->alXf = 0;
     std::memset(e->osHist, 0, sizeof(e->osHist)); for (double &v : e->boxR) v = 1; e->boxSum = kLA - kOsT / 2 + 1; std::memset(e->lcZ, 0, sizeof(e->lcZ)); std::memset(e->dErr, 0, sizeof(e->dErr));
     e->lcSsPre = e->lcSsPost = 0; e->lcN = 0;
+    for (auto *q : {e->roomA, e->roomB}) if (q && q->k) q->k->clear();
     if (e->convCur) {
         eqconv::IR *c = e->convCur;
         std::fill(c->fdl.begin(), c->fdl.end(), eqconv::cpx(0, 0));
@@ -654,10 +661,11 @@ eqc_engine *eqc_create(double fs) {
 void eqc_destroy(eqc_engine *e) {
     if (!e) return;
     delete e->convCur; delete e->convPending.exchange(nullptr); delete e->convRetired.exchange(nullptr);
+    for (auto *q : {e->roomA, e->roomB, e->roomPend.exchange(nullptr), e->roomOld.exchange(nullptr)}) if (q) { delete q->k; delete q; }
     delete e->linCur; delete e->linPending.exchange(nullptr); delete e->linRetired.exchange(nullptr);
     delete e;
 }
-void eqc_housekeeping(eqc_engine *e) { e->dac.collect(); e->tim.collect(); e->ana.collect(); delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel); }
+void eqc_housekeeping(eqc_engine *e) { if (auto *q = e->roomOld.exchange(nullptr, std::memory_order_acq_rel)) { delete q->k; delete q; } e->dac.collect(); e->tim.collect(); e->ana.collect(); delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel); }
 double eqc_graphic_freq(eqc_engine *e, int b) { return (b >= 0 && b < EQC_BANDS) ? e->bf[b] : 0; }
 int eqc_extra_latency(eqc_engine *e) {
     int n = 0;
@@ -681,6 +689,47 @@ void eqc_set_solo(eqc_engine *e, int on, const double lo[EQC_SOLO_N], const doub
 double eqc_protect_db(eqc_engine *e) { return e->protDb.load(std::memory_order_relaxed); }
 void eqc_protect_info(eqc_engine *e, double *pk, double *tg) { if (pk) *pk = e->protPkDb.load(std::memory_order_relaxed); if (tg) *tg = e->protTgDb.load(std::memory_order_relaxed); }
 int eqc_conv_latency(void) { return eqconv::B; }
+int eqc_room_latency(void) { return eqroom::B; }
+int eqc_room_ir(double fs, const eqc_room *r, float *ll, float *lr, float *rl, float *rr, int maxlen, eqc_room_info *info) {
+    eqroom::IR4 ir; if (!r || !eqroom::design(fs, *r, ir)) return 0;
+    if (info) *info = {ir.info.rt, ir.info.first, ir.info.dr, ir.info.dist};
+    int n = std::min(maxlen, ir.len);
+    for (int i = 0; i < n; i++) {
+        if (ll) ll[i] = (float)ir.h[0][0][i];
+        if (lr) lr[i] = (float)ir.h[0][1][i];
+        if (rl) rl[i] = (float)ir.h[1][0][i];
+        if (rr) rr[i] = (float)ir.h[1][1][i];
+    }
+    return n;
+}
+int eqc_set_room(eqc_engine *e, const eqc_room *r, double fs, eqc_room_info *info) {
+    eqc_engine::RoomSlot *s = new eqc_engine::RoomSlot();
+    if (r) {
+        eqroom::IR4 ir; if (!eqroom::design(fs, *r, ir)) { delete s; return -1; }
+        if (info) *info = {ir.info.rt, ir.info.first, ir.info.dr, ir.info.dist};
+        s->k = new eqroom::Kernel(ir);
+    }
+    if (auto *q = e->roomPend.exchange(s, std::memory_order_acq_rel)) { delete q->k; delete q; }   // una non ancora usata si butta
+    return 0;
+}
+int eqc_room_preset(int i, eqc_room *r) {
+    struct P { double L, W, H, sx, half, lx; double w[6], f[6], c[6]; int open; };
+    static const P p[EQC_ROOMS] = {
+        {5.6, 4.2, 2.7, 0.9, 1.15, 3.1, {.18, .17, .16, .18, .22, .26}, {.08, .16, .32, .45, .52, .55}, {.20, .14, .10, .08, .08, .08}, 0},   // salotto: tappeto, divano, tende
+        {6.8, 5.2, 3.1, 1.3, 1.30, 3.6, {.30, .42, .50, .52, .52, .50}, {.10, .12, .14, .16, .18, .20}, {.35, .50, .62, .66, .66, .64}, 0},   // studio trattato
+        {13., 9.0, 3.4, 1.6, 1.90, 5.2, {.16, .15, .14, .14, .16, .18}, {.22, .34, .48, .58, .62, .62}, {.22, .20, .18, .18, .20, .22}, 0},   // club: gente, tavoli, mattoni
+        {21., 11., 8.5, 3.0, 2.60, 9.5, {.12, .10, .08, .08, .09, .10}, {.20, .30, .42, .50, .54, .54}, {.16, .12, .09, .08, .08, .08}, 0},   // sala da camera: stucchi e legno
+        {30., 19., 15., 4.0, 3.40, 12., {.22, .24, .26, .28, .30, .32}, {.36, .46, .56, .62, .66, .66}, {.18, .14, .12, .12, .12, .12}, 0},   // teatro all'italiana: palchi e velluto
+        {42., 17., 16., 6.0, 2.90, 13., {.07, .07, .07, .08, .09, .10}, {.12, .16, .22, .28, .32, .34}, {.08, .08, .08, .09, .10, .11}, 0},   // chiesa: pietra, intonaco, gente
+        {60., 60., 30., 20., 3.20, 34., {.98, .98, .98, .98, .98, .98}, {.02, .02, .03, .03, .04, .05}, {.99, .99, .99, .99, .99, .99}, 1},   // Epidauro: pietra, gradoni, cielo
+    };
+    if (!r || i < 0 || i >= EQC_ROOMS) return -1;
+    const P &q = p[i];
+    r->len = q.L; r->wid = q.W; r->hei = q.H; r->sx[0] = r->sx[1] = q.sx; r->sy[0] = q.W / 2 - q.half; r->sy[1] = q.W / 2 + q.half;
+    r->lx = q.lx; r->ly = q.W / 2; r->open_air = q.open; r->amount = 0.7;
+    for (int k = 0; k < 6; k++) { r->a_wall[k] = q.w[k]; r->a_floor[k] = q.f[k]; r->a_ceil[k] = q.c[k]; }
+    return 0;
+}
 int eqc_set_ir(eqc_engine *e, const float *l, const float *r, int len) {
     eqc_housekeeping(e);
     if (len > 4 * 192000) len = 4 * 192000;
@@ -858,6 +907,10 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         eqconv::IR *nx = e->convPending.exchange(nullptr, std::memory_order_acq_rel);
         if (nx) { e->convRetired.store(e->convCur, std::memory_order_release); e->convCur = nx; }
     }
+    if (!e->roomB && e->roomPend.load(std::memory_order_acquire) && !e->roomOld.load(std::memory_order_acquire)) {
+        e->roomB = e->roomPend.exchange(nullptr, std::memory_order_acq_rel); e->roomX = 0;
+    }
+    const double roomStep = 1.0 / (0.14 * e->fs);
     const bool convReady = e->convCur && e->convCur->P > 0 && !e->convPending.load(std::memory_order_relaxed);
     const double convTarget = (p.conv && convReady) ? 1.0 : 0.0;
     // livello intelligente: il guadagno si decide con le misure dei blocchi passati e cambia piano
@@ -1251,6 +1304,19 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         } else {
             e->cdly[e->cpos][0] = xs[0]; e->cdly[e->cpos][1] = xs[1];
             e->cpos = (e->cpos + 1) % eqconv::B;
+        }
+        if (e->roomA || e->roomB) {   // 0.38.0 Epidauro
+            double a0 = xs[0], a1 = xs[1], b0 = a0, b1 = a1;
+            if (e->roomA && e->roomA->k) e->roomA->k->tick(xs[0], xs[1], a0, a1);
+            if (e->roomB) {
+                double gi = e->roomX < 0.35 ? 0.5 - 0.5 * std::cos(M_PI * e->roomX / 0.35) : 1;   // la musica entra piano nel luogo nuovo, poi si passa di la'
+                if (e->roomB->k) e->roomB->k->tick(xs[0] * gi, xs[1] * gi, b0, b1);
+                e->roomX = std::fmin(1.0, e->roomX + roomStep);
+                double w = e->roomX < 0.35 ? 0 : 0.5 - 0.5 * std::cos(M_PI * (e->roomX - 0.35) / 0.65);
+                a0 += (b0 - a0) * w; a1 += (b1 - a1) * w;
+                if (e->roomX >= 1) { if (e->roomA) e->roomOld.store(e->roomA, std::memory_order_release); e->roomA = e->roomB; e->roomB = nullptr; }
+            }
+            xs[0] = a0; xs[1] = a1;
         }
         if (!bad && !(std::isfinite(xs[0]) && std::isfinite(xs[1]))) bad = 3;
         // compressore (stereo collegato)

@@ -129,6 +129,28 @@ int eqc_take_nan(eqc_engine *e, unsigned long *count);
 // Convoluzione: risposta all'impulso gia' alla frequenza del dispositivo (1 o 2 canali, max 4 s).
 // Thread interfaccia. Ritorna 0 se ok. len 0 = toglie la risposta.
 int eqc_set_ir(eqc_engine *e, const float *left, const float *right, int len);
+/* 0.38.0 Epidauro: due casse in un luogo, sentite in cuffia. Misure in metri: x = lungo la sala (0 = parete dietro le casse),
+   y = larghezza. a_*: quanto assorbono pareti, pavimento e soffitto a 125, 250, 500, 1000, 2000, 4000 Hz (0..1).
+   amount: quanta stanza (0 = solo casse, 1 = quella vera). Il timbro medio e il volume restano quelli del disco. */
+typedef struct {
+    double len, wid, hei;
+    double sx[2], sy[2];          // casse: 0 sinistra, 1 destra
+    double lx, ly;                // chi ascolta (guarda in mezzo alle casse)
+    double a_wall[6], a_floor[6], a_ceil[6];
+    int open_air;                 // all'aperto: niente coda
+    double amount;
+} eqc_room;
+typedef struct { double rt60, first_ms, direct_db, dist; } eqc_room_info;
+#define EQC_ROOMS 7
+// luoghi pronti: 0 salotto, 1 studio, 2 jazz club, 3 sala da camera, 4 teatro, 5 chiesa, 6 Epidauro. 0 se ok
+int eqc_room_preset(int i, eqc_room *r);
+// Calcola il luogo e lo accende (puo' durare qualche secondo: NON nel thread audio, va bene uno qualsiasi degli altri).
+// r = NULL lo spegne. Il passaggio e' morbido. Ritorna 0 se ok.
+int eqc_set_room(eqc_engine *e, const eqc_room *r, double fs, eqc_room_info *info);
+// ritardo del luogo (campioni) quando e' acceso
+int eqc_room_latency(void);
+// prove: le quattro risposte (cassa sinistra -> orecchio s, d; destra -> s, d). Ritorna quanti campioni (0 = errore)
+int eqc_room_ir(double fs, const eqc_room *r, float *ll, float *lr, float *rl, float *rr, int maxlen, eqc_room_info *info);
 // latenza aggiunta dalla convoluzione (campioni)
 int eqc_conv_latency(void);
 // libera la memoria delle risposte non piu' usate (chiamare ogni tanto dal thread interfaccia)

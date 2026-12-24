@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.37.1"
+let appVersion = "0.38.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -319,6 +319,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let autoSumMax = 9.0   // 0.20.0 somma massima dovuta agli automatismi (era 6)
     var supScratch: OpaquePointer? = nil         // motore di appoggio per le misure
     let dacPage = DacPage(frame: .zero)   // 0.30.0
+    var roomKey = "", roomRate = 0.0, roomBusy = false, roomFail = false   // 0.38.0 Epidauro
+    var roomInfo = eqc_room_info(rt60: 0, first_ms: 0, direct_db: 0, dist: 0)
+    let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
     var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
     let garaSide = GaraCover(frame: .zero), garaMid = GaraCover(frame: .zero)
@@ -848,7 +851,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var preVolume: Float?
     func declareLatency(force: Bool = false) {
         guard audio.running else { return }
-        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: (cur.dsp.convOn && !cur.dsp.convFile.isEmpty) || roomOn)
         let total = max(0, lp.total + videoSync)   // 0.13.7 Sincronia video: correzione a mano (cuffie che hanno piu' ritardo di quanto dichiarano)
         if force || abs(total - declaredMs) > 3 {
             if audio.declareLatency(ms: total) {
@@ -1660,7 +1663,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             comparePanel.diagText.stringValue = lines.joined(separator: "\n"); return
         }
         lines.append("Aggiunta da EQPec: circa \(pct)% (\(judge))" + (causes.isEmpty ? ": nessuna causa attiva." : ". Da dove viene: " + causes.joined(separator: ", ") + "."))
-        let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
+        let mixers = [(dsp.xfeedOn, "Crossfeed"), (dsp.ambOn, "Ambiente"), (dsp.convOn, "Convoluzione"), (roomOn, "Epidauro"), (dsp.linOn, "Preciso"), (dsp.dynOn, "EQ dinamico"),
                       (dsp.compOn, "Compressore"), (dsp.agcOn, "Livello intelligente"), (dsp.balOn, "Bilanciamento"), (dsp.voiceOn, "Voce"),
                       (dsp.msOn, "Mid/Side"), (dsp.respOn, "Respiro"), (dsp.dessOn, "De-esser"), (dsp.excOn, "Brillantezza"), (dsp.delayL > 0 || dsp.delayR > 0 || dsp.swapLR, "casse vere")].filter { $0.0 }.map { $0.1 }
         if !mixers.isEmpty { lines.append("Con " + mixers.joined(separator: ", ") + " accesi il numero è più alto del vero: mescolano i canali o alzano e abbassano il volume da soli mentre lavorano. Non è distorsione.") }
@@ -2328,10 +2331,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if spacePanel.setup != cur.dsp { spacePanel.setup = cur.dsp }
         spacePanel.refresh()
         if spkPanel.setup != cur.dsp { spkPanel.setup = cur.dsp }
-        loadIRIfNeeded()
+        loadIRIfNeeded(); roomUpdate()
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
-        let on = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : [])   // 0.20.0 si vede anche quello del menu Audio
+        let on = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : []) + (roomOn ? ["Epidauro (" + RoomPlace.all[roomPlace].name + ")"] : [])   // 0.20.0 si vede anche quello del menu Audio
         dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP (\(on.count)): " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
         dspSummary.textColor = on.isEmpty ? Theme.dim : on.count >= 6 ? Theme.amber : Theme.accent
@@ -2492,6 +2495,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func dspAllOff() {
         loudAutoOff()
         pushUndo()
+        d.set(false, forKey: "roomOn"); if RoomWindow.shared.isOpen { roomFace() }   // 0.38.0 anche Epidauro
         cur.dsp.allOff(); applyParam(); applyDSP(); refreshCurve(); saveState()
         flash("DSP: tutti spenti")
     }
@@ -3618,7 +3622,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if abs(v - macVolume) > 0.02 { macVolume = v; if cur.dsp.loudOn { applyDSP(); refreshCurve() } }
         }
         declareLatency()
-        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: cur.dsp.convOn && !cur.dsp.convFile.isEmpty)
+        let lp = audio.latencyParts(truePeak: cur.limType == 2 || cur.limType >= 5, convolution: (cur.dsp.convOn && !cur.dsp.convFile.isEmpty) || roomOn)
         // con il Bluetooth il Mac dichiara un ritardo "di sicurezza" molto alto che non e' misurato: lo mostro come stima
         let bt = audio.output?.isBluetooth ?? false
         latencyLabel.stringValue = audio.running ? (bt ? String(format: "EQPec %.0f ms", lp.ours) : String(format: "%.0f ms", lp.total)) : "—"
@@ -3848,6 +3852,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
+        au.addItem(withTitle: "Epidauro: ascolta in un luogo…", action: #selector(roomOpen), keyEquivalent: "").target = self   // 0.38.0
         au.addItem(withTitle: "Gara: trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
         au.addItem(withTitle: "Gara dei sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
         au.addItem(withTitle: "Esporta il suono per il DAC vero (CamillaDSP)…", action: #selector(exportCamilla), keyEquivalent: "").target = self
