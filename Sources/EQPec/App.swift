@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.39.2"
+let appVersion = "0.40.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3856,15 +3856,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editItem.submenu = em
         let audioItem = NSMenuItem(); main.addItem(audioItem)
         let au = NSMenu(title: "Audio")
-        // 0.39.2 poche voci: quello che si usa ascoltando, il resto in cinque sottomenu
+        // 0.39.2 poche voci: quello che si usa ascoltando, il resto in tre sottomenu
         func sub(_ t: String) -> NSMenu {
             let it = NSMenuItem(title: t, action: nil, keyEquivalent: ""), m = NSMenu(title: t)
             it.submenu = m; au.addItem(it); return m
         }
         au.addItem(withTitle: "Dillo al Demiurgo: com'è il suono?", action: #selector(tellOpen), keyEquivalent: "").target = self   // 0.39.1
+        au.addItem(withTitle: "Foglio prove…", action: #selector(proveOpen), keyEquivalent: "").target = self   // 0.40.0
         au.addItem(withTitle: "Epidauro: ascolta in un luogo…", action: #selector(roomOpen), keyEquivalent: "").target = self   // 0.38.0
         au.addItem(.separator())
-        let mDemi = sub("Demiurgo e Tiranno"), mGara = sub("Gara"), mCmp = sub("Confronto")
+        let mDemi = sub("Demiurgo e Tiranno")   // 0.40.0 gare e confronti stanno nel Foglio prove
         au.addItem(.separator())
         let mHp = sub("Cuffia e memoria"), mTec = sub("Tecnico")
         let ti = mDemi.addItem(withTitle: "Demiurgo: impara i miei gusti", action: #selector(toggleTaste(_:)), keyEquivalent: "")
@@ -3873,15 +3874,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         mDemi.addItem(pariMenu())
         let tf = mDemi.addItem(withTitle: "Tiranno a dose piena", action: #selector(toggleTirFull(_:)), keyEquivalent: "")
         tf.target = self; tf.state = tirFull ? .on : .off
-        mGara.addItem(withTitle: "Trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
-        mGara.addItem(withTitle: "Sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
-        mCmp.addItem(withTitle: "Originale (Parmenide)", action: #selector(toggleBypass), keyEquivalent: "b").target = self
-        mCmp.addItem(withTitle: "Memoria A", action: #selector(selectA), keyEquivalent: "1").target = self
-        mCmp.addItem(withTitle: "Memoria B", action: #selector(selectB), keyEquivalent: "2").target = self
+        for (t, a, k) in [("Originale", #selector(toggleBypass), "b"), ("Memoria A", #selector(selectA), "1"), ("Memoria B", #selector(selectB), "2")] {
+            let it = au.addItem(withTitle: t, action: a, keyEquivalent: k)   // non si vedono, ma le scorciatoie restano
+            it.target = self; it.isHidden = true; it.allowsKeyEquivalentWhenHidden = true
+        }
         let hpAir = mHp.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
         hpAir.target = self; hpAir.state = airHP ? .on : .off; airItem = hpAir
-        let hpOff = mHp.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
-        hpOff.target = self; hpOff.state = hpMute ? .on : .off
         let li = mHp.addItem(withTitle: "Loudness automatico a volume basso", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
         li.target = self; li.state = loudOn ? .on : .off; loudItem = li
         let ri = mHp.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")

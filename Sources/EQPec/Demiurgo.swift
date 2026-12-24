@@ -74,11 +74,6 @@ extension AppController {
         applyParam(); refreshCurve()
         flash(airHP ? "Cuffia: più aria, i tagli fra 2,5 e 9,5 kHz valgono un terzo" : "Cuffia: correzione piena")
     }
-    @objc func toggleHpMute(_ m: NSMenuItem) {
-        hpMute = !hpMute; m.state = hpMute ? .on : .off
-        applyParam(); refreshCurve()
-        flash(hpMute ? "Correzione della cuffia spenta: solo per confronto" : "Correzione della cuffia accesa")
-    }
     /// scritta di una manopola a zero nella pagina Colore
     func demiZero(_ key: String) -> String? {
         guard demiurgo, sup.on else { return nil }
