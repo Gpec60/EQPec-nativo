@@ -1968,16 +1968,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         p.map.relDb = rel; p.map.needsDisplay = true
         let pct = String(format: m < 0.1 ? "%.3f" : "%.2f", m).replacingOccurrences(of: ".", with: ",")
-        // 0.38.1 il totale lo comandano i bassi: si guarda anche quanto sono vicini alla musica da 500 Hz a 8 kHz, come fanno le barre
-        var mids: [Float] = []
-        for i in 0..<80 where sig[i] > -90 && rel[i] > -200 {
-            let f: Double = 20 * pow(1000.0, (Double(i) + 0.5) / 80)
-            if f > 500 && f < 8000 { mids.append(rel[i]) }
-        }
-        mids.sort()
-        let mid: Float = mids.isEmpty ? -200 : mids[mids.count / 2]
-        let near: Bool = m < 0.3 && mid > -40
-        let judge = near ? "pochi in tutto, ma vicini a voci e strumenti, dove si possono sentire" : m < 0.3 ? "non si sente" : m < 1.5 ? "si sente appena" : "si sente"
+        let judge = m < 0.3 ? "non si sente" : m < 1.5 ? "si sente appena" : "si sente"
         var s = "Il DAC aggiunge \(pct)% di suono che non c'era (rumore, difetti, stadio d'uscita): \(judge)."
         if worst >= 0 && m >= 0.3 { s += String(format: " Soprattutto a %@.", DSPPanel.hz(20 * pow(1000.0, (Double(worst) + 0.5) / 80))) }
         p.summary.stringValue = s
@@ -2036,7 +2027,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         p.map.relDb = rel; p.map.needsDisplay = true
         let pct = String(format: m < 0.1 ? "%.2f" : "%.1f", m).replacingOccurrences(of: ".", with: ",")
-        let judge = m < 0.3 ? "non si sentono" : m < 1.5 ? "si sentono appena" : "si sentono"
+        // 0.38.1 il totale lo comandano i bassi: si guarda anche quanto sono vicini alla musica da 500 Hz a 8 kHz, come fanno le barre
+        var mids: [Float] = []
+        for i in 0..<80 where sig[i] > -90 && rel[i] > -200 {
+            let f: Double = 20 * pow(1000.0, (Double(i) + 0.5) / 80)
+            if f > 500 && f < 8000 { mids.append(rel[i]) }
+        }
+        mids.sort()
+        let mid: Float = mids.isEmpty ? -200 : mids[mids.count / 2]
+        let near: Bool = m < 0.3 && mid > -40
+        let judge = near ? "pochi in tutto, ma vicini a voci e strumenti, dove si possono sentire" : m < 0.3 ? "non si sentono" : m < 1.5 ? "si sentono appena" : "si sentono"
         var s = "EQPec crea suoni nuovi, che nel brano non c'erano, pari al \(pct)% della musica: \(judge)."
         if worst >= 0 && m >= 0.3 {
             let f = 20 * pow(1000.0, (Double(worst) + 0.5) / 80)
