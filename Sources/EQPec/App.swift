@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.37.0"
+let appVersion = "0.37.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -76,7 +76,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard rateMode == 1, powered, audio.running, trackRate > 0, let out = audio.output, !out.isBluetooth else { return }
         var rg = out.rateRanges
         let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(trackRate, &rg, Int32(rg.count / 2), audio.sampleRate)
-        if abs(tgt - audio.sampleRate) > 1 { scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt))") }
+        let key = out.uid + " \(Int(trackRate))"
+        if abs(tgt - audio.sampleRate) <= 1 {
+            if abs(tgt - trackRate) > 1 && nativeNoted != key {   // il DAC non ha quella frequenza: si scrive una volta quali accetta
+                nativeNoted = key
+                Log.write("nativa: \(out.name) non ha \(Self.khzText(trackRate)), resta a \(Self.khzText(tgt)). Accetta: \(rg)")
+            }
+            return
+        }
+        // 0.37.1 si riprova anche a brano iniziato, al massimo 2 volte per brano-frequenza: niente riavvii a ripetizione
+        if nativeKey != key { nativeKey = key; nativeTries = 0 }
+        guard nativeTries < 2, !restartPending, Date().timeIntervalSince(nativeAt) > 5 else { return }
+        nativeTries += 1; nativeAt = Date()
+        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)")
+    }
+    var nativeKey = "", nativeNoted = "", nativeTries = 0, nativeAt = Date.distantPast
+    /// 0.37.1 perche' l'uscita non e' alla frequenza del brano ("" = lo e', o non e' su nativa)
+    func nativeWhy() -> String {
+        guard rateMode == 1, audio.running, trackRate > 0, abs(trackRate - audio.sampleRate) > 1 else { return "" }
+        guard let out = audio.output, !out.isBluetooth else { return "" }
+        let rg = out.rateRanges
+        var ok = false
+        for i in stride(from: 0, to: rg.count - 1, by: 2) where trackRate >= rg[i] - 1 && trackRate <= rg[i + 1] + 1 { ok = true }
+        return ok ? "l'uscita non ha cambiato" : "l'uscita non ha \(Self.khzText(trackRate))"
     }
     // 0.13.1 comandi dell'app Musica
     func musicCommand(_ c: String) {
@@ -170,7 +192,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let hi = inHF > -70 && trackBits == 0 ? " · alta risoluzione" : ""
         let src = trackRate > 0 ? "brano " + (trackCodec.isEmpty ? "" : trackCodec + " ") + Self.khzText(trackRate) : "ingresso \(o)"
         let kb = trackRate > 0 ? kbpsText() : ""
-        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(o)\(outB)" + (bt ? " (Bluetooth)" : rateMode == 0 ? "" : rateMode == 1 ? "" : " (scelta)")
+        let nw = nativeWhy()
+        let mode: String = bt ? " (Bluetooth)" : rateMode > 1 ? " (scelta)" : nw.isEmpty ? "" : " (\(nw))"
+        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(o)\(outB)" + mode
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
@@ -246,7 +270,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         trackBits = b; trackCodec = c; trackFromLog = fromLog
         let raw = nowPlaying.isEmpty ? "" : (musicFmt.info(trackStart: trackStart)?.codec ?? "")
         trackKbps = nowPlaying.isEmpty ? 0 : asKbps > 0 ? asKbps : c == "AAC" && raw == "qaac" ? 256 : 0   // lo streaming AAC di Apple Music e' a 256
-        if r != trackRate { trackRate = r; if r > 0 { Log.write("brano a \(r) Hz" + (b > 0 ? ", \(b) bit" : "") + (c.isEmpty ? "" : " \(c)") + (fromLog ? " (dal registro di Musica)" : "")) }; nativeCheck() }
+        if r != trackRate { trackRate = r; if r > 0 { Log.write("brano a \(r) Hz" + (b > 0 ? ", \(b) bit" : "") + (c.isEmpty ? "" : " \(c)") + (fromLog ? " (dal registro di Musica)" : "")) } }
+        nativeCheck()   // 0.37.1 a ogni lettura, non solo quando la frequenza cambia
     }
     var slNote = ""
     var lastPre = 0.0
