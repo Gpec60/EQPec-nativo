@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.38.0"
+let appVersion = "0.38.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2003,6 +2003,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let p = analysisPanel
         if bypass || !powered {
             p.summary.stringValue = bypass ? "EQPec in Bypass: esce il suono originale, nessuna aggiunta." : "EQPec è spento."
+            p.map.relDb = []; p.map.needsDisplay = true; p.causes.stringValue = ""; return
+        }
+        if gara.on { garaSeen = Date() }
+        if Date().timeIntervalSince(garaSeen) < 12 {   // 0.38.1 passando da A a B la misura vedeva il cambio di suono e lo chiamava distorsione
+            p.summary.stringValue = "Misura ferma durante la gara: riparte da sola fra qualche secondo."
             p.map.relDb = []; p.map.needsDisplay = true; p.causes.stringValue = ""; return
         }
         if anaEngine == nil { anaEngine = eqc_create(max(8000, rate)) }
