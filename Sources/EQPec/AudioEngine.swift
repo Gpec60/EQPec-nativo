@@ -177,6 +177,8 @@ final class AudioEngine {
         return (ri / ro - 1) * 1e6
     }
     /// 0.16.6 i due canali, ingresso e uscita dello stesso tratto (per la misura in stereo)
+    /// 0.41.1 quanti campioni servono per misurare i suoni aggiunti: sempre almeno un quarto di secondo. Con 8192 fissi, a 96 kHz, la misura sbagliava di molto
+    var distN: Int { sampleRate > 100000 ? 49152 : sampleRate > 50000 ? 24576 : 16384 }
     func recentStereo(_ n: Int) -> (inL: [Float], inR: [Float], outL: [Float], outR: [Float]) {
         var a = [Float](repeating: 0, count: n), b = a, c = a, d = a
         if let h = hal { eqc_hal_copy_recent_stereo(h, &a, &b, &c, &d, Int32(n)) }

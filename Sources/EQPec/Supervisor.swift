@@ -688,7 +688,8 @@ extension AppController {
             if sup.active(s) && supModuleOn(s) { if supSince[s] == nil { supSince[s] = Date() } } else { supSince[s] = nil }
         }
         // misure sul suono vero: suoni aggiunti, equilibrio, dinamica
-        let n = 16384
+        guard soundStill >= 1, !roomOn else { return }   // 0.41.1 si giudica solo a suono fermo
+        let n = audio.distN
         let st = audio.recentStereo(n)
         if supScratch == nil { supScratch = eqc_create(max(8000, audio.sampleRate)) }
         var lag: Int32 = 0
@@ -750,7 +751,7 @@ extension AppController {
         if supModuleOn("Timbro") {
             let c = d.double(forKey: "timColore"), a = d.double(forKey: "timAria"), sc = d.double(forKey: "timScena"), at = d.double(forKey: "timAttacco")
             // 0.20.1 di nuovo severo: sopra 0,3% di suoni aggiunti l'Attacco scende
-            if at > 0.05 && added > 0.3 && !supRamping.contains("Timbro") {   // 0.18.2 l'Attacco non deve sporcare i colpi
+            if at > 0.05 && added > 0.3 && tirSet["timAttacco"] == nil && pariSet.isEmpty && !supRamping.contains("Timbro") {   // 0.18.2 l'Attacco non deve sporcare i colpi
                 say("Timbro", 2, commaNum(String(format: "Attacco %.1f e suoni aggiunti al %.2f%%: i colpi si sporcano.", at, added)) + (sup.active("Timbro") ? " Lo abbasso." : ""))
                 if sup.active("Timbro"), Date().timeIntervalSince(supCorrAt["Attacco"] ?? .distantPast) > 30 {
                     let nd = (supDose["Attacco"] ?? 1) * 0.7

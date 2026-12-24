@@ -366,8 +366,8 @@ extension AppController {
         if Date().timeIntervalSince(scrDistAt) >= 2 {
             scrDistAt = Date()
             var m = -1.0
-            if audio.running && powered && !bypass {
-                let n = Spectrum.n, st = audio.recentStereo(n)
+            if audio.running && powered && !bypass && !roomOn && soundStill >= 1 {
+                let n = audio.distN, st = audio.recentStereo(n)
                 if diagEngine == nil { diagEngine = eqc_create(max(8000, audio.sampleRate)) }
                 var lag: Int32 = 0
                 m = Double(eqc_distortion_stereo(diagEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag))

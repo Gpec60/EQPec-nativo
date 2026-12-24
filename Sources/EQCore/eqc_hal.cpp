@@ -8,7 +8,7 @@
 #include <new>
 #include "split.h"
 
-namespace { const int kChunk = 1024; const int kRing = 8192; const int kCap = 1 << 18; }
+namespace { const int kChunk = 1024; const int kRing = 65536; const int kCap = 1 << 18; }
 
 struct eqc_hal {
     eqc_engine *engine;

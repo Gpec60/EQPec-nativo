@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.41.0"
+let appVersion = "0.41.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -324,6 +324,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var taste = TasteState()   // 0.39.0
     var parWait = false, parTicks = 0   // 0.41.0
+    // 0.41.1 da quanti secondi il suono e' fermo (Livello, bande, filtri, sapori, limitatore)
+    var soundSig: [Double] = [], soundMovedAt = Date()
+    var soundStill: Double { Date().timeIntervalSince(soundMovedAt) }
+    func soundWatch() {
+        var s: [Double] = [cur.level, limRed > 0.3 ? 1 : 0, bypass ? 1 : 0]
+        s += cur.gains
+        s += cur.advisor.map { $0.enabled ? $0.gain : 0 }
+        for k in Supervisor.saporiKeys { s.append(d.double(forKey: k)) }
+        for i in 0..<6 { s.append(d.double(forKey: "pal\(i)")) }
+        if s != soundSig { soundSig = s; soundMovedAt = Date() }
+    }
     var garaSeen = Date.distantPast   // 0.38.1
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
     var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
@@ -1641,8 +1652,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // misura vera: uscita meno ingresso passato per la stessa catena lineare (ritardo allineato, guadagno stimato)
         if diagEngine == nil { diagEngine = eqc_create(max(8000, rate)) }
         var lag: Int32 = 0
-        let st = audio.recentStereo(n)   // 0.16.6 in stereo, stesso tratto per ingresso e uscita
-        let m = eqc_distortion_stereo(diagEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag)
+        let nd = audio.distN, st = audio.recentStereo(nd)   // 0.16.6 in stereo, stesso tratto per ingresso e uscita
+        let m = soundStill < 1 ? -1 : eqc_distortion_stereo(diagEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(nd), &lag)
         if m >= 0 { diagHist.append(m); if diagHist.count > 5 { diagHist.removeFirst() } }
         let added = diagHist.isEmpty ? 0 : diagHist.sorted()[diagHist.count / 2]   // mediana degli ultimi 5 secondi
         let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardDiag; lastHardDiag = hard
@@ -1913,7 +1924,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         else {
             let lost = drIn - drOut
             // 0.16.7 sotto 1 punto: invariata; 1-2,5: l'equalizzazione sposta un po' i picchi (non e' compressione); oltre: comprime
-            let note = bypass ? "" : lost >= 2.5 ? " · EQPec comprime" : lost >= 1 ? " · quasi invariata (l'EQ sposta un po' i picchi)" : lost <= -1 ? " · EQPec apre" : " · invariata"
+            let note = bypass ? "" : lost >= 2.5 ? " · EQPec comprime" : lost >= 1 ? " · quasi invariata (l'EQ sposta un po' i picchi)" : lost <= -2.5 ? " · EQPec apre" : lost <= -1 ? " · quasi invariata" : " · invariata"
             t = String(format: "Dinamica: brano DR %.0f → dopo EQPec DR %.0f", drIn, drOut) + note
         }
         if analysisPanel.dynText.stringValue != t { analysisPanel.dynText.stringValue = t }
@@ -2007,7 +2018,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard anaTicks % 20 == 0 else { return }
         let p = analysisPanel
         if bypass || !powered {
-            p.summary.stringValue = bypass ? "EQPec in Bypass: esce il suono originale, nessuna aggiunta." : "EQPec è spento."
+            p.summary.stringValue = bypass ? "Parmenide acceso: esce il suono originale, nessuna aggiunta." : "EQPec è spento."
             p.map.relDb = []; p.map.needsDisplay = true; p.causes.stringValue = ""; return
         }
         if roomOn && !p.dacOnly {   // la stanza aggiunge riflessioni: non sono distorsione
@@ -2022,8 +2033,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if anaEngine == nil { anaEngine = eqc_create(max(8000, rate)) }
         if p.dacOnly { tickDacAnalysis(n); return }
         var sig = [Float](repeating: -160, count: 80), res = [Float](repeating: -160, count: 80)
-        let st = audio.recentStereo(n)   // 0.16.6 in stereo: Scena e ampiezza non contano piu' come suono aggiunto
-        let m = eqc_distortion_map_stereo(anaEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &sig, &res, 80, 20, 20000)
+        if soundStill < 1 {   // 0.41.1 Livello, filtri o sapori si stanno muovendo: la misura prenderebbe il movimento per distorsione
+            if p.map.relDb.isEmpty { p.summary.stringValue = "Il suono si sta assestando: misuro appena è fermo." }
+            anaTicks -= 4; return
+        }
+        let nd = audio.distN
+        let st = audio.recentStereo(nd)   // 0.16.6 in stereo: Scena e ampiezza non contano piu' come suono aggiunto
+        let m = eqc_distortion_map_stereo(anaEngine, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(nd), &sig, &res, 80, 20, 20000)
         if m < 0 { p.summary.stringValue = "Per misurare serve musica: fai partire un brano."; p.map.relDb = []; p.map.needsDisplay = true; return }
         var rel = [Float](repeating: -200, count: 80)
         var worst = -1, worstV: Float = -200
@@ -2057,7 +2073,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if cur.dsp.airOn { want.append("Aria (DSP)") }
         if cur.dsp.warmOn { want.append("Calore") }
         // 0.16.2 funzioni che alzano e abbassano il volume da sole: la misura le conta come differenza, ma non sono distorsione
-        let movers = [(cur.dsp.dessOn, "De-esser"), (cur.dsp.excOn, "Brillantezza"), (cur.dsp.dynOn, "EQ dinamico"), (cur.dsp.compOn, "Compressore"),
+        let hits: Bool = d.bool(forKey: "timOn") && d.double(forKey: "timAttacco") > 0.05   // 0.41.1 i colpi piu' netti sono volume che si muove
+        let movers = [(hits, "Attacco (i colpi più netti)"), (cur.dsp.dessOn, "De-esser"), (cur.dsp.excOn, "Brillantezza"), (cur.dsp.dynOn, "EQ dinamico"), (cur.dsp.compOn, "Compressore"),
                       (cur.dsp.agcOn, "Livello intelligente")].filter { $0.0 }.map { $0.1 }
         var bad: [String] = []
         let hard = UInt(eqc_hard_clips(audio.dsp))
@@ -3541,7 +3558,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         limRed = max(-l, limRed - 0.5)
         if limRed < 0.05 { limRed = 0 }
         limiterBox.reduction = limRed
-        if cur.limType == 0 {
+        if bypass {   // 0.41.1 l'originale non passa dal limitatore
+            limRed = 0; limiterBox.reduction = 0
+            limiterLabel.stringValue = "a riposo: suona l'originale"; limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
+        } else if cur.limType == 0 {
             limiterLabel.stringValue = "spento: nessuna protezione"; limiterLabel.textColor = Theme.dim; limiterBox.fill = Theme.panel
         } else if limRed > 0.05 {
             limiterLabel.stringValue = "attivo: abbassa " + String(format: "%.1f dB", limRed).replacingOccurrences(of: ".", with: ",")
@@ -3588,6 +3608,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         tickLoudness()   // 0.16.3
         tickInputTrim()  // 0.16.3
         tickAlbumMemory() // 0.16.3
+        soundWatch()      // 0.41.1
         if tickCount2 % 4 == 0 { tickKbps() }
         if tickCount2 % 2 == 0 { DACPanel.shared.source(trackBits: trackBits, inBits: inBits, rate: audio.sampleRate) }   // 0.14.0
         if tickCount2 % 2 == 0 && audio.running && !bypass {   // ogni secondo: bit del segnale in ingresso (maggioranza degli ultimi 5)
@@ -3715,7 +3736,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else {
             let (rate, why) = rateText()
             ratePopup.toolTip = why
-            text = (bypass ? "Bypass" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
+            text = (bypass ? "Originale" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
                 + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
             if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
