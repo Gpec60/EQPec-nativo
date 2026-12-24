@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.39.1"
+let appVersion = "0.39.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3856,60 +3856,62 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editItem.submenu = em
         let audioItem = NSMenuItem(); main.addItem(audioItem)
         let au = NSMenu(title: "Audio")
-        au.addItem(withTitle: "Prova suono (tono 2 s)", action: #selector(testTone), keyEquivalent: "").target = self
-        au.addItem(withTitle: "Bypass", action: #selector(toggleBypass), keyEquivalent: "b").target = self
-        au.addItem(withTitle: "DAC e Timbro…", action: #selector(showDAC), keyEquivalent: "d").target = self
-        au.addItem(withTitle: "Supervisore…", action: #selector(showSupervisor), keyEquivalent: "").target = self   // 0.17.0
-        au.addItem(withTitle: "Diario del suono…", action: #selector(showDiary), keyEquivalent: "").target = self   // 0.18.3
-        let ck = au.addItem(withTitle: "Orologio agganciato (senza ricalcolo)", action: #selector(toggleClockLock(_:)), keyEquivalent: "")   // 0.19.0
-        ck.target = self; ck.state = d.bool(forKey: "clockLock") ? .on : .off
-        ck.toolTip = "Il ponte EQPec segue l'orologio delle cuffie: macOS non deve più ricalcolare il segnale (bit perfect anche sull'orologio). Se non regge, EQPec torna da solo alla correzione di macOS."
-        let dx = au.addItem(withTitle: "Escludi i DAC virtuali (anche da Demiurgo e Tiranno)", action: #selector(toggleDacOut(_:)), keyEquivalent: "")
-        dx.target = self; dx.state = DACPanel.shared.excluded ? .on : .off; dacOutItem = dx
-        do {   // 0.16.3
-            let li = au.addItem(withTitle: "Loudness automatico a volume basso", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
-            li.target = self; li.state = loudOn ? .on : .off; loudItem = li
-            let ri = au.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
-            ri.target = self; ri.state = albumMemOn ? .on : .off
+        // 0.39.2 poche voci: quello che si usa ascoltando, il resto in cinque sottomenu
+        func sub(_ t: String) -> NSMenu {
+            let it = NSMenuItem(title: t, action: nil, keyEquivalent: ""), m = NSMenu(title: t)
+            it.submenu = m; au.addItem(it); return m
         }
+        au.addItem(withTitle: "Dillo al Demiurgo: com'è il suono?", action: #selector(tellOpen), keyEquivalent: "").target = self   // 0.39.1
         au.addItem(withTitle: "Epidauro: ascolta in un luogo…", action: #selector(roomOpen), keyEquivalent: "").target = self   // 0.38.0
-        do {   // 0.39.0
-            au.addItem(withTitle: "Dillo al Demiurgo: com'è il suono?", action: #selector(tellOpen), keyEquivalent: "").target = self   // 0.39.1
-            au.addItem(pariMenu())
-            let tf = au.addItem(withTitle: "Tiranno a dose piena", action: #selector(toggleTirFull(_:)), keyEquivalent: "")
-            tf.target = self; tf.state = tirFull ? .on : .off
-            let ti = au.addItem(withTitle: "Demiurgo: impara i miei gusti", action: #selector(toggleTaste(_:)), keyEquivalent: "")
-            ti.target = self; ti.state = tasteOn ? .on : .off
-            au.addItem(withTitle: "Cosa ha imparato il Demiurgo…", action: #selector(tasteShow), keyEquivalent: "").target = self
-        }
-        au.addItem(withTitle: "Gara: trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
-        au.addItem(withTitle: "Gara dei sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
-        au.addItem(withTitle: "Esporta il suono per il DAC vero (CamillaDSP)…", action: #selector(exportCamilla), keyEquivalent: "").target = self
-        let hpAir = au.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
+        au.addItem(.separator())
+        let mDemi = sub("Demiurgo e Tiranno"), mGara = sub("Gara"), mCmp = sub("Confronto")
+        au.addItem(.separator())
+        let mHp = sub("Cuffia e memoria"), mTec = sub("Tecnico")
+        let ti = mDemi.addItem(withTitle: "Demiurgo: impara i miei gusti", action: #selector(toggleTaste(_:)), keyEquivalent: "")
+        ti.target = self; ti.state = tasteOn ? .on : .off
+        mDemi.addItem(withTitle: "Cosa ha imparato il Demiurgo…", action: #selector(tasteShow), keyEquivalent: "").target = self
+        mDemi.addItem(pariMenu())
+        let tf = mDemi.addItem(withTitle: "Tiranno a dose piena", action: #selector(toggleTirFull(_:)), keyEquivalent: "")
+        tf.target = self; tf.state = tirFull ? .on : .off
+        mGara.addItem(withTitle: "Trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
+        mGara.addItem(withTitle: "Sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
+        mCmp.addItem(withTitle: "Originale (Parmenide)", action: #selector(toggleBypass), keyEquivalent: "b").target = self
+        mCmp.addItem(withTitle: "Memoria A", action: #selector(selectA), keyEquivalent: "1").target = self
+        mCmp.addItem(withTitle: "Memoria B", action: #selector(selectB), keyEquivalent: "2").target = self
+        let hpAir = mHp.addItem(withTitle: "Cuffia: lascia passare l'aria dei musicisti", action: #selector(toggleAirHP(_:)), keyEquivalent: "")
         hpAir.target = self; hpAir.state = airHP ? .on : .off; airItem = hpAir
-        let hpOff = au.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
+        let hpOff = mHp.addItem(withTitle: "Cuffia: correzione spenta (per confronto)", action: #selector(toggleHpMute(_:)), keyEquivalent: "")
         hpOff.target = self; hpOff.state = hpMute ? .on : .off
-        au.addItem(withTitle: "A", action: #selector(selectA), keyEquivalent: "1").target = self
-        au.addItem(withTitle: "B", action: #selector(selectB), keyEquivalent: "2").target = self
-        au.addItem(.separator())
-        let bmode = d.string(forKey: "bridge") ?? "eqpec"
-        let b1 = NSMenuItem(title: "Ponte: EQPec 2ch", action: #selector(bridgeEQPec), keyEquivalent: "")
-        b1.target = self; b1.state = bmode == "blackhole" ? .off : .on; au.addItem(b1)
-        let b2 = NSMenuItem(title: "Ponte: BlackHole 2ch", action: #selector(bridgeBlackHole), keyEquivalent: "")
-        b2.target = self; b2.state = bmode == "blackhole" ? .on : .off; au.addItem(b2)
-        bridgeItems = [b1, b2]
-        au.addItem(.separator())
+        let li = mHp.addItem(withTitle: "Loudness automatico a volume basso", action: #selector(toggleLoudness(_:)), keyEquivalent: "")
+        li.target = self; li.state = loudOn ? .on : .off; loudItem = li
+        let ri = mHp.addItem(withTitle: "Ricorda le regolazioni per ogni disco", action: #selector(toggleAlbumMemory(_:)), keyEquivalent: "")
+        ri.target = self; ri.state = albumMemOn ? .on : .off
         let po = NSMenuItem(title: "Ricorda il setup per ogni uscita", action: #selector(togglePerOutput(_:)), keyEquivalent: "")
         po.target = self; po.state = perOutput ? .on : .off
         po.toolTip = "Cuffie, AirPods, DAC: ognuna ritrova l'ultimo setup (bande, preset, DSP) che hai usato con lei"
-        au.addItem(po)
+        mHp.addItem(po)
+        mTec.addItem(withTitle: "DAC e Timbro…", action: #selector(showDAC), keyEquivalent: "d").target = self
+        mTec.addItem(withTitle: "Diario del suono…", action: #selector(showDiary), keyEquivalent: "").target = self   // 0.18.3
+        mTec.addItem(withTitle: "Esporta il suono per il DAC vero (CamillaDSP)…", action: #selector(exportCamilla), keyEquivalent: "").target = self
+        mTec.addItem(.separator())
+        let ck = mTec.addItem(withTitle: "Orologio agganciato (senza ricalcolo)", action: #selector(toggleClockLock(_:)), keyEquivalent: "")   // 0.19.0
+        ck.target = self; ck.state = d.bool(forKey: "clockLock") ? .on : .off
+        ck.toolTip = "Il ponte EQPec segue l'orologio delle cuffie: macOS non deve più ricalcolare il segnale (bit perfect anche sull'orologio). Se non regge, EQPec torna da solo alla correzione di macOS."
+        let dx = mTec.addItem(withTitle: "Escludi i DAC virtuali (anche da Demiurgo e Tiranno)", action: #selector(toggleDacOut(_:)), keyEquivalent: "")
+        dx.target = self; dx.state = DACPanel.shared.excluded ? .on : .off; dacOutItem = dx
         let ba = NSMenuItem(title: "Bluetooth: collegamento combinato (come fino alla 0.13.6)", action: #selector(toggleBtAggregate(_:)), keyEquivalent: "")
         ba.target = self; ba.state = d.bool(forKey: "btAggregate") ? .on : .off
         ba.toolTip = "Di solito spento: con il Bluetooth EQPec legge il ponte e scrive alla cuffia separatamente (meno ritardo). Accendilo solo se il Bluetooth ha problemi."
-        au.addItem(ba)
-        au.addItem(.separator())
-        au.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
-        au.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
+        mTec.addItem(ba)
+        mTec.addItem(.separator())
+        let bmode = d.string(forKey: "bridge") ?? "eqpec"
+        let b1 = NSMenuItem(title: "Ponte: EQPec 2ch", action: #selector(bridgeEQPec), keyEquivalent: "")
+        b1.target = self; b1.state = bmode == "blackhole" ? .off : .on; mTec.addItem(b1)
+        let b2 = NSMenuItem(title: "Ponte: BlackHole 2ch", action: #selector(bridgeBlackHole), keyEquivalent: "")
+        b2.target = self; b2.state = bmode == "blackhole" ? .on : .off; mTec.addItem(b2)
+        bridgeItems = [b1, b2]
+        mTec.addItem(withTitle: "Installa driver EQPec…", action: #selector(installDriver), keyEquivalent: "").target = self
+        mTec.addItem(withTitle: "Disinstalla driver EQPec…", action: #selector(uninstallDriver), keyEquivalent: "").target = self
         audioItem.submenu = au
         let viewItem = NSMenuItem(); main.addItem(viewItem)
         let vm = NSMenu(title: "Vista")
