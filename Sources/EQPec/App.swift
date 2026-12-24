@@ -322,6 +322,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var roomKey = "", roomRate = 0.0, roomBusy = false, roomFail = false   // 0.38.0 Epidauro
     var roomInfo = eqc_room_info(rt60: 0, first_ms: 0, direct_db: 0, dist: 0)
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
+    var garaSeen = Date.distantPast   // 0.38.1
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
     var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
     let garaSide = GaraCover(frame: .zero), garaMid = GaraCover(frame: .zero)
@@ -1967,7 +1968,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         p.map.relDb = rel; p.map.needsDisplay = true
         let pct = String(format: m < 0.1 ? "%.3f" : "%.2f", m).replacingOccurrences(of: ".", with: ",")
-        let judge = m < 0.3 ? "non si sente" : m < 1.5 ? "si sente appena" : "si sente"
+        // 0.38.1 il totale lo comandano i bassi: si guarda anche quanto sono vicini alla musica da 500 Hz a 8 kHz, come fanno le barre
+        var mids: [Float] = []
+        for i in 0..<80 where sig[i] > -90 && rel[i] > -200 {
+            let f: Double = 20 * pow(1000.0, (Double(i) + 0.5) / 80)
+            if f > 500 && f < 8000 { mids.append(rel[i]) }
+        }
+        mids.sort()
+        let mid: Float = mids.isEmpty ? -200 : mids[mids.count / 2]
+        let near: Bool = m < 0.3 && mid > -40
+        let judge = near ? "pochi in tutto, ma vicini a voci e strumenti, dove si possono sentire" : m < 0.3 ? "non si sente" : m < 1.5 ? "si sente appena" : "si sente"
         var s = "Il DAC aggiunge \(pct)% di suono che non c'era (rumore, difetti, stadio d'uscita): \(judge)."
         if worst >= 0 && m >= 0.3 { s += String(format: " Soprattutto a %@.", DSPPanel.hz(20 * pow(1000.0, (Double(worst) + 0.5) / 80))) }
         p.summary.stringValue = s
@@ -2055,7 +2065,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         if let q = qualityNote() { lines.insert(q, at: 0) }
         if !movers.isEmpty { lines.append("Con " + movers.joined(separator: ", ") + " accesi il numero è più alto del vero: alzano e abbassano il volume da soli mentre lavorano, e la misura lo conta come differenza, ma non è distorsione.") }
-        if want.isEmpty && bad.isEmpty && movers.isEmpty { lines.append(m < 0.3 ? "Tutto pulito: EQPec non aggiunge niente che si senta." : "Non so da dove vengono. Acceso adesso: " + activeAll() + ".") }
+        if want.isEmpty && bad.isEmpty && movers.isEmpty { lines.append(m < 0.3 && !near ? "Tutto pulito: EQPec non aggiunge niente che si senta." : "Non so da dove vengono. Acceso adesso: " + activeAll() + ".") }
         p.causes.stringValue = lines.joined(separator: "\n")
     }
 
