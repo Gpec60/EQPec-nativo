@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.43.1"
+let appVersion = "0.43.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -194,7 +194,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let kb = trackRate > 0 ? kbpsText() : ""
         let nw = nativeWhy()
         let mode: String = bt ? " (Bluetooth)" : rateMode > 1 ? " (scelta)" : nw.isEmpty ? "" : " (\(nw))"
-        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(o)\(outB)" + mode
+        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(audio.output?.name ?? "uscita") \(o)\(outB)" + mode   // 0.43.2 si vede dove suona
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
@@ -1020,6 +1020,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             outputPopup.lastItem?.representedObject = o.uid
         }
         if let i = outs.firstIndex(where: { $0.uid == outputUID }) { outputPopup.selectItem(at: i) }
+    }
+
+    /// 0.43.2 clic sulla riga in basso: scegli l'uscita da qualsiasi pagina
+    func outputMenu(from v: NSView) {
+        let m = NSMenu(title: "Uscita")
+        for o in AudioDevice.all().filter({ $0.isRealOutput }) {
+            let i = NSMenuItem(title: o.displayName, action: #selector(outputFromMenu(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = o.uid; i.state = o.uid == audio.output?.uid ? .on : .off
+            m.addItem(i)
+        }
+        m.popUp(positioning: nil, at: NSPoint(x: v.bounds.midX - 80, y: 0), in: v)
+    }
+    @objc func outputFromMenu(_ i: NSMenuItem) {
+        guard let uid = i.representedObject as? String, uid != audio.output?.uid else { return }
+        outputUID = uid; d.set(uid, forKey: "outputUID")
+        if powered { startAudio() } else { refreshOutputs() }
     }
 
     @objc func outputPicked(_ s: NSPopUpButton) {

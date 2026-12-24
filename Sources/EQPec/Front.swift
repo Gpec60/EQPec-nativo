@@ -791,6 +791,7 @@ extension AppController {
         f.build()
         f.kDisc.onClick = { [weak self] in self?.musicAlbumStart() }
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
+        f.line.onClick = { [weak self] in if let s = self { s.outputMenu(from: s.frontPanel.line) } }   // 0.43.2
         f.kPlay.onClick = { [weak self] in self?.musicPlayPause() }
         f.kNext.onClick = { [weak self] in self?.musicNext() }
         f.track.onSeek = { [weak self] s in if self?.nowPlaying.isEmpty ?? true { return }; self?.posClock = Double(s); self?.posAt = Date(); self?.musicCommand("set player position to \(s)") }
@@ -1135,7 +1136,7 @@ extension AppController {
         for (i, k) in f.groups.enumerated() { k.on = i == gi }
         f.keyA.on = active == 0; f.keyB.on = active == 1; f.keyOrig.on = bypass
         f.keyOn.on = powered; f.keyOn.title = powered ? "Acceso" : "Spento"
-        f.line.small = statusLabel.stringValue; f.line.toolTip = statusLabel.stringValue
+        f.line.small = statusLabel.stringValue; f.line.toolTip = statusLabel.stringValue + "\nClic: scegli l'uscita"
         let c = statusDot.textColor
         let col = c == Theme.red ? Front.red : c == Theme.amber ? Front.amber : Front.dim
         if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }
