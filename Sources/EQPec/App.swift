@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.38.1"
+let appVersion = "0.39.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -322,6 +322,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var roomKey = "", roomRate = 0.0, roomBusy = false, roomFail = false   // 0.38.0 Epidauro
     var roomInfo = eqc_room_info(rt60: 0, first_ms: 0, direct_db: 0, dist: 0)
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
+    var taste = TasteState()   // 0.39.0
     var garaSeen = Date.distantPast   // 0.38.1
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
     var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
@@ -3872,6 +3873,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ri.target = self; ri.state = albumMemOn ? .on : .off
         }
         au.addItem(withTitle: "Epidauro: ascolta in un luogo…", action: #selector(roomOpen), keyEquivalent: "").target = self   // 0.38.0
+        do {   // 0.39.0
+            au.addItem(pariMenu())
+            let tf = au.addItem(withTitle: "Tiranno a dose piena", action: #selector(toggleTirFull(_:)), keyEquivalent: "")
+            tf.target = self; tf.state = tirFull ? .on : .off
+            let ti = au.addItem(withTitle: "Demiurgo: impara i miei gusti", action: #selector(toggleTaste(_:)), keyEquivalent: "")
+            ti.target = self; ti.state = tasteOn ? .on : .off
+            au.addItem(withTitle: "Cosa ha imparato il Demiurgo…", action: #selector(tasteShow), keyEquivalent: "").target = self
+        }
         au.addItem(withTitle: "Gara: trova il tuo suono…", action: #selector(garaOpen), keyEquivalent: "").target = self   // 0.36.0
         au.addItem(withTitle: "Gara dei sapori: costruisci il Tiranno…", action: #selector(garaSaporiOpen), keyEquivalent: "").target = self   // 0.37.0
         au.addItem(withTitle: "Esporta il suono per il DAC vero (CamillaDSP)…", action: #selector(exportCamilla), keyEquivalent: "").target = self

@@ -15,8 +15,20 @@ extension AppController {
     var tirSet: [String: Any] {
         guard tiranno, !gara.on, let v = d.dictionary(forKey: "tirFlavor") else { return [:] }
         var o: [String: Any] = [:]
-        for (k, x) in v { o[k] = Supervisor.typed(k, x) }
+        for (k, x) in v {
+            let t = Supervisor.typed(k, x)
+            if !tirFull, Self.tirScaled.contains(k), let a = t as? Double { o[k] = a / 2 } else { o[k] = t }
+        }
         return o
+    }
+    /// 0.39.0 a confronto veloce vince chi brilla di piu', ma a lungo stanca: di serie i sapori valgono la meta' di quelli della gara
+    var tirFull: Bool { d.bool(forKey: "tirFull") }
+    static let tirScaled: Set<String> = ["timColore", "timAttacco", "timAria", "timScena", "harmAmount", "pulLowBoost", "pulHighBoost"]
+    @objc func toggleTirFull(_ m: NSMenuItem) {
+        d.set(!tirFull, forKey: "tirFull"); m.state = tirFull ? .on : .off
+        if tiranno { DACPanel.shared.supSet(Self.saporiBase.merging(tirSet) { $1 }.merging(pariSet) { $1 }) }
+        flash(tirFull ? "Tiranno a dose piena, come nella gara" : "Tiranno a mezza dose")
+        frontRefresh()
     }
     var tirNames: String { d.dictionary(forKey: "tirFlavor") == nil ? "" : (d.stringArray(forKey: "tirNames") ?? []).joined(separator: ", ") }
     func demiHas(_ tone: String) -> Bool { demiurgo && demiTone == tone }
@@ -82,14 +94,14 @@ extension AppController {
         garaEnd(restore: true)
         if tiranno {
             d.set(false, forKey: "tiranno")
-            if !tirNames.isEmpty { DACPanel.shared.supSet(Self.saporiBase) }
+            if !tirNames.isEmpty { DACPanel.shared.supSet(Self.saporiBase.merging(pariSet) { $1 }) }
             diaryEvent("Tiranno spento", who: "Tu")
             flash(tirNames.isEmpty ? "Tiranno spento: voci e corde tornano al loro posto" : "Tiranno spento: via i sapori")
         } else {
             if !demiurgo { demiurgoPressed() }
             d.set(true, forKey: "tiranno")
             let t = tirSet
-            if !t.isEmpty { DACPanel.shared.supSet(Self.saporiBase.merging(t) { $1 }) }
+            if !t.isEmpty { DACPanel.shared.supSet(Self.saporiBase.merging(t) { $1 }.merging(pariSet) { $1 }) }
             let what: String = t.isEmpty ? "voci e corde un passo avanti" : tirNames
             diaryEvent("Tiranno acceso: " + what, who: "Tu")
             flash("Tiranno acceso: " + what + ". Il volume si pareggia da solo in un minuto")

@@ -580,7 +580,7 @@ extension AppController {
             }
         }
         if supBackoff < 2 {   // 0.37.0 Tiranno: i sapori scelti nella gara, qualunque sia il genere
-            for (k, v) in tirSet {
+            for (k, v) in tirSet.merging(pariSet, uniquingKeysWith: { $1 }) {   // 0.39.0 anche la dose di armoniche pari
                 set.removeValue(forKey: k)
                 if let b = v as? Bool, Self.supBools.contains(k) { flag(k, b) } else if let i = v as? Int, Self.supInts.contains(k) { pick(k, i) } else if let x = v as? Double { ramp(k, x, max(0.1, abs(x) / 6)) }
             }
@@ -608,6 +608,7 @@ extension AppController {
         sup.status(hears: (supUncertain ? "Stima incerta → " : "Sento: ") + "\(Advisor.sceneNames[supScene]) (\(supHow))" + dyn,
                    doing: parts.joined(separator: " · ").replacingOccurrences(of: ".", with: ","))
         supRefreshButton()
+        tasteTick()   // 0.39.0
         if supTicks % 20 == 0 { supJudge(r) }   // 0.18.0 rapporto e giudizio ogni 10 secondi
     }
 
