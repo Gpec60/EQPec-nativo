@@ -121,6 +121,11 @@ extension AppController {
         guard a > 0, b > 0 else { return 0 }
         return 10 * log10(b / a) + s.profile.preamp * pa - (s.dsp.xfeedOn ? 1.2 : 0)
     }
+    /// 0.40.4 il Livello che fa suonare questa impostazione forte quanto l'originale; nil se non c'e' ancora musica per misurare
+    func parLevel(_ s: Setup) -> Double? {
+        guard garaSpec.reduce(0, +) > 0 else { return nil }
+        return max(-12, min(10, -garaLoud(s)))
+    }
     func garaCovers(_ on: Bool) {
         if on, garaSide.superview == nil, let p = pageView {
             garaSide.frame = NSRect(x: 818, y: 104, width: 252, height: 536); garaSide.text = "Gara in corso"
