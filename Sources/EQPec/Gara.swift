@@ -99,7 +99,7 @@ extension AppController {
         guard fr.count > 10, let e = eqc_create(audio.sampleRate > 0 ? audio.sampleRate : 44100) else { return 0 }
         defer { eqc_destroy(e) }
         eqc_set_graphic_q(e, s.bandQ); eqc_set_graphic(e, s.gains)
-        let pa = max(0, min(1, s.dsp.profAmount))
+        let pa = hpMute ? 0 : max(0, min(1, s.dsp.profAmount))   // 0.40.2
         let prof: [Filter] = s.profile.filters.map { (g: Filter) -> Filter in var f = g; f.gain *= pa; return f }
         var c = Array((prof + s.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         eqc_set_param(e, &c, Int32(c.count), 0)

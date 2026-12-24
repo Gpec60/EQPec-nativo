@@ -8,6 +8,8 @@ struct Prova: Codable {
     var setup = Setup()
     var orig = false, demi = false, tir = false, tirFull = false, room = false
     var place = 0, pari = 0
+    var dv: Double? = nil                  // 0.40.2 quanto suonava piu' forte (+) o piu' piano (-) dell'originale, in dB
+    var fair: Bool { dv.map { abs($0) <= 1 } ?? !(what.contains("cuffia nuda")) }
 }
 
 final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -21,6 +23,8 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private let vote = NSSegmentedControl(labels: (1...10).map { String($0) }, trackingMode: .selectOne, target: nil, action: nil)
     private let word = NSPopUpButton(frame: .zero, pullsDown: false), note = NSTextField(string: "")
     private var timer: Timer?
+    private weak var hpKey: NSButton?
+    var hpText = "Cuffia 100%" { didSet { if hpKey?.title != hpText { hpKey?.title = hpText } } }
     private(set) var rows: [Prova] = {
         guard let x = try? Data(contentsOf: ProveWindow.file) else { return [] }
         return (try? JSONDecoder().decode([Prova].self, from: x)) ?? []
@@ -61,17 +65,18 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
         // 0.40.0 cosa ascoltare: i confronti e le gare che prima stavano nel menu Audio
         let c = label("Ascolta", 12, Theme.dim); c.frame = NSRect(x: 16, y: 98, width: 54, height: 18); v.addSubview(c)
-        let tests = ["Originale", "A", "B", "Demiurgo", "Tiranno", "Cuffia nuda", "Epidauro…", "Gara…", "Sapori…"], widths: [CGFloat] = [92, 44, 44, 96, 88, 108, 100, 80, 90]
+        let tests = ["Originale", "A", "B", "Demiurgo", "Tiranno", "Cuffia 100%", "Epidauro…", "Gara…", "Sapori…"], widths: [CGFloat] = [92, 44, 44, 96, 88, 108, 100, 80, 90]
         var tx: CGFloat = 70
         for (i, n) in tests.enumerated() {
             let b = NSButton(title: n, target: nil, action: nil); b.bezelStyle = .rounded
             b.frame = NSRect(x: tx, y: 92, width: widths[i], height: 30); tx += widths[i]; v.addSubview(b)
-            b.toolTip = i == 5 ? "Spegne o riaccende la correzione della cuffia, solo per confronto" : nil
+            b.toolTip = i == 5 ? "Quanto vale la correzione della cuffia: 100%, 50% o niente. Il volume resta pari" : nil
+            if i == 5 { hpKey = b }
             wire(b) { [weak self] in self?.onTest?(i); self?.showNow() }
         }
         let sv = NSScrollView(frame: NSRect(x: 16, y: 134, width: w - 32, height: h - 134 - 86))
         sv.autoresizingMask = [.width, .height]; sv.hasVerticalScroller = true; sv.borderType = .lineBorder
-        let cols: [(String, String, CGFloat)] = [("vote", "Voto", 44), ("what", "Suono", 270), ("word", "Com'è", 100), ("track", "Brano", 180), ("out", "Uscita", 100), ("at", "Ora", 74), ("note", "Nota", 160)]
+        let cols: [(String, String, CGFloat)] = [("vote", "Voto", 44), ("what", "Suono", 270), ("word", "Com'è", 100), ("track", "Brano", 180), ("dv", "Vol.", 44), ("out", "Uscita", 90), ("at", "Ora", 74), ("note", "Nota", 160)]
         for (id, title, cw) in cols {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id)); c.title = title; c.width = cw
             c.isEditable = id == "note"
@@ -112,7 +117,9 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     }
     private func showNow() {
         guard let p = snap?() else { return }
-        let t = "Adesso: " + p.what + (p.track.isEmpty ? "" : "\n" + p.track)
+        let v = p.dv ?? 0
+        let vol: String = abs(v) <= 1 ? "volume pari" : String(format: v > 0 ? "%.0f dB più forte: aspetta" : "%.0f dB più piano: aspetta", abs(v))
+        let t = "Adesso: " + p.what + "   ·   " + vol + (p.track.isEmpty ? "" : "\n" + p.track)
         if now.stringValue != t { now.stringValue = t }
     }
     private func mark() {
@@ -131,7 +138,8 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private func ranking() -> String {
         guard !rows.isEmpty else { return "Ascolta, scegli un voto e premi Segna. Il suono, il brano e l'uscita li scrivo io." }
         var sum: [String: (Int, Int)] = [:]
-        for r in rows { let o = sum[r.what] ?? (0, 0); sum[r.what] = (o.0 + r.vote, o.1 + 1) }
+        for r in rows where r.fair { let o = sum[r.what] ?? (0, 0); sum[r.what] = (o.0 + r.vote, o.1 + 1) }
+        guard !sum.isEmpty else { return "Nessun voto a volume pari: aspetta che in alto ci sia scritto «volume pari», poi segna." }
         let list = sum.keys.map { (k: String) -> (String, Double, Int) in
             let v = sum[k] ?? (0, 1)
             return (k, Double(v.0) / Double(v.1), v.1)
@@ -140,7 +148,10 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             let m = String(format: "%.1f", x.1).replacingOccurrences(of: ".", with: ",")
             return x.0 + ": " + m + (x.2 == 1 ? " (1 prova)" : " (\(x.2) prove)")
         }
-        return "In testa: " + top.joined(separator: "   ·   ") + (list[0].2 < 3 ? "   Con meno di 3 prove può essere un caso." : "")
+        var t: String = "In testa: " + top.joined(separator: "   ·   ")
+        if list[0].2 < 3 { t += "   Con meno di 3 prove può essere un caso." }
+        if rows.contains(where: { !$0.fair }) { t += "   I voti a volume diverso non contano." }
+        return t
     }
     private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d/M H:mm"; return f }()
     private func text(_ r: Prova, _ id: String) -> String {
@@ -150,13 +161,16 @@ final class ProveWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         case "word": return r.word
         case "track": return r.track
         case "out": return r.out
+        case "dv":
+            guard let v = r.dv else { return r.fair ? "" : "no" }
+            return abs(v) < 0.5 ? "pari" : String(format: "%+.0f", v)
         case "at": return Self.clock.string(from: r.at)
         default: return r.note
         }
     }
     private func asText() -> String {
-        let ids = ["at", "vote", "what", "word", "track", "out", "note"]
-        return (["Ora\tVoto\tSuono\tCom'è\tBrano\tUscita\tNota"] + rows.map { (r: Prova) -> String in ids.map { text(r, $0) }.joined(separator: "\t") }).joined(separator: "\n")
+        let ids = ["at", "vote", "what", "word", "track", "dv", "out", "note"]
+        return (["Ora\tVoto\tSuono\tCom'è\tBrano\tVol.\tUscita\tNota"] + rows.map { (r: Prova) -> String in ids.map { text(r, $0) }.joined(separator: "\t") }).joined(separator: "\n")
     }
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
@@ -177,6 +191,7 @@ extension AppController {
         w.onTest = { [weak self] k in self?.provaTest(k) }
         w.show()
     }
+    var hpWord: String { hpMute ? "niente" : String(format: "%.0f%%", cur.dsp.profAmount * 100) }
     func provaTest(_ k: Int) {
         if bypass && k != 0 { toggleBypass() }   // con l'originale acceso gli altri tasti non si sentirebbero
         switch k {
@@ -186,8 +201,16 @@ extension AppController {
         case 3: demiurgoPressed()
         case 4: tirannoPressed()
         case 5:
-            hpMute.toggle(); applyParam(); refreshCurve()
-            flash(hpMute ? "Correzione della cuffia spenta: solo per confronto" : "Correzione della cuffia accesa")
+            guard !cur.profile.filters.isEmpty else { flash("Nessuna correzione della cuffia da cambiare"); return }
+            let before: Double = garaLoud(cur), pa = cur.dsp.profAmount
+            if hpMute { hpMute = false; cur.dsp.profAmount = 1 }
+            else if pa > 0.75 { cur.dsp.profAmount = 0.5 }
+            else { hpMute = true }
+            let after: Double = garaLoud(cur)
+            if garaSpec.reduce(0, +) > 0 { cur.level = max(-24, min(12, cur.level + before - after)); d.set(cur.level, forKey: "userLevel") }
+            pkAt0 = 0
+            applySetup(); refreshCurve(); saveState()
+            flash("Correzione della cuffia: " + hpWord)
         case 6: roomOpen()
         case 7: window.makeKeyAndOrderFront(nil); garaOpen()
         default: window.makeKeyAndOrderFront(nil); garaSaporiOpen()
@@ -199,12 +222,14 @@ extension AppController {
         p.out = audio.output?.name ?? ""
         p.setup = cur; p.orig = bypass; p.demi = demiurgo; p.tir = tiranno; p.tirFull = tirFull
         p.room = roomOn; p.place = roomPlace; p.pari = pariDose
+        p.dv = bypass || !powered ? 0 : eqc_bypass_match_db(audio.dsp)
+        ProveWindow.shared.hpText = "Cuffia " + hpWord
         if !powered { p.what = "EQPec spento"; return p }
         if bypass { p.what = "Originale (Parmenide)"; return p }
         var s: [String] = [demiurgo ? (tiranno ? (tirFull ? "Demiurgo + Tiranno pieno" : "Demiurgo + Tiranno") : "Demiurgo") : sup.on ? "Supervisore" : "A mano"]
         if !cur.name.isEmpty { s.append(cur.name) }
         if demiurgo { s.append("pari: " + ["niente", "un filo", "un po'", "tante"][pariDose]) }
-        if hpMute { s.append("cuffia nuda") }
+        if !cur.profile.filters.isEmpty && (hpMute || cur.dsp.profAmount < 0.99) { s.append(hpMute ? "cuffia nuda" : "cuffia " + hpWord) }
         if roomOn { s.append("Epidauro " + RoomPlace.all[roomPlace].name) }
         p.what = s.joined(separator: " · ")
         return p
