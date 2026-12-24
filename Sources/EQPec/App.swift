@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.40.0"
+let appVersion = "0.40.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2103,8 +2103,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
-        if !demiurgo && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(0, d.double(forKey: "userLevel")) {
-            cur.level = min(0, d.double(forKey: "userLevel"), cur.level + 0.25)
+        if !demiurgo && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(max(0, -lastPre), d.double(forKey: "userLevel")) {   // 0.40.1 si puo' riprendere anche quello che toglie la cuffia
+            cur.level = min(max(0, -lastPre), d.double(forKey: "userLevel"), cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")
             if Int(cur.level * 4) % 4 == 0 { Log.write(String(format: "livello rialzato: %.1f dB (stesso volume dell'originale)", cur.level)) }

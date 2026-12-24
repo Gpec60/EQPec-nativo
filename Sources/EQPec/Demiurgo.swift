@@ -191,11 +191,14 @@ extension AppController {
             s.dsp.barkOn = cur.dsp.barkOn; s.dsp.profAmount = cur.dsp.profAmount
             s.bandQ = cur.bandQ; s.qIndex = cur.qIndex; s.layout = cur.layout
             s.points = cur.points; s.filters = cur.filters; s.name = cur.name
+            // 0.40.1 cuffia e bande restano, quindi anche il volume: prima tornava il Livello vecchio e si sentiva pianissimo
+            let dl: Double = garaSpec.reduce(0, +) > 0 ? garaLoud(cur) - garaLoud(s) : 0
+            s.level = max(-24, min(12, cur.level + max(-6, min(6, dl))))
             cur = s
         }
         for s in Supervisor.scenarios { if let m = b["mode_" + s] as? Int, let v = SupMode(rawValue: m) { sup.setMode(s, v) } }
         if let f = b["filt"] as? Bool { d.set(f, forKey: "filtAuto") } else { d.removeObject(forKey: "filtAuto") }
-        d.set(b["user"] as? Double ?? cur.level, forKey: "userLevel")
+        d.set(cur.level, forKey: "userLevel")
         d.set(b["genre"] as? Int ?? 0, forKey: "genrePreset")
         let a = b["auto"] as? Bool ?? false
         if a != anaAuto { analysisPanel.autoCheck.state = a ? .on : .off; analysisPanel.onAuto?(a) }
