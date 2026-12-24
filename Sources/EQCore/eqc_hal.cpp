@@ -28,6 +28,7 @@ struct eqc_hal {
     float rawL[kBit], rawR[kBit], bOutL[kBit], bOutR[kBit];   // 0.16.6 i due canali, per la misura in stereo
     std::atomic<unsigned long> jumpIn, jumpOut, holes;
     int zeroRun; float lastNZ;
+    std::atomic<unsigned long> skips; double wantTime;   // 0.42.1 giri saltati: il tempo dell'uscita ha fatto un salto
     std::atomic<unsigned long> guards;   // blocchi d'ingresso rovinati e ammutoliti
     int guardHold; float guardGain;
     float cap[2 * kCap]; std::atomic<unsigned> cpos;   // ultimi ~6 s d'ingresso grezzo (per il file del colpo)
@@ -53,6 +54,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
+    h->skips.store(0); h->wantTime = -1;
     h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->guards.store(0); h->guardHold = 0; h->guardGain = 1; h->cpos.store(0); std::memset(h->cap, 0, sizeof(h->cap)); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0); for (int i = 0; i < 4; i++) { h->drSum[i] = 0; h->drPk[i] = 0; } h->drN = 0; h->drW.store(0); h->drR = 0; h->volTarget.store(0.f); h->volNow = 0.f;   // muto finche l'app non ha letto i volumi
     return h;
 }
@@ -111,7 +113,7 @@ int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n) {
     return n;
 }
 float eqc_hal_take_max_ms(eqc_hal *h) { return h ? h->maxMs.exchange(0.f) : 0.f; }
-unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 3 ? h->guards : out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
+unsigned long eqc_hal_jumps(eqc_hal *h, int out) { return h ? (out == 4 ? h->skips : out == 3 ? h->guards : out == 2 ? h->holes : out ? h->jumpOut : h->jumpIn).load(std::memory_order_relaxed) : 0; }
 void eqc_hal_set_rate(eqc_hal *h, double r) { if (h && r > 0) h->rate = r; }
 int eqc_hal_has_output(eqc_hal *h) { return h ? h->hasOut.load(std::memory_order_relaxed) : 0; }
 void eqc_hal_split_setup(eqc_hal *h, int inB, int outB) {
@@ -143,7 +145,7 @@ static bool locate(const AudioBufferList *bl, int first, int ch, int &buf, int &
 }
 
 OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in,
-                        const AudioTimeStamp *, AudioBufferList *out, const AudioTimeStamp *, void *ctx) {
+                        const AudioTimeStamp *, AudioBufferList *out, const AudioTimeStamp *outTime, void *ctx) {
     eqc_hal *h = (eqc_hal *)ctx;
     if (!h || !out) return noErr;
     const auto t0 = std::chrono::steady_clock::now();
@@ -164,6 +166,11 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
     float opk = 0;
     const AudioBuffer &ab0 = out->mBuffers[ob[0]];
     int frames = ab0.mNumberChannels ? (int)(ab0.mDataByteSize / (sizeof(float) * ab0.mNumberChannels)) : 0;
+    if (outTime && (outTime->mFlags & kAudioTimeStampSampleTimeValid)) {   // 0.42.1 il Mac a volte salta un giro senza dichiarare un fermo
+        const double st = outTime->mSampleTime;
+        if (h->wantTime >= 0 && h->callbacks.load(std::memory_order_relaxed) > 200 && std::fabs(st - h->wantTime) > 1.5) h->skips.fetch_add(1, std::memory_order_relaxed);
+        h->wantTime = st + frames;
+    }
 
     bool haveInL = locate(in, h->in_first, 0, ib[0], is[0]);
     bool haveInR = locate(in, h->in_first, 1, ib[1], is[1]);

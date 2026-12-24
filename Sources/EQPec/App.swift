@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.42.0"
+let appVersion = "0.42.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -324,6 +324,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var taste = TasteState()   // 0.39.0
     var cover = CoverState()   // 0.42.0
+    /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
+    var drops: [(at: Date, why: String)] = []
+    var lastSkips: UInt = 0
+    func dropNote(_ why: String) {
+        Log.write("sgancio: " + why)
+        if let l = drops.last, Date().timeIntervalSince(l.at) < 2 { return }   // lo stesso sgancio visto da due parti conta uno
+        drops.append((Date(), why)); diaryEvent("Sgancio: " + why, who: "Audio")
+    }
+    func dropText() -> String {
+        drops = drops.filter { Date().timeIntervalSince($0.at) < 1800 }
+        guard let l = drops.last else { return "" }
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        return " · sganci: \(drops.count) (\(f.string(from: l.at)), \(l.why))"
+    }
     var parWait = false, parTicks = 0   // 0.41.0
     /// 0.41.2 il Livello l'hai messo tu a mano: allora non lo muovo piu' (a Demiurgo spento), finche' non premi Adatta o cambi cuffia o preset
     var levelHand: Bool { get { d.bool(forKey: "levelHand") } set { d.set(newValue, forKey: "levelHand") } }
@@ -780,6 +794,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard let self = self else { return }
             Log.write(msg); self.flash(msg); self.diaryEvent(msg, who: "Orologio")
             self.audio.clockSuspended = true
+            self.dropNote("orologio non agganciato")   // 0.42.1
             self.startAudio()
         }
         Log.write("EQPec \(appVersion), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), uscite: \(AudioDevice.all().map { "\($0.name)[\($0.inputs)/\($0.outputs)]" })")
@@ -794,7 +809,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let err = audio.start(outputUID: outputUID) {
             errorText = err
             Log.write("errore: \(err)")
+            startFailed()   // 0.42.1
         } else {
+            startTries = 0
             if errorText?.hasPrefix("Consenti") != true { errorText = nil }
             outputUID = audio.output?.uid
             d.set(outputUID, forKey: "outputUID")
@@ -879,9 +896,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
+    var startTries = 0
+    /// 0.42.1 l'audio non e' ripartito: si riprova 3 volte, poi il Mac torna sull'uscita vera (meglio la musica senza EQPec che il silenzio)
+    func startFailed() {
+        guard powered, !quitting else { return }
+        startTries += 1
+        if startTries > 3 { Log.write("audio non ripartito dopo 3 prove: il Mac torna sull'uscita vera"); restoreSystemOutput(); return }
+        let n = startTries
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(n)) { [weak self] in
+            guard let self = self, self.powered, !self.quitting, !self.audio.running, !self.restartPending, self.startTries == n else { return }
+            Log.write("audio non ripartito: riprovo (\(n) di 3)")
+            self.startAudio()
+        }
+    }
     func scheduleRestart(_ why: String) {
         guard !restartPending, !quitting, powered else { return }
         Log.write("riavvio audio: " + why)
+        if audio.running && silentTicks < 4 { dropNote(why) }   // 0.42.1
         restartPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             self.restartPending = false
@@ -969,6 +1000,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let dev = AudioDevice.all().first(where: { $0.id == id }), dev.isRealOutput else { return }
         if dev.uid == audio.output?.uid, let b = AudioDevice.blackHole() {
             let ok = AudioDevice.setDefaultOutput(b.id)
+            dropNote("il Mac aveva scavalcato EQPec")   // 0.42.1
             Log.write("il Mac aveva rimesso \(dev.name) come uscita: ripristinato il ponte senza fermare l'audio (\(ok ? "ok" : "non riuscito"))")
             return
         }
@@ -1004,6 +1036,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         garaEnd(restore: true)
         powered.toggle()
         d.set(powered, forKey: "powered")
+        startTries = 0
         if powered { errorText = nil; startAudio() } else { stopAndRestore() }
         refreshPower()
     }
@@ -3659,10 +3692,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     }
                 }
             }
+            if hz > lastHoles && silentTicks < 4 { dropNote("buco dal ponte") }   // 0.42.1
             lastHoles = hz
+            let sk = audio.jumps(4)
+            if sk < lastSkips { lastSkips = 0 }
+            if sk > lastSkips && silentTicks < 4 { dropNote("il Mac ha saltato \(sk - lastSkips) giri") }
+            lastSkips = sk
             let gz = audio.jumps(3)
             if gz < lastGuards { lastGuards = 0 }
             if gz > lastGuards {
+                dropNote("ingresso rovinato")   // 0.42.1
                 Log.write("guardia: ingresso rovinato dal ponte \(audio.bridgeName), ammutolito (volta n. \(gz)) | Musica aperta \(NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.apple.Music" })")
                 if !captureSaved {
                     captureSaved = true
@@ -3741,6 +3780,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             ratePopup.toolTip = why
             text = (bypass ? "Originale" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
                 + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
+                + dropText()   // 0.42.1
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
             if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }

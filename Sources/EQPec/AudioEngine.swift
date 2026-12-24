@@ -321,7 +321,7 @@ final class AudioEngine {
         }
         input = bh
         output = out
-        overloads = 0; overloadTimes = []; overloadLog = []; autoRaised = 0
+        overloads = 0; overloadTimes = []; autoRaised = 0   // 0.42.1 overloadLog resta: un riavvio non cancella i fermi
         running = true
         listen(agg, kAudioDeviceProcessorOverload) { [weak self] in
             guard let self = self else { return }
@@ -394,7 +394,7 @@ final class AudioEngine {
         Log.write("avvio Bluetooth separato (senza aggregato): ponte \(bh.name) \(bh.nominalRate) Hz buffer \(inB), uscita \(out.name) \(out.nominalRate) Hz buffer \(outB), coda \(Int(splitInfo().target)) campioni")
         input = bh
         output = out
-        overloads = 0; overloadTimes = []; overloadLog = []; autoRaised = 0
+        overloads = 0; overloadTimes = []; autoRaised = 0   // 0.42.1 overloadLog resta: un riavvio non cancella i fermi
         running = true
         for dev in [bh.id, out.id] {
             listen(dev, kAudioDeviceProcessorOverload) { [weak self] in

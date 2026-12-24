@@ -35,7 +35,7 @@ void eqc_hal_copy_recent_stereo(eqc_hal *h, float *inL, float *inR, float *outL,
 /* 0.16.7 prova bit perfect: l'ingresso grezzo dal ponte (prima del volume) e l'uscita verso le cuffie, stesso tratto */
 void eqc_hal_copy_bitcheck(eqc_hal *h, float *inL, float *inR, float *outL, float *outR, int n);
 // salti bruschi fra un campione e il successivo (piu' di 0,5): 0 = ingresso, 1 = uscita, 2 = buchi (tratti di zeri esatti dentro la musica in ingresso)
-// 3 = blocchi d'ingresso rovinati (3+ salti) ammutoliti dalla guardia
+// 3 = blocchi d'ingresso rovinati (3+ salti) ammutoliti dalla guardia; 4 = giri saltati dal Mac (il tempo dell'uscita fa un salto)
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
 // ultimi n fotogrammi d'ingresso grezzo, stereo interlacciato (max ~6 s); ritorna quanti
 int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n);
