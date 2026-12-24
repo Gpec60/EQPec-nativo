@@ -174,8 +174,8 @@ extension AppController {
     }
 
     // ---- armoniche pari: una dose fissa scelta da te, su ogni genere ----
-    static let pariNames = ["Niente", "Un filo (0,5%)", "Un po' (1%)", "Tante (1,5%)"], pariAmount = [0.0, 1.0, 2.0, 3.0]
-    var pariDose: Int { max(0, min(3, d.integer(forKey: "pariDose"))) }
+    static let pariNames = ["Niente", "Un filo (0,5%)", "Un po' (1%)", "Tante (1,5%)"], pariAmount = [0.0, 1.0, 2.0, 2.58]   // misurati: 0,5 1 1,5% di seconda armonica
+    var pariDose: Int { max(0, min(3, d.object(forKey: "pariDose") as? Int ?? 2)) }
     var pariSet: [String: Any] {
         guard demiurgo, !gara.on, pariDose > 0 else { return [:] }
         return ["harmType": 1, "harmBand": 0, "harmOrder": 2, "harmAmount": Self.pariAmount[pariDose]]
