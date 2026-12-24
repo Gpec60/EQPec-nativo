@@ -11,6 +11,7 @@
 #include <algorithm>
 #include "conv.h"
 #include "eqcore.h"
+#include "universe.h"
 #include "room.h"
 #include "lin.h"
 #include "dac.h"
@@ -720,6 +721,10 @@ void eqc_set_solo(eqc_engine *e, int on, const double lo[EQC_SOLO_N], const doub
 double eqc_protect_db(eqc_engine *e) { return e->protDb.load(std::memory_order_relaxed); }
 void eqc_protect_info(eqc_engine *e, double *pk, double *tg) { if (pk) *pk = e->protPkDb.load(std::memory_order_relaxed); if (tg) *tg = e->protTgDb.load(std::memory_order_relaxed); }
 int eqc_conv_latency(void) { return eqconv::B; }
+int eqc_gw_make(const eqc_gw *g, double fs, float *out, int maxlen, eqc_gw_point *track, int maxtrack, int *ntrack, eqc_gw_info *info) {
+    return g ? equni::make(*g, fs, out, maxlen, track, maxtrack, ntrack, info) : 0;
+}
+int eqc_gw_resample(const float *x, int n, double fi, double fo, float *y, int maxlen) { return equni::resample(x, n, fi, fo, y, maxlen); }
 int eqc_room_latency(void) { return eqroom::B; }
 int eqc_room_ir(double fs, const eqc_room *r, float *ll, float *lr, float *rl, float *rr, int maxlen, eqc_room_info *info) {
     eqroom::IR4 ir; if (!r || !eqroom::design(fs, *r, ir)) return 0;

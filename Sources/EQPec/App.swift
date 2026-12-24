@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.42.2"
+let appVersion = "0.43.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -324,6 +324,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var taste = TasteState()   // 0.39.0
     var cover = CoverState()   // 0.42.0
+    var skyPaused = false      // 0.43.0
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
     var drops: [(at: Date, why: String)] = []
     var lastSkips: UInt = 0
@@ -4007,6 +4008,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let na = NSMenuItem(title: "Nomi antichi (matematici e filosofi)", action: #selector(toggleAntichi(_:)), keyEquivalent: "")
         na.target = self; na.state = Antichi.on ? .on : .off; vm.addItem(na)
         viewItem.submenu = vm
+        let labItem = NSMenuItem(); main.addItem(labItem)   // 0.43.0 le cose nuove stanno qui, non in Audio
+        let lab = NSMenu(title: "Laboratorio")
+        lab.addItem(withTitle: "Universo: ascolta i buchi neri…", action: #selector(skyOpen), keyEquivalent: "").target = self
+        labItem.submenu = lab
         let helpItem = NSMenuItem(); main.addItem(helpItem)
         let hm = NSMenu(title: "Guida")
         let gi = NSMenuItem(title: "Guida di EQPec", action: #selector(showGuida), keyEquivalent: "?")

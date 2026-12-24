@@ -326,6 +326,15 @@ double eqc_graphic_q(void);
 void eqc_set_graphic_q(eqc_engine *e, const double q[EQC_BANDS]);
 void eqc_graphic_qs(eqc_engine *e, double out_q[EQC_BANDS]);
 
+/* 0.43.0 Universo: onda gravitazionale di due corpi che si fondono (vedi universe.h). Masse in masse solari, viste da vicino; z = spostamento
+   verso il rosso; dist_mpc = distanza; octave = di quante ottave alzare il suono (0 = altezza vera, stessa durata) */
+typedef struct { double m1, m2, z, dist_mpc, max_seconds; int octave, neutron; } eqc_gw;
+typedef struct { float freq, phase, sep, amp; } eqc_gw_point;   // uno ogni millesimo di secondo: Hz dell'onda, angolo dell'orbita, distanza (GM/c^2), ampiezza 0..1
+typedef struct { double seconds, t_merge, f_start, f_peak, f_ring, tau_ms, m_final, spin, e_sun, strain, v_peak, orbits; } eqc_gw_info;
+// ritorna i campioni (0 = errore). out/track possono essere NULL
+int eqc_gw_make(const eqc_gw *g, double fs, float *out, int maxlen, eqc_gw_point *track, int maxtrack, int *ntrack, eqc_gw_info *info);
+int eqc_gw_resample(const float *x, int n, double fs_in, double fs_out, float *y, int maxlen);
+
 #ifdef __cplusplus
 }
 #endif
