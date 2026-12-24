@@ -8,6 +8,7 @@ final class OtherPlayer {
     private typealias SendFn = @convention(c) (UInt32, NSDictionary?) -> Bool
     private var infoFn: InfoFn?, pidFn: PidFn?, sendFn: SendFn?
     private(set) var title = "", artist = "", album = "", app = "", playing = false, length = 0.0
+    private(set) var art: Data?
     private var elapsed = 0.0, stamp = Date(), lastPlay = Date.distantPast, bundle = ""
 
     init() {
@@ -29,6 +30,7 @@ final class OtherPlayer {
             func text(_ k: String) -> String { (raw?["kMRMediaRemoteNowPlayingInfo" + k] as? String) ?? "" }
             func num(_ k: String) -> Double { (raw?["kMRMediaRemoteNowPlayingInfo" + k] as? NSNumber)?.doubleValue ?? 0 }
             self.title = text("Title"); self.artist = text("Artist"); self.album = text("Album")
+            self.art = raw?["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
             self.length = num("Duration"); self.elapsed = num("ElapsedTime")
             self.stamp = (raw?["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date) ?? Date()
             self.playing = num("PlaybackRate") > 0

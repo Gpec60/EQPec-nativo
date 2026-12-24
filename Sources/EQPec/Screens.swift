@@ -460,7 +460,7 @@ extension AppController {
     }
     /// copertina e testo da Musica, una volta per brano
     private func scrFetch() {
-        scr.cover = nil; scr.lyrics = ""
+        scr.lyrics = ""   // la copertina la porta coverTick
         guard !nowPlaying.isEmpty else { return }
         func ask(_ what: String) -> NSAppleEventDescriptor? {
             var err: NSDictionary?
@@ -468,7 +468,6 @@ extension AppController {
             let r = NSAppleScript(source: s)?.executeAndReturnError(&err)
             return err == nil ? r : nil
         }
-        if let a = ask("raw data of artwork 1 of current track") { scr.cover = NSImage(data: a.data) }
         scr.lyrics = ask("lyrics of current track")?.stringValue ?? ""
     }
     private func screenSwitch(_ i: Int) {

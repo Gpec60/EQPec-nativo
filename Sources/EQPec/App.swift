@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.41.2"
+let appVersion = "0.42.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -323,6 +323,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var roomInfo = eqc_room_info(rt60: 0, first_ms: 0, direct_db: 0, dist: 0)
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var taste = TasteState()   // 0.39.0
+    var cover = CoverState()   // 0.42.0
     var parWait = false, parTicks = 0   // 0.41.0
     /// 0.41.2 il Livello l'hai messo tu a mano: allora non lo muovo piu' (a Demiurgo spento), finche' non premi Adatta o cambi cuffia o preset
     var levelHand: Bool { get { d.bool(forKey: "levelHand") } set { d.set(newValue, forKey: "levelHand") } }

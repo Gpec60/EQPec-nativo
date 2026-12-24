@@ -734,7 +734,7 @@ final class FrontPanel: FlippedView {
     let scrL = ScreenView([.dist, .dyn, .freq, .wave, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
     let keyOrig = FrontKey("Originale", tip: "Ascolta il brano senza EQPec, allo stesso volume"), keyOn = FrontKey("Acceso", tip: "Accende o spegne EQPec")
-    let track = FrontTrack()
+    let track = FrontTrack(), cover = FrontCover(frame: .zero)
     let kDisc = PlayKey(.disc, tip: "Dal primo brano del disco"), kPrev = PlayKey(.prev, tip: "Brano precedente")
     let kPlay = PlayKey(.play, tip: "Play e pausa"), kNext = PlayKey(.next, tip: "Brano successivo")
     var version = ""
@@ -767,6 +767,7 @@ final class FrontPanel: FlippedView {
         // 0.35.4 comandi a sinistra: in alto a destra il Mac ci mette sopra le notifiche
         on(head, kDisc, 160, 45, 38, 38); on(head, kPrev, 206, 43, 42, 42); on(head, kPlay, 256, 36, 56, 56); on(head, kNext, 320, 43, 42, 42)
         on(head, track, 386, 32, 656, 64)
+        on(head, cover, 386, 34, 60, 60); cover.isHidden = true   // 0.42.0
     }
     override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(nil); window?.performDrag(with: e) }   // si sposta la finestra dal vetro
     override func scrollWheel(with e: NSEvent) {}
@@ -1142,7 +1143,10 @@ extension AppController {
         coloreRefresh()
         dacPageRefresh()
         f.mini.isHidden = curTab != 11 && curTab != 8   // dove la manopola grande non c'e'
-        let tx: CGFloat = (f.mini.isHidden ? 386 : 458) - f.head.frame.minX, tw: CGFloat = f.mini.isHidden ? 656 : 584
+        coverTick()   // 0.42.0
+        let room: CGFloat = f.cover.isHidden ? 0 : 74, base: CGFloat = f.mini.isHidden ? 386 : 458
+        f.cover.frame.origin.x = base - f.head.frame.minX
+        let tx: CGFloat = base + room - f.head.frame.minX, tw: CGFloat = (f.mini.isHidden ? 656 : 584) - room
         if f.track.frame.minX != tx { f.track.frame.origin.x = tx; f.track.frame.size.width = tw; f.track.needsDisplay = true }
         if f.mini.value != cur.level { f.mini.value = cur.level }
         f.keyScr.on = screensOn && curTab == 7
