@@ -117,7 +117,7 @@ extension AppController {
         garaEnd(restore: true)
         if demiurgo && demiurgoYours().isEmpty { demiurgoOff() }
         else if demiurgo { demiurgoTake(); flash("Demiurgo: ho ripreso tutto io") }
-        else { demiurgoSave(); demiurgoTake(); flash("Demiurgo acceso: gestisco tutto io. Ascolto e decido entro 30 secondi. Premi ancora per tornare com'era") }
+        else { demiurgoSave(); demiurgoTake(); flash("Demiurgo acceso: gestisco tutto io. Ascolto e decido entro 30 secondi. Premi ancora per spegnerlo") }
         frontRefresh()
     }
     /// 0.36.4 cambio di memoria: ognuna si riprende il suo Demiurgo, il suo Tiranno e il suo Supervisore.
@@ -184,30 +184,23 @@ extension AppController {
     }
     private func demiurgoOff() {
         let b = d.dictionary(forKey: "demiurgoBackup") ?? [:]
+        // 0.40.3 spento vuol dire spento: restano la cuffia, le tue bande e il volume. Prima tornavano accese le funzioni di prima (Brillantezza, Bassi+, Loudness, Supervisore) e restavano i sapori
+        let had = cur
         if sup.on { sup.setMaster(false); supSwitched(false) }
-        if let e = b["cur"] as? Data, var s = try? JSONDecoder().decode(Setup.self, from: e) {
-            s.profile = cur.profile; s.gains = cur.gains   // la cuffia e le bande restano quelle di adesso
-            // 0.36.2 anche tutto quello che le fa suonare cosi': scala e larghezza delle bande, quanto vale il profilo, punti e filtri miei
-            s.dsp.barkOn = cur.dsp.barkOn; s.dsp.profAmount = cur.dsp.profAmount
-            s.bandQ = cur.bandQ; s.qIndex = cur.qIndex; s.layout = cur.layout
-            s.points = cur.points; s.filters = cur.filters; s.name = cur.name
-            // 0.40.1 cuffia e bande restano, quindi anche il volume: prima tornava il Livello vecchio e si sentiva pianissimo
-            let dl: Double = garaSpec.reduce(0, +) > 0 ? garaLoud(cur) - garaLoud(s) : 0
-            s.level = max(-24, min(12, cur.level + max(-6, min(6, dl))))
-            cur = s
-        }
+        cur = had
+        cur.dsp.allOff(); cur.advisor = []; cur.advFrom = ""
+        loudAutoOff()
+        DACPanel.shared.supSet(Self.saporiBase.merging(["timOn": false]) { $1 })
+        let dl: Double = garaSpec.reduce(0, +) > 0 ? garaLoud(had) - garaLoud(cur) : 0
+        cur.level = max(-24, min(12, had.level + max(-6, min(6, dl))))
         for s in Supervisor.scenarios { if let m = b["mode_" + s] as? Int, let v = SupMode(rawValue: m) { sup.setMode(s, v) } }
         if let f = b["filt"] as? Bool { d.set(f, forKey: "filtAuto") } else { d.removeObject(forKey: "filtAuto") }
         d.set(cur.level, forKey: "userLevel")
         d.set(b["genre"] as? Int ?? 0, forKey: "genrePreset")
-        let a = b["auto"] as? Bool ?? false
-        if a != anaAuto { analysisPanel.autoCheck.state = a ? .on : .off; analysisPanel.onAuto?(a) }
-        if b["loud"] as? Bool ?? false { d.set(true, forKey: "loudOn164"); loudItem?.state = .on; tickLoudness() }
         applySetup(); refreshCurve(); saveState()
         d.set(false, forKey: "demiurgo"); d.set(false, forKey: "tiranno")
-        if b["sup"] as? Bool ?? false { sup.setMaster(true); supSwitched(true) }
-        diaryEvent("Demiurgo spento: tutto com'era prima", who: "Tu")
-        flash("Demiurgo spento: tutto com'era prima")
+        diaryEvent("Demiurgo spento: restano cuffia, bande e volume", who: "Tu")
+        flash("Demiurgo spento: restano solo la cuffia e le tue bande")
     }
     func demiurgoShow() {
         let k = frontPanel.keyAll, on = demiurgo, y = on ? demiurgoYours() : []
@@ -216,7 +209,7 @@ extension AppController {
         k.on = on && !bypass
         let t: String
         if !on { t = "Demiurgo: fedele. Corregge la cuffia e i difetti veri del disco, porta il volume pari a quello del Mac senza comprimere, e se il disco è a posto non lo tocca. Il Tiranno porta i musicisti più avanti." }
-        else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: torna tutto com'era prima." }
+        else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: restano solo la cuffia e le tue bande." }
         else { t = "Demiurgo acceso, ma questi li hai ripresi tu: " + y.joined(separator: ", ") + ". Premi per ridarglieli." }
         if k.toolTip != t { k.toolTip = t }
         let q = frontPanel.keyTir, tt = tiranno

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.40.2"
+let appVersion = "0.40.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1138,7 +1138,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if !cur.profile.filters.isEmpty {
             who = "Cuffia: " + cur.profile.name
             if isMine { who += " (mio)" }
-            if pct < 99 { who += " al \(pct)%" }   // 0.36.2 se non lavora per intero si deve vedere
+            if hpMute { who += " SPENTA" } else if pct < 99 { who += " al \(pct)%" }   // 0.36.2 se non lavora per intero si deve vedere
         }
         hpLabel.stringValue = who + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
         hpLabel.toolTip = hpLabel.stringValue

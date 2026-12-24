@@ -241,6 +241,8 @@ final class AudioEngine {
         prepareOutput(out)   // 0.13.0: frequenza nativa e bit dell'uscita (o come prima)
         // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
+        // 0.40.3 a 96 kHz lo stesso numero di campioni dura la meta': il Mac faceva dei fermi. Si tiene lo stesso tempo
+        if rate > 50000 { bufferFrames = min(4096, bufferFrames * (rate > 100000 ? 4 : 2)) }
         if bh.nominalRate != rate {
             CA.set(bh.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
         }
@@ -321,8 +323,8 @@ final class AudioEngine {
             self.overloads += 1
             // 0.13.3: raffica di fermi (8 in 3 secondi, es. a inizio brano con l'uscita del Mac): buffer x2, fino a 2048, solo per questa sessione
             let now = Date(); self.overloadTimes = self.overloadTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
-            if self.overloadTimes.count >= 8 && self.bufferFrames < 2048 && self.agg != 0 {
-                let want = min(2048, self.bufferFrames * 2)
+            if self.overloadTimes.count >= 8 && self.bufferFrames < 4096 && self.agg != 0 {
+                let want = min(4096, self.bufferFrames * 2)
                 CA.set(self.agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, want)
                 let got: UInt32 = CA.get(self.agg, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, self.bufferFrames)
                 Log.write("fermi a raffica (\(self.overloadTimes.count) in 3 s): buffer \(self.bufferFrames) -> \(got) per questa sessione")
