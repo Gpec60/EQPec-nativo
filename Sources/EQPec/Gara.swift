@@ -100,7 +100,13 @@ extension AppController {
         defer { eqc_destroy(e) }
         eqc_set_graphic_q(e, s.bandQ); eqc_set_graphic(e, s.gains)
         let pa = hpMute ? 0 : max(0, min(1, s.dsp.profAmount))   // 0.40.2
-        let prof: [Filter] = s.profile.filters.map { (g: Filter) -> Filter in var f = g; f.gain *= pa; return f }
+        let airy = airHP
+        var prof: [Filter] = s.profile.filters.map { (g: Filter) -> Filter in
+            var f = g; f.gain *= pa
+            if airy && f.type == "peaking" && f.gain < 0 && f.freq >= 2500 && f.freq <= 9500 { f.gain *= 0.35 }   // 0.41.0 come in applyParam
+            return f
+        }
+        prof += tirFront
         var c = Array((prof + s.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         eqc_set_param(e, &c, Int32(c.count), 0)
         var u = Array(s.filters.prefix(FiltersPanel.maxMine))
@@ -125,6 +131,16 @@ extension AppController {
     func parLevel(_ s: Setup) -> Double? {
         guard garaSpec.reduce(0, +) > 0 else { return nil }
         return max(-12, min(10, -garaLoud(s)))
+    }
+    /// 0.41.0 col Demiurgo, o con «Volume giusto da solo», chi cambia cuffia o preset resta al volume dell'originale
+    func parNow() {
+        guard demiurgo || anaAuto, let l = parLevel(cur) else { return }
+        cur.level = l; d.set(l, forKey: "userLevel"); pkAt0 = 0
+    }
+    /// 0.41.0 un'impostazione presa da fuori (preset, disco, uscita, memoria): sotto al Demiurgo valgono solo curva e cuffia
+    func demiTidy(_ had: Setup) {
+        if demiurgo { cur.dsp.allOff(); cur.limType = had.limType; cur.limThr = had.limThr }
+        parNow()
     }
     func garaCovers(_ on: Bool) {
         if on, garaSide.superview == nil, let p = pageView {

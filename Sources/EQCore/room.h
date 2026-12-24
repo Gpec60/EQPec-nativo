@@ -251,39 +251,48 @@ static bool design(double fs, const eqc_room &r, IR4 &o) {
 }
 
 // ---- convoluzione a quattro strade: testa a blocchi di 256, coda a blocchi di 4096 col lavoro spalmato su 16 turni ----
+// 0.41.0 prodotto fra spettri, parte reale e immaginaria separate: con AVX otto alla volta
+#define EQROOM_MAC(NAME, ATTR) ATTR static void NAME(const float *__restrict xr, const float *__restrict xi, const float *__restrict hr, const float *__restrict hi, float *__restrict yr, float *__restrict yi, int n) { \
+    for (int j = 0; j < n; j++) { yr[j] += xr[j] * hr[j] - xi[j] * hi[j]; yi[j] += xr[j] * hi[j] + xi[j] * hr[j]; } }
+EQROOM_MAC(macPlain, )
+#if defined(__x86_64__)
+EQROOM_MAC(macAvx, __attribute__((target("avx"))))
+inline bool avx() { static const bool v = __builtin_cpu_supports("avx"); return v; }
+#else
+inline bool avx() { return false; }
+#define macAvx macPlain
+#endif
 const int B = 256, N = 512, B2 = 4096, N2 = 8192, SUB = B2 / B;
 struct Part {   // un gruppo di partizioni con lo stesso blocco
     int b = 0, n = 0, P = 0, fpos = 0;
-    FFT fft; std::vector<cpx> H[2][2], fd[2], X;
-    std::vector<double> yr[2], yi[2];
+    FFT fft; std::vector<cpx> X;
+    std::vector<float> Hr[2][2], Hi[2][2], fr[2], fi[2], yr[2], yi[2];
     void init(int bl, const IR4 &ir, int from, int to) {
         b = bl; n = 2 * bl; fft.init(n);
         P = std::max(0, (to - from + b - 1) / b); if (!P) return;
         X.assign(n, 0);
-        for (int e = 0; e < 2; e++) { fd[e].assign((size_t)P * (b + 1), 0); yr[e].assign(b + 1, 0); yi[e].assign(b + 1, 0); }
+        for (int e = 0; e < 2; e++) { fr[e].assign((size_t)P * (b + 1), 0); fi[e] = fr[e]; yr[e].assign(b + 1, 0); yi[e].assign(b + 1, 0); }
         for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) {
-            H[s][e].assign((size_t)P * (b + 1), 0);
+            Hr[s][e].assign((size_t)P * (b + 1), 0); Hi[s][e] = Hr[s][e];
             for (int k = 0; k < P; k++) {
                 for (int i = 0; i < n; i++) { int q = from + k * b + i; X[i] = (i < b && q < to) ? cpx(ir.h[s][e][q], 0) : cpx(0, 0); }
                 fft.run(X.data(), false);
-                for (int j = 0; j <= b; j++) H[s][e][(size_t)k * (b + 1) + j] = X[j];
+                for (int j = 0; j <= b; j++) { Hr[s][e][(size_t)k * (b + 1) + j] = (float)X[j].real(); Hi[s][e][(size_t)k * (b + 1) + j] = (float)X[j].imag(); }
             }
         }
     }
     void forward() { fft.run(X.data(), false); }   // X = L + jR
     void split() {
-        cpx *a = &fd[0][(size_t)fpos * (b + 1)], *c = &fd[1][(size_t)fpos * (b + 1)];
-        for (int j = 0; j <= b; j++) { cpx u = X[j], v = std::conj(X[(n - j) % n]); a[j] = 0.5 * (u + v); c[j] = cpx(0, -0.5) * (u - v); }
+        const size_t o = (size_t)fpos * (b + 1);
+        for (int j = 0; j <= b; j++) { cpx u = X[j], v = std::conj(X[(n - j) % n]); const cpx a = 0.5 * (u + v), c = cpx(0, -0.5) * (u - v); fr[0][o + j] = (float)a.real(); fi[0][o + j] = (float)a.imag(); fr[1][o + j] = (float)c.real(); fi[1][o + j] = (float)c.imag(); }
         for (int e = 0; e < 2; e++) { std::fill(yr[e].begin(), yr[e].end(), 0); std::fill(yi[e].begin(), yi[e].end(), 0); }
     }
     void mul(int k0, int k1) {
         for (int k = k0; k < k1; k++) {
             int idx = fpos - k; if (idx < 0) idx += P;
-            for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++) {
-                const double *x = reinterpret_cast<const double *>(&fd[s][(size_t)idx * (b + 1)]), *h = reinterpret_cast<const double *>(&H[s][e][(size_t)k * (b + 1)]);
-                double *r = yr[e].data(), *m = yi[e].data();
-                for (int j = 0; j <= b; j++) { double ar = x[2 * j], ai = x[2 * j + 1], br = h[2 * j], bi = h[2 * j + 1]; r[j] += ar * br - ai * bi; m[j] += ar * bi + ai * br; }
-            }
+            const size_t o = (size_t)idx * (b + 1), q = (size_t)k * (b + 1);
+            for (int s = 0; s < 2; s++) for (int e = 0; e < 2; e++)
+                (avx() ? macAvx : macPlain)(&fr[s][o], &fi[s][o], &Hr[s][e][q], &Hi[s][e][q], yr[e].data(), yi[e].data(), b + 1);
         }
     }
     void inverse() {
@@ -294,7 +303,7 @@ struct Part {   // un gruppo di partizioni con lo stesso blocco
         fft.run(X.data(), true);
         if (++fpos == P) fpos = 0;
     }
-    void clear() { for (auto &v : fd) std::fill(v.begin(), v.end(), cpx(0, 0)); }
+    void clear() { for (auto *q : {fr, fi}) for (int e = 0; e < 2; e++) std::fill(q[e].begin(), q[e].end(), 0.f); }
 };
 struct Kernel {
     Part hd, tl; int pos = 0, m = 0, step = 99;

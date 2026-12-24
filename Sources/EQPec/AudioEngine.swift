@@ -43,6 +43,9 @@ final class AudioEngine {
     /// 0.13.3: avviso per l'interfaccia (es. buffer alzato da solo dopo una raffica di fermi)
     var onNote: ((String) -> Void)?
     private var overloadTimes: [Date] = []
+    private var overloadLog: [Date] = []
+    /// 0.41.0 fermi degli ultimi 5 minuti: uno all'avvio non deve restare scritto per tutta la giornata
+    var recentOverloads: Int { overloadLog = overloadLog.filter { Date().timeIntervalSince($0) < 300 }; return overloadLog.count }
     private(set) var autoRaised = 0
 
     // ---- 0.13.0 frequenza e risoluzione native ----
@@ -316,11 +319,12 @@ final class AudioEngine {
         }
         input = bh
         output = out
-        overloads = 0; overloadTimes = []; autoRaised = 0
+        overloads = 0; overloadTimes = []; overloadLog = []; autoRaised = 0
         running = true
         listen(agg, kAudioDeviceProcessorOverload) { [weak self] in
             guard let self = self else { return }
             self.overloads += 1
+            self.overloadLog.append(Date())
             // 0.13.3: raffica di fermi (8 in 3 secondi, es. a inizio brano con l'uscita del Mac): buffer x2, fino a 2048, solo per questa sessione
             let now = Date(); self.overloadTimes = self.overloadTimes.filter { now.timeIntervalSince($0) < 3 } + [now]
             if self.overloadTimes.count >= 8 && self.bufferFrames < 4096 && self.agg != 0 {
@@ -388,12 +392,13 @@ final class AudioEngine {
         Log.write("avvio Bluetooth separato (senza aggregato): ponte \(bh.name) \(bh.nominalRate) Hz buffer \(inB), uscita \(out.name) \(out.nominalRate) Hz buffer \(outB), coda \(Int(splitInfo().target)) campioni")
         input = bh
         output = out
-        overloads = 0; overloadTimes = []; autoRaised = 0
+        overloads = 0; overloadTimes = []; overloadLog = []; autoRaised = 0
         running = true
         for dev in [bh.id, out.id] {
             listen(dev, kAudioDeviceProcessorOverload) { [weak self] in
                 guard let self = self else { return }
                 self.overloads += 1
+            self.overloadLog.append(Date())
                 if self.overloads <= 50 { Log.write("fermo (sovraccarico) n. \(self.overloads) sul \(dev == bh.id ? "ponte" : "Bluetooth") | coda \(Int(self.splitInfo().fill))/\(Int(self.splitInfo().target)), vuoti \(self.splitInfo().under)") }
             }
         }

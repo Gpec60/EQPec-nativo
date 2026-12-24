@@ -133,7 +133,11 @@ extension AppController {
                 if sup.on { sup.setMaster(false); supSwitched(false) }
                 slotSwap(k)
                 if wSup { sup.setMaster(true); supSwitched(true) }
-            } else { slotSwap(k) }
+            } else {
+                let had = cur
+                slotSwap(k)
+                if demiurgo { demiTidy(had); applySetup(); saveState() }   // 0.41.0
+            }
             if demiurgo && wTir != tiranno { d.set(wTir, forKey: "tiranno"); pkAt0 = 0; applySetup() }
             frontRefresh(); return
         }
@@ -172,7 +176,7 @@ extension AppController {
     }
     private func demiurgoTake() {
         if sup.on { sup.setMaster(false); supSwitched(false) }
-        loudAutoOff()
+        loudAutoOff(); hpMute = false
         cur.dsp.allOff()                                  // le funzioni rimaste accese a mano: quelle che servono le riaccende lui
         // 0.40.4 subito al volume dell'originale (prima partiva piano e saliva in un minuto); se i picchi non ci stanno scende lui
         cur.level = parLevel(cur) ?? min(cur.level, -2); pkAt0 = 0
@@ -182,6 +186,24 @@ extension AppController {
         applySetup(); refreshCurve(); saveState()
         if !anaAuto { analysisPanel.autoCheck.state = .on; analysisPanel.onAuto?(true) }
         sup.setMaster(true); supSwitched(true)
+    }
+    /// 0.41.0 una volta sola: le versioni prima, a Demiurgo spento, lasciavano accese funzioni vecchie e il Livello basso
+    func cleanOnce() {
+        guard d.object(forKey: "pulizia041") == nil else { return }
+        guard active == 0 else { return }   // la memoria B non si tocca: li' ci sono scelte tue
+        d.set(true, forKey: "pulizia041")
+        let had = cur.dsp.onNames
+        pushUndo()
+        if !demiurgo {
+            if sup.on { sup.setMaster(false); supSwitched(false) }
+            DACPanel.shared.supSet(Self.saporiBase.merging(["timOn": false]) { $1 })
+            cur.advisor = []; cur.advFrom = ""
+        }
+        cur.dsp.allOff(); loudAutoOff()
+        applySetup(); saveState()
+        parWait = true
+        Log.write("pulizia: spente " + (had.isEmpty ? "nessuna" : had.joined(separator: ", ")))
+        diaryEvent("Pulizia dopo l'aggiornamento: spente le funzioni rimaste accese (" + (had.isEmpty ? "nessuna" : had.joined(separator: ", ")) + ")", who: "EQPec")
     }
     private func demiurgoOff() {
         let b = d.dictionary(forKey: "demiurgoBackup") ?? [:]

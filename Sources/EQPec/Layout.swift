@@ -158,10 +158,13 @@ extension AppController {
         tabSeg.selectedSegment = gi
         subSeg.isHidden = g.pages.count < 2
         subSeg.segmentCount = g.pages.count
-        let wide: CGFloat = Antichi.on ? 125 : 82
-        for (i, p) in g.pages.enumerated() { subSeg.setLabel(Antichi.page(p.0), forSegment: i); subSeg.setToolTip(Antichi.on ? Antichi.pageTips[p.0] : nil, forSegment: i); subSeg.setWidth(wide, forSegment: i) }
+        func wideOf(_ p: String) -> CGFloat {   // 0.41.0 ogni voce larga quanto la sua scritta: «Temistocle · Audio Mac» era tagliata
+            let w: CGFloat = (Antichi.page(p) as NSString).size(withAttributes: [.font: Theme.font(11, .regular)]).width
+            return max(74, ceil(w) + 18)
+        }
+        for (i, p) in g.pages.enumerated() { subSeg.setLabel(Antichi.page(p.0), forSegment: i); subSeg.setToolTip(Antichi.on ? Antichi.pageTips[p.0] : nil, forSegment: i); subSeg.setWidth(wideOf(p.0), forSegment: i) }
         subSeg.selectedSegment = g.pages.firstIndex { $0.1 == k } ?? 0
         d.set(k, forKey: "tabLast\(gi)")
-        subSeg.frame.size.width = CGFloat(g.pages.count) * (wide + 2) + 4
+        subSeg.frame.size.width = g.pages.map { wideOf($0.0) + 2 }.reduce(0, +) + 4
     }
 }

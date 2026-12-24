@@ -24,7 +24,7 @@ final class AnaGraph: FlippedView {
             let t = f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))"
             Theme.draw(t, at: NSPoint(x: x(f), y: T + h + 4), size: 9)
         }
-        let step: Double = mode == 0 ? 20 : 10
+        let step: Double = mode == 0 ? 20 : 30   // 0.41.0 ogni 10 dB i numeri si coprivano
         var db = top
         while db >= bot {
             let p = NSBezierPath(); p.move(to: NSPoint(x: L, y: y(db))); p.line(to: NSPoint(x: L + w, y: y(db))); p.lineWidth = 0.5; p.stroke()

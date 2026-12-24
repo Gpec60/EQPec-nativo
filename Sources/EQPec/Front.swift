@@ -477,7 +477,7 @@ enum Antichi {
         "Casse": "Annibale, Cartagine: fece passare gli elefanti sulle Alpi.", "Solo bande": "Leonida, Sparta: pochi contro tutti.", "Pultec": "Alessandro, Macedonia: taglia il nodo e conquista.",
         "Audio Mac": "Temistocle, Atene: fece costruire il porto."]
     static func page(_ p: String) -> String { on ? (pages[p].map { $0 + " · " + p } ?? p) : p }
-    static let sub: [String: String] = ["Demiurgo": "gestisce tutto", "Tiranno": "più avanti"]
+    static let sub: [String: String] = ["Demiurgo": "gestisce tutto", "Tiranno": "i tuoi sapori"]
     static let knobs: [String: (String, String)] = [
         "dac": ("Archita", "Taranto. Studiò l'acustica e costruiva macchine."),
         "dacOs": ("Eudosso", "Cnido. Misurava le curve dividendole in pezzi sempre più piccoli."),

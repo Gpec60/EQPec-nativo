@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.40.5"
+let appVersion = "0.41.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -323,6 +323,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var roomInfo = eqc_room_info(rt60: 0, first_ms: 0, direct_db: 0, dist: 0)
     let roomQueue = DispatchQueue(label: "epidauro", qos: .userInitiated)
     var taste = TasteState()   // 0.39.0
+    var parWait = false, parTicks = 0   // 0.41.0
     var garaSeen = Date.distantPast   // 0.38.1
     var gara = GaraState(), garaSpec: [Double] = []   // 0.36.0
     var garaSaporiMode = false, garaL: [Float] = [], garaR: [Float] = []   // 0.37.0
@@ -448,6 +449,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         signal(SIGTERM, SIG_IGN)
         signalSource = sig
         restoreAutoState()
+        cleanOnce()   // 0.41.0
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
         if powered { askMicrophoneThenStart() } else { restoreSystemOutput(); refreshPower() }
@@ -1072,6 +1074,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pillOn.on = powered
         pillOn.title = powered ? "Acceso" : "Spento"
         pillBypass.on = bypass
+        analysisPanel.bypassButton.title = bypass ? "Torna a EQPec" : "Ascolta l'originale, stesso volume"
         pillA.on = active == 0
         pillB.on = active == 1
         graph.dimmed = bypass || !powered
@@ -1873,7 +1876,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         UserDefaults.standard.set(st, forKey: "albumSetups"); albumSaved = cur
     }
     func tickAlbumMemory() {
-        guard albumMemOn, !musicErr else { albumKey = ""; return }
+        guard albumMemOn, !musicErr, !(demiurgo && tasteOn) else { albumKey = ""; return }   // 0.41.0 col Demiurgo i gusti li tiene lui: le due memorie si pestavano i piedi
         let artist = nowPlaying.components(separatedBy: "  —  ").dropFirst().first ?? ""
         let key = lastAlbum.isEmpty ? "" : artist + " | " + lastAlbum
         albumTicks += 1
@@ -2103,7 +2106,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
         }
         // 0.16.3 sale solo se: limitatore fermo da 10 s, picchi d'uscita sotto -2 dB (c'e' davvero spazio), mai oltre 0 dB
-        if !demiurgo && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, let dd = diffDb, dd < -0.75, cur.level < min(max(0, -lastPre), d.double(forKey: "userLevel")) {   // 0.40.1 si puo' riprendere anche quello che toglie la cuffia
+        if !demiurgo && anaQuietSec >= 10 && outPeakHold < 0.79 && Date() > anaNoRaiseUntil, eqc_bypass_match_db(audio.dsp) < -0.5, cur.level < min(max(0, -lastPre), d.double(forKey: "userLevel")) {   // 0.40.1 si puo' riprendere anche quello che toglie la cuffia
             cur.level = min(max(0, -lastPre), d.double(forKey: "userLevel"), cur.level + 0.25)
             eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
             diaryEvent(String(format: "Volume da solo: alza a %.2f dB", cur.level), who: "Volume da solo")
@@ -2935,6 +2938,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// Una montagna stretta (es. +8 dB a 70 Hz) non deve portare tutto a -8 dB: conta quanta energia
     /// ha la musica in quella zona (media pesata su uno spettro tipico). I picchi li ferma il limitatore.
     @objc func autoLevel() {
+        if let l = parLevel(cur) {   // 0.41.0 prima sapeva solo abbassare: adesso porta al volume dell'originale, in su o in giu'
+            cur.level = l; d.set(l, forKey: "userLevel"); pkAt0 = 0
+            applySetup(); saveState()
+            flash("Adatta: Livello " + Self.dbText(l) + ", volume pari all'originale")
+            return
+        }
         eqc_set_level(audio.dsp, 0)
         var resp = [Double](repeating: 0, count: graph.freqs.count)
         eqc_response(audio.dsp, graph.freqs, &resp, Int32(resp.count))
@@ -3089,11 +3098,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pushUndo()
         let had = cur
         cur = st
-        if demiurgo {   // 0.40.4 dal preset si prendono curva e cuffia: le funzioni salvate dentro si riaccendevano sotto al Demiurgo
-            cur.dsp.allOff(); cur.limType = had.limType; cur.limThr = had.limThr
-            cur.level = parLevel(cur) ?? had.level
-            d.set(cur.level, forKey: "userLevel"); pkAt0 = 0
-        }
+        hpMute = false
+        demiTidy(had)   // 0.40.4 dal preset si prendono curva e cuffia: le funzioni salvate dentro si riaccendevano sotto al Demiurgo
         let note = advisorAfterNewSetup(name: st.name, reset: false)
         applySetup(); saveState()
         flash("Preset: \(st.name)" + note)
@@ -3402,6 +3408,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func pickStandard() {
         cur.profile = HeadphoneCatalog.standard
         cur.name = ""
+        hpMute = false; parNow()
         applySetup(); saveState()
         flash("Profilo standard (generico): non è una misura delle tue cuffie")
     }
@@ -3416,6 +3423,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard let p = p else { self.flash("Profilo non scaricato: controlla internet."); return }
             self.cur.profile = p
             self.cur.name = ""
+            self.hpMute = false; self.parNow()
             self.applySetup(); self.saveState()
             self.flash("Profilo cuffia: \(e.n)")
             DispatchQueue.main.async { self.checkOverlap() }
@@ -3510,7 +3518,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             diffDb = diffDb.map { $0 + (dd - $0) * 0.05 } ?? dd
         }
         if let dd = diffDb {
-            let t = peakText + "\nOUT−IN " + (String(format: "%+.1f", dd)).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
+            _ = dd
+            let hear: Double = bypass ? 0 : eqc_bypass_match_db(audio.dsp)   // 0.41.0 come lo sente l'orecchio: la differenza dei picchi ingannava, coi bassi alzati
+            let t = peakText + "\n" + (abs(hear) < 0.5 ? "volume pari" : "volume " + String(format: "%+.1f", hear).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ","))
             if diffLabel.stringValue != t { diffLabel.stringValue = t }
         }
         outPeakHold = max(pk[2], pk[3], outPeakHold * 0.97)
@@ -3566,6 +3576,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func tick() {
         tickCount2 += 1
         anaAutoLevel()   // 0.15.0
+        if parWait && active == 0 && powered && !bypass && audio.running && !gara.on && inHold > 0.01 {   // 0.41.0 dopo la pulizia: volume pari appena c'e' musica da misurare
+            parTicks += 1
+            if parTicks > 20 { parWait = false; parNow(); applySetup(); saveState() }
+        }
         tickDR()         // 0.16.3
         frontRefresh(); layoutTicks += 1; if layoutTicks % 2 == 0 { layoutTick() }   // 0.21.0
         diaryTick()      // 0.18.3
@@ -3702,9 +3716,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let (rate, why) = rateText()
             ratePopup.toolTip = why
             text = (bypass ? "Bypass" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
-                + (audio.overloads == 0 ? " · nessun fermo" : " · fermi: \(audio.overloads)")
+                + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
-            if audio.overloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
+            if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
         // 0.16.10 la riga in basso tiene ogni messaggio almeno 4 s (prima cambiava troppo in fretta per leggerla); gli avvisi rossi subito
@@ -3755,7 +3769,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard perOutput, let last = d.string(forKey: "lastSetupUID"), last != uid else { return }
         guard let data = d.data(forKey: "setupFor_" + uid), let st = try? JSONDecoder().decode(Setup.self, from: data), st != cur else { return }
         pushUndo()
+        let had = cur
         cur = st
+        demiTidy(had)   // 0.41.0
         let note = advisorAfterNewSetup(name: st.name, reset: false)
         let name = audio.output?.displayName ?? "uscita"
         Log.write("memoria uscita: \(name) -> setup «\(st.name)»")
@@ -4260,7 +4276,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         meters.toolTip = "IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."
 
         diffLabel.maximumNumberOfLines = 3
-        diffLabel.toolTip = "Quanto l'uscita è più alta (+) o più bassa (−) dell'ingresso, in media: EQ, casse, elettronica, livello e limitatore insieme"
+        diffLabel.toolTip = "IN e OUT: i picchi di ingresso e uscita. Volume: quanto EQPec suona più forte (+) o più piano (−) dell'originale, come lo sente l'orecchio"
         put(diffLabel, 830, 480, 80, 40)
         popup(limPopup, Self.limChoices)
         for (i, it) in limPopup.itemArray.enumerated() { it.toolTip = Self.limInfo[i] }
