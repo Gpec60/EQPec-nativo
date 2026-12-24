@@ -3087,7 +3087,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func apply(file u: URL) {
         guard let st = Presets.load(u, current: cur) else { flash("File non riconosciuto."); return }
         pushUndo()
+        let had = cur
         cur = st
+        if demiurgo {   // 0.40.4 dal preset si prendono curva e cuffia: le funzioni salvate dentro si riaccendevano sotto al Demiurgo
+            cur.dsp.allOff(); cur.limType = had.limType; cur.limThr = had.limThr
+            cur.level = parLevel(cur) ?? had.level
+            d.set(cur.level, forKey: "userLevel"); pkAt0 = 0
+        }
         let note = advisorAfterNewSetup(name: st.name, reset: false)
         applySetup(); saveState()
         flash("Preset: \(st.name)" + note)
