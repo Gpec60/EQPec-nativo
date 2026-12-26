@@ -532,8 +532,17 @@ final class FrontKey: FlippedView {
             Front.gold(a.0, b.midX, k.minY + 17, Theme.font(12, .regular), strong: on, maxWidth: b.width - 4)
             Front.text(subtitle ?? Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
         } else { Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), col) }
+        if onMenu != nil {   // 0.45.4 freccina: qui si apre il menu, con un clic normale
+            let x = k.maxX - 9, y = k.minY + 5, p = NSBezierPath()
+            p.move(to: NSPoint(x: x - 4, y: y)); p.line(to: NSPoint(x: x + 4, y: y)); p.line(to: NSPoint(x: x, y: y + 5)); p.close()
+            Front.ivory.withAlphaComponent(0.85).setFill(); p.fill()
+        }
     }
-    override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control), let m = onMenu { m(); return }; down = true }
+    override func mouseDown(with e: NSEvent) { 
+        let p = convert(e.locationInWindow, from: nil)
+        if let m = onMenu, e.modifierFlags.contains(.control) || (p.x > bounds.width - 21 && p.y < 19) { m(); return }   // 0.45.4 la freccina in alto a destra
+        down = true
+    }
     override func rightMouseDown(with e: NSEvent) { if let m = onMenu { m() } else { super.rightMouseDown(with: e) } }
     override func mouseDragged(with e: NSEvent) { down = bounds.contains(convert(e.locationInWindow, from: nil)) }
     override func mouseUp(with e: NSEvent) { let hit = down; down = false; if hit { onClick?() } }

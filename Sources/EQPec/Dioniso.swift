@@ -48,7 +48,7 @@ extension AppController {
         if let x = dio {
             let extra: String = dioDspNames.isEmpty ? "" : ", più " + dioDspNames.joined(separator: ", ")
             diaryEvent("Dioniso, " + x.name + ": " + x.words + extra, who: "Tu")
-            flash("Dioniso, " + x.name + extra + ". Clic destro: scegli i DSP")
+            flash("Dioniso, " + x.name + extra + ". Freccina sul tasto: scegli i DSP")
         } else {
             diaryEvent("Dioniso spento", who: "Tu")
             flash("Dioniso spento: è tornato il tuo suono")
@@ -60,7 +60,7 @@ extension AppController {
         k.on = x != nil && !bypass
         let s: String = x?.name ?? "esagera"
         if k.subtitle != s { k.subtitle = s; k.needsDisplay = true }
-        let t: String = "Dioniso: esagera tutto, sopra al suono che hai adesso. Ogni clic un grado in più: Allegro, Ebbro, Baccanale, poi si spegne. Clic destro: scegli tu quali DSP accende. Il volume resta pari, e quando lo spegni torna tutto come prima." + Antichi.tip(Antichi.keys["Dioniso"])
+        let t: String = "Dioniso: esagera tutto, sopra al suono che hai adesso. Ogni clic un grado in più: Allegro, Ebbro, Baccanale, poi si spegne. Clic sulla freccina in alto a destra: scegli tu quali DSP accende. Il volume resta pari, e quando lo spegni torna tutto come prima." + Antichi.tip(Antichi.keys["Dioniso"])
         if k.toolTip != t { k.toolTip = t }
     }
 }
