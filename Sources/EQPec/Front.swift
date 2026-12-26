@@ -1156,6 +1156,8 @@ extension AppController {
         if f.mini.value != cur.level { f.mini.value = cur.level }
         f.keyScr.on = screensOn && curTab == 7
         demiurgoShow()
+        dionisoKey()   // 0.45.1 qui, prima del guard: le lucine valgono su ogni pagina
+        if bypass { for k in [f.keyA, f.keyB, f.keyAll, f.keyTir, f.keyDio] { k.on = false } }   // 0.33.1 con Parmenide si spegne chi tocca il suono; le pagine e gli Schermi no
         screensRefresh()
         guard !f.isHidden else { return }
         if f.dial.value != cur.level { f.dial.value = cur.level }
@@ -1198,8 +1200,6 @@ extension AppController {
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
-        dionisoKey()   // 0.45.0
-        if bypass { for k in [f.keyA, f.keyB, f.keyAll, f.keyTir, f.keyDio] { k.on = false } }   // 0.33.1 con Parmenide si spegne chi tocca il suono; le pagine e gli Schermi no
         for k in f.knobs { frontShow(k) }
     }
 }
