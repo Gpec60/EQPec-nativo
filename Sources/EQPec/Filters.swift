@@ -170,7 +170,7 @@ final class Advisor {
             midPeak = max(mid, midPeak - 0.5)
             dips.append(mid < midPeak - 15); if dips.count > 60 { dips.removeFirst() }
         }
-        guard mid > -70 else { return }   // silenzio: non impara
+        guard mid > -90 else { return }   // silenzio: non impara (0.45.6: -70 scartava i passaggi piano)
         let now: [String: Double] = ["sub": band(20, 35) - mid, "bass": band(40, 150) - mid, "pres": band(2000, 5000) - mid,
                                      "sib": band(5000, 9000) - mid, "air": band(10000, 16000) - mid]
         // media veloce all'inizio (subito una proposta), poi lenta e stabile (~15 s): niente salti
