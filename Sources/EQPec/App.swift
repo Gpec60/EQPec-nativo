@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.47.0"
+let appVersion = "0.47.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1410,6 +1410,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 advLockTargets?[1] = r.targets[1]
                 diaryEvent("Bassi: il taglio deciso all'inizio non serve, i bassi sono sotto il tipico. Lo tolgo.", who: "Consigliere")
             }
+            // 0.47.1 lo stesso per gli alti: i tagli si tolgono (niente rialzi a meta' brano), una volta sola
+            if let l = advLockTargets, l.count > 4, r.targets.count > 4, advisor.heard >= 20 {
+                let zones: [(Int, String, String)] = [(2, "pres", "medi-alti"), (3, "air", "alti"), (4, "sib", "sibilanti")]
+                var gone: [String] = []
+                for (i, k, name) in zones where l[i].gain < 0 && r.targets[i].gain >= 0 && (r.dev[k] ?? 0) < 0 {
+                    advLockTargets?[i].gain = 0; gone.append(name)
+                }
+                if !gone.isEmpty { diaryEvent("Tolgo il taglio su " + gone.joined(separator: ", ") + ": deciso all'inizio, adesso non serve.", who: "Consigliere") }
+            }
             if advLockTargets == nil && Date().timeIntervalSince(advLockAt) > 25 && advisor.heard >= 20 {   // 0.45.7 servono 20 s di musica sentita
                 advLockTargets = r.targets
                 diaryEvent("Filtri decisi per " + (nowPlaying.isEmpty ? "questo audio (senza brano: restano fermi)" : "questo brano") + ": " + demiFilters(r.targets).filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) }.map { advFilterLine($0) }.joined(separator: "; "), who: sup.active("Filtri") ? "Supervisore" : "Consigliere")
@@ -1508,6 +1517,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.20.0 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
         if supDSPActive, !supSingle, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
         if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 && advisor.heard >= 20 { dspLockWant = fresh }
+        // 0.47.1 De-esser ed EQ dinamico si ritirano se poi il brano non e' duro
+        if advisor.heard >= 20 {
+            for (n, k) in [("De-esser", "sib"), ("EQ dinamico", "pres")] where (dspLockWant?[n] ?? 0) > 0 && (fresh[n] ?? 0) <= 0 && (r.dev[k] ?? 0) < 0 { dspLockWant?[n] = 0 }
+        }
         let want = dspLockWant ?? dspLockPrev ?? fresh   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
         let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
