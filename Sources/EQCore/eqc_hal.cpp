@@ -38,6 +38,7 @@ struct eqc_hal {
     std::atomic<unsigned> wpos;
     double rate;
     std::atomic<float> volTarget; float volNow; float G[kChunk];   // volume (tasti del Mac) applicato qui, con rampa
+    std::atomic<float> trimTgt; float trimNow;   // 0.44.0 massimo verso il DAC: dopo tutto il resto, quindi non cambia ne' i sapori ne' le misure
     // 0.13.7 modo separato (Bluetooth): coda fra l'IOProc del ponte e quello dell'uscita
     eqsplit::Queue q;
     float sx[2 * 16384];
@@ -54,7 +55,7 @@ eqc_hal *eqc_hal_create(eqc_engine *engine, int in_first, int out_first) {
     eqc_hal *h = new (std::nothrow) eqc_hal();
     if (!h) return nullptr;
     h->engine = engine; h->in_first = in_first < 0 ? 0 : in_first; h->out_first = out_first < 0 ? 0 : out_first;
-    h->skips.store(0); h->wantTime = -1;
+    h->skips.store(0); h->wantTime = -1; h->trimTgt.store(1.f); h->trimNow = 1.f;
     h->callbacks.store(0); h->peak.store(0); h->outPeak.store(0); h->tone.store(0); h->hasOut.store(0); h->phase = 0; h->rate = 48000; for (int c = 0; c < 2; c++) { h->pin[c].store(0); h->pout[c].store(0); } std::memset(h->ring, 0, sizeof(h->ring)); std::memset(h->ringIn, 0, sizeof(h->ringIn)); h->jumpIn.store(0); h->jumpOut.store(0); h->holes.store(0); h->zeroRun = 0; h->lastNZ = 0; h->guards.store(0); h->guardHold = 0; h->guardGain = 1; h->cpos.store(0); std::memset(h->cap, 0, sizeof(h->cap)); h->maxMs.store(0); h->lastIn[0] = h->lastIn[1] = h->lastOut[0] = h->lastOut[1] = 0; h->wpos.store(0); for (int i = 0; i < 4; i++) { h->drSum[i] = 0; h->drPk[i] = 0; } h->drN = 0; h->drW.store(0); h->drR = 0; h->volTarget.store(0.f); h->volNow = 0.f;   // muto finche l'app non ha letto i volumi
     return h;
 }
@@ -64,6 +65,13 @@ void eqc_hal_set_volume(eqc_hal *h, float gain) {
     if (!(gain >= 0.f)) gain = 0.f;          // anche NaN -> 0
     if (gain > 100.f) gain = 100.f;          // mai piu' di +40 dB (solo per compensare un vecchio driver)
     h->volTarget.store(gain, std::memory_order_relaxed);
+}
+void eqc_hal_set_trim(eqc_hal *h, float gain, int now) {
+    if (!h) return;
+    if (!(gain > 0.f)) gain = 1.f;
+    if (gain > 1.f) gain = 1.f;               // puo' solo abbassare
+    h->trimTgt.store(gain, std::memory_order_relaxed);
+    if (now) h->trimNow = gain;               // solo prima dell'avvio
 }
 float eqc_hal_volume(eqc_hal *h) { return h ? h->volTarget.load(std::memory_order_relaxed) : 0.f; }
 unsigned long eqc_hal_callbacks(eqc_hal *h) { return h ? h->callbacks.load(std::memory_order_relaxed) : 0; }
@@ -277,6 +285,13 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             bk[8] = tone ? 1.f : 0.f;
             h->drN = 0;
             h->drW.store(wi + 1, std::memory_order_release);
+        }
+        {   // massimo verso il DAC, per ultimo; a 0 dB non tocca neanche un bit
+            const float tt = h->trimTgt.load(std::memory_order_relaxed);
+            if (h->trimNow != tt) {
+                const float k = 1.f - std::exp(-1.f / (0.030f * (float)(h->rate > 0 ? h->rate : 48000.0)));
+                for (int t = 0; t < n; t++) { h->trimNow += (tt - h->trimNow) * k; if (std::fabs(tt - h->trimNow) < 1e-4f) h->trimNow = tt; h->L[t] *= h->trimNow; h->R[t] *= h->trimNow; }
+            } else if (tt != 1.f) for (int t = 0; t < n; t++) { h->L[t] *= tt; h->R[t] *= tt; }
         }
         for (int c = 0; c < 2; c++) {
             const float *srcp = c ? h->R : h->L;

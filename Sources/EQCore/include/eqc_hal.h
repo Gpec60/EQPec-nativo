@@ -14,6 +14,8 @@ void eqc_hal_destroy(eqc_hal *h);
 // volume applicato all'ingresso (0..100 lineare; 1 = intatto), con rampa di ~10 ms. Thread interfaccia.
 void eqc_hal_set_volume(eqc_hal *h, float gain);
 float eqc_hal_volume(eqc_hal *h);
+// 0.44.0 massimo verso il DAC (lineare, 0..1; 1 = intatto): ultimo passo prima dell'uscita. now = 1: senza rampa, solo prima dell'avvio
+void eqc_hal_set_trim(eqc_hal *h, float gain, int now);
 unsigned long eqc_hal_callbacks(eqc_hal *h);
 // picco d'ingresso (0..1) dall'ultima lettura
 float eqc_hal_take_peak(eqc_hal *h);

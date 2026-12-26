@@ -309,6 +309,7 @@ final class AudioEngine {
         Log.write("avvio: BlackHole=\(bh.name) \(bh.nominalRate) Hz, uscita=\(out.name) \(out.nominalRate) Hz, aggregato \(sampleRate) Hz buffer \(bufferFrames); sottodispositivi=\(subs.count) in-stream \(CA.streamCount(agg, input: true)) (BlackHole dal \(inFirst)) out-stream \(CA.streamCount(agg, input: false)) (uscita dal \(outFirst))")
         guard let h = eqc_hal_create(dsp, Int32(inFirst), Int32(outFirst)) else { destroyAggregate(); return "Memoria insufficiente." }
         eqc_hal_set_rate(h, sampleRate)
+        eqc_hal_set_trim(h, Float(pow(10, trimFor(out.uid) / 20)), 1)   // 0.44.0
         hal = h
         var pid: AudioDeviceIOProcID?
         var err = AudioDeviceCreateIOProcID(agg, eqc_hal_ioproc, UnsafeMutableRawPointer(h), &pid)
@@ -379,6 +380,7 @@ final class AudioEngine {
         eqc_set_sample_rate(dsp, sampleRate)
         guard let h = eqc_hal_create(dsp, 0, 0) else { return "Memoria insufficiente." }
         eqc_hal_set_rate(h, sampleRate)
+        eqc_hal_set_trim(h, Float(pow(10, trimFor(out.uid) / 20)), 1)   // 0.44.0
         eqc_hal_split_setup(h, Int32(inB), Int32(outB))
         hal = h
         split = true; splitIn = bh.id; splitOut = out.id
@@ -482,6 +484,15 @@ final class AudioEngine {
         }
     }
 
+    /// 0.44.0 massimo verso il DAC (dB, mai sopra 0), ricordato per ogni dispositivo
+    func trimFor(_ uid: String) -> Double { max(-20, min(0, (UserDefaults.standard.dictionary(forKey: "outMax") as? [String: Double])?[uid] ?? 0)) }
+    var trimDb: Double { output.map { trimFor($0.uid) } ?? 0 }
+    func setTrim(_ db: Double) {
+        guard let o = output else { return }
+        var m = UserDefaults.standard.dictionary(forKey: "outMax") as? [String: Double] ?? [:]
+        m[o.uid] = db; UserDefaults.standard.set(m, forKey: "outMax")
+        if let h = hal { eqc_hal_set_trim(h, Float(pow(10, trimDb / 20)), 0) }
+    }
     /// Volume applicato da EQPec all'ingresso (lineare, 1 = intatto).
     func setVolumeGain(_ g: Float) { if let h = hal { eqc_hal_set_volume(h, g) } }
     var volumeGain: Float { hal.map { eqc_hal_volume($0) } ?? 0 }

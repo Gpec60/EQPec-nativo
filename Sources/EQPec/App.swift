@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.43.2"
+let appVersion = "0.44.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -194,7 +194,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let kb = trackRate > 0 ? kbpsText() : ""
         let nw = nativeWhy()
         let mode: String = bt ? " (Bluetooth)" : rateMode > 1 ? " (scelta)" : nw.isEmpty ? "" : " (\(nw))"
-        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(audio.output?.name ?? "uscita") \(o)\(outB)" + mode   // 0.43.2 si vede dove suona
+        let text = "\(src)\(inB)\(kb.isEmpty ? "" : " · " + kb)\(hi) → \(audio.output?.name ?? "uscita") \(o)\(outB)" + mode + (audio.trimDb < 0 ? String(format: " · massimo %.0f dB", audio.trimDb) : "")   // 0.43.2 si vede dove suona
         var why = "Ingresso = quello che Musica manda a EQPec: la frequenza è quella del ponte (\(o)), i bit sono letti dal segnale. "
         switch inBits {
         case 16, 24: why += "Il segnale è a \(inBits) bit esatti: arriva senza conversioni, uscita uguale all'ingresso. "
@@ -437,7 +437,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                           "Lento: come True-peak (pulito, guarda avanti), ma risale in 1,5 s: nessun «respiro» del volume. Per classica, jazz, acustica.",
                           "Denso: come True-peak (pulito), ma risale in fretta (60 ms): suono più pieno e forte. Per rock, pop, elettronica.",
                           "Notte: prima abbassa piano le parti forti (3:1, fino a −12 dB), poi ferma i picchi come True-peak. Esplosioni e forti meno forti, voci chiare: per ascoltare piano."]
-    let thrSlider = NSSlider(value: -0.5, minValue: -12, maxValue: 0, target: nil, action: nil)
+    let thrSlider = NSSlider(value: -1, minValue: -12, maxValue: -1, target: nil, action: nil)
     let thrLabel = label("", 11, Theme.dim, align: .right)
     let driverButton = NSButton(title: "", target: nil, action: nil)
     let volLabel = label("", 11, Theme.dim, align: .right)
@@ -987,6 +987,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let newUID = added.first {
             outputUID = newUID           // collegato un DAC / cuffie USB / Bluetooth: lo uso subito
             scheduleRestart("collegata una nuova uscita: \(AudioDevice.byUID(newUID)?.name ?? newUID)")
+            dacArrived(newUID)   // 0.44.0
         } else if let c = outputUID, !now.contains(c), audio.running {
             outputUID = outs.first { $0.isBuiltIn }?.uid ?? outs.first?.uid
             scheduleRestart("l'uscita in uso è sparita")
@@ -1030,6 +1031,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             i.target = self; i.representedObject = o.uid; i.state = o.uid == audio.output?.uid ? .on : .off
             m.addItem(i)
         }
+        dacMenu(m)   // 0.44.0
         m.popUp(positioning: nil, at: NSPoint(x: v.bounds.midX - 80, y: 0), in: v)
     }
     @objc func outputFromMenu(_ i: NSMenuItem) {
@@ -1177,7 +1179,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         applyParam()
         eqc_set_level(audio.dsp, cur.level)
         eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
-        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), limEff)
         applyDSP()
         applyFilters()
         applySolo()
@@ -1185,8 +1187,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if pointsView.points != cur.points { pointsView.points = cur.points }
         pointsView.reference = measureRef
         limPopup.selectItem(at: max(0, min(7, cur.limType)))
-        thrSlider.doubleValue = cur.limThr
-        thrLabel.stringValue = Self.dbText(cur.limThr)
+        thrSlider.doubleValue = limEff
+        thrLabel.stringValue = Self.dbText(limEff)
         thrSlider.isEnabled = cur.limType != 0
         refreshCurve()
         sliders.gains = cur.gains
@@ -2756,17 +2758,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc func limiterPicked(_ s: NSPopUpButton) {
         cur.limType = s.indexOfSelectedItem
-        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), limEff)
         thrSlider.isEnabled = cur.limType != 0
         saveState()
         limPopup.toolTip = Self.limInfo[cur.limType]
         flash(Self.limInfo[cur.limType])
     }
 
+    /// 0.44.0 margine di 1 dB per qualunque dispositivo: molti DAC distorcono se i picchi ricostruiti arrivano a 0
+    var limEff: Double { min(cur.limThr, -1) }
     @objc func thresholdMoved(_ s: NSSlider) {
         cur.limThr = (s.doubleValue * 2).rounded() / 2
-        eqc_set_limiter(audio.dsp, Int32(cur.limType), cur.limThr)
-        thrLabel.stringValue = Self.dbText(cur.limThr)
+        eqc_set_limiter(audio.dsp, Int32(cur.limType), limEff)
+        thrLabel.stringValue = Self.dbText(limEff)
         saveState()
     }
 
