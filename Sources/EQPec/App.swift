@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.45.9"
+let appVersion = "0.46.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -23,6 +23,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var slotOf = -1   // 0.36.4 la memoria (A o B) a cui appartengono adesso Demiurgo e Supervisore
     var bypass = false
     var powered = true
+    /// 0.46.0 spento a volume pari: con un DAC che il Mac non sa regolare la musica passa com'e', ma il volume lo tiene ancora Tales
+    var offHold = false
+    /// l'uscita non ha volume regolabile e il Mac e' sotto il massimo: senza Tales suonerebbe molto piu' forte
+    var needsHold: Bool {
+        guard audio.running, let o = audio.output, !o.volumeSettable else { return false }
+        return vol.shown < 0.97
+    }
     var outputUID: String?
     var knownOutputs = Set<String>()
     var quitting = false
@@ -73,7 +80,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     /// Nativa: brano nuovo a un'altra frequenza -> l'uscita passa alla stessa (riavvio breve dell'audio)
     func nativeCheck() {
-        guard rateMode == 1, powered, audio.running, trackRate > 0, let out = audio.output, !out.isBluetooth else { return }
+        guard rateMode == 1, powered || offHold, audio.running, trackRate > 0, let out = audio.output, !out.isBluetooth else { return }
         var rg = out.rateRanges
         let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(trackRate, &rg, Int32(rg.count / 2), audio.sampleRate)
         let key = out.uid + " \(Int(trackRate))"
@@ -161,7 +168,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func ratePicked(_ s: NSPopUpButton) {
         d.set(s.indexOfSelectedItem, forKey: "rateMode")
         Log.write("frequenza: \(Self.rateChoices[rateMode])")
-        if powered { startAudio() }
+        if powered || offHold { startAudio() }
     }
     /// "256 kbps" se si sa, "circa 850 kbps" se e' la media stimata del Lossless
     func kbpsText() -> String {
@@ -797,7 +804,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         flash(on ? (audio.clockLocked ? "Orologio agganciato: il ponte segue le cuffie, niente ricalcolo (si assesta in ~20 secondi)" : "Orologio agganciato non disponibile: " + audio.clock.status) : "Orologio: di nuovo la correzione di macOS")
     }
     func startAudio() {
-        guard powered else { return }
+        guard powered || offHold else { return }
         audio.clock.onFail = { [weak self] msg in   // 0.19.0 non regge: si torna alla correzione di macOS, per questa sessione
             guard let self = self else { return }
             Log.write(msg); self.flash(msg); self.diaryEvent(msg, who: "Orologio")
@@ -825,6 +832,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             d.set(outputUID, forKey: "outputUID")
             applyOutputVolume()
             restoreSetupForOutput()
+            if offHold && !needsHold {   // l'uscita nuova la regola il Mac: si puo' spegnere davvero
+                offHold = false; eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
+                stopAndRestore()
+            }
         }
         refreshOutputs()
         refreshDriver()
@@ -907,24 +918,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var startTries = 0
     /// 0.42.1 l'audio non e' ripartito: si riprova 3 volte, poi il Mac torna sull'uscita vera (meglio la musica senza EQPec che il silenzio)
     func startFailed() {
-        guard powered, !quitting else { return }
+        guard powered || offHold, !quitting else { return }
         startTries += 1
         if startTries > 3 { Log.write("audio non ripartito dopo 3 prove: il Mac torna sull'uscita vera"); restoreSystemOutput(); return }
         let n = startTries
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(n)) { [weak self] in
-            guard let self = self, self.powered, !self.quitting, !self.audio.running, !self.restartPending, self.startTries == n else { return }
+            guard let self = self, self.powered || self.offHold, !self.quitting, !self.audio.running, !self.restartPending, self.startTries == n else { return }
             Log.write("audio non ripartito: riprovo (\(n) di 3)")
             self.startAudio()
         }
     }
     func scheduleRestart(_ why: String, short: String = "", wait: Double = 0.4) {
-        guard !restartPending, !quitting, powered else { return }
+        guard !restartPending, !quitting, powered || offHold else { return }
         Log.write("riavvio audio: " + why)
         if audio.running && silentTicks < 4 { dropNote(short.isEmpty ? why : short) }   // 0.42.1
         restartPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
             self.restartPending = false
-            if !self.quitting && self.powered { self.startAudio() }
+            if !self.quitting && (self.powered || self.offHold) { self.startAudio() }
         }
     }
 
@@ -1041,19 +1052,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func outputFromMenu(_ i: NSMenuItem) {
         guard let uid = i.representedObject as? String, uid != audio.output?.uid else { return }
         outputUID = uid; d.set(uid, forKey: "outputUID")
-        if powered { startAudio() } else { refreshOutputs() }
+        if powered || offHold { startAudio() } else { refreshOutputs() }
     }
 
     @objc func outputPicked(_ s: NSPopUpButton) {
         guard let uid = s.selectedItem?.representedObject as? String else { return }
         outputUID = uid
         d.set(uid, forKey: "outputUID")
-        if powered { startAudio() }
+        if powered || offHold { startAudio() }
     }
 
     @objc func latencyPicked(_ s: NSPopUpButton) {
         d.set(s.indexOfSelectedItem, forKey: "latency")
-        if powered { startAudio() }
+        if powered || offHold { startAudio() }
     }
 
     // MARK: acceso, bypass, A/B
@@ -1063,7 +1074,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         powered.toggle()
         d.set(powered, forKey: "powered")
         startTries = 0
-        if powered { errorText = nil; startAudio() } else { stopAndRestore() }
+        if powered {
+            errorText = nil
+            let held = offHold && audio.running
+            offHold = false
+            eqc_set_bypass(audio.dsp, bypass ? 1 : 0)
+            if !held { startAudio() }
+        } else if needsHold {   // 0.46.0
+            offHold = true
+            eqc_set_bypass(audio.dsp, 1)
+            Log.write("spento a volume pari: \(audio.output?.name ?? "uscita") non ha volume regolabile, lo tiene Tales (Mac \(Int((vol.shown * 100).rounded()))%)")
+        } else { stopAndRestore() }
         refreshPower()
     }
 
@@ -1133,7 +1154,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         bypass.toggle()
         if bypass { abxDacEnd(); garaEnd(restore: true) }
         if bypass { DACPanel.shared.setLens(false); if bitTesting { eqc_set_bypass_matched(audio.dsp, 0) } }
-        eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
+        eqc_set_bypass(audio.dsp, bypass || offHold ? 1 : 0); diagHist.removeAll()
         refreshPower()
     }
 
@@ -1183,7 +1204,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_graphic(audio.dsp, cur.gains)
         applyParam()
         eqc_set_level(audio.dsp, cur.level)
-        eqc_set_bypass(audio.dsp, bypass ? 1 : 0); diagHist.removeAll()
+        eqc_set_bypass(audio.dsp, bypass || offHold ? 1 : 0); diagHist.removeAll()
         eqc_set_limiter(audio.dsp, Int32(cur.limType), limEff)
         applyDSP()
         applyFilters()
@@ -2865,7 +2886,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if has == present || tries > 15 {
                 if present && !has { self.errorText = "Il driver EQPec non si è attivato: premi Disinstalla, EQPec usa BlackHole"; Log.write("driver non visto dopo l'installazione") }
                 self.refreshDriver()
-                if self.powered { self.startAudio() }
+                if self.powered || self.offHold { self.startAudio() }
             } else {
                 self.waitForDriver(present: present, tries: tries + 1)
             }
@@ -3797,6 +3818,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let outName = audio.output?.name ?? "-"
         if let f = flashText, Date() < flashUntil {
             text = f
+        } else if offHold && audio.running {
+            text = "Spento a volume pari: la musica passa com'è, Tales tiene solo il volume per \(audio.output?.name ?? "l'uscita")"; color = Theme.inkDim
         } else if !powered {
             text = "Spento: il Mac suona direttamente su \(AudioDevice.byUID(outputUID ?? "")?.name ?? "l'uscita scelta"), senza EQ"; color = Theme.inkDim
         } else if let e = errorText {
@@ -3891,7 +3914,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let on = !d.bool(forKey: "btAggregate"); d.set(on, forKey: "btAggregate"); m.state = on ? .on : .off
         Log.write("Bluetooth: \(on ? "collegamento combinato" : "separato")")
         flash(on ? "Bluetooth: collegamento combinato (come prima)" : "Bluetooth: ponte e cuffia separati (meno ritardo)")
-        if powered && (audio.output?.isBluetooth ?? false) { startAudio() }
+        if (powered || offHold) && (audio.output?.isBluetooth ?? false) { startAudio() }
     }
     @objc func togglePerOutput(_ m: NSMenuItem) {
         d.set(!perOutput, forKey: "perOutputSetup"); m.state = perOutput ? .on : .off
