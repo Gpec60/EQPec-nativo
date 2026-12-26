@@ -764,7 +764,7 @@ extension AppController {
                     supDose["Attacco"] = nd; supCorrAt["Attacco"] = Date()
                     sup.log(nd < 0.5 ? "Attacco: sporca ancora, lo spengo per questo genere" : "Attacco: sporca i colpi, meno \(Int(((1 - nd) * 100).rounded()))% rispetto al previsto")
                 }
-            } else if at > 0.05 { say("Timbro", 0, commaNum(String(format: "Attacco %.1f: colpi e pizzicati più netti, puliti (suoni aggiunti %.2f%%).", at, max(0, added)))) }
+            } else if at > 0.05 { say("Timbro", 0, commaNum(added < 0 ? String(format: "Attacco %.1f: colpi e pizzicati più netti.", at) : String(format: "Attacco %.1f: colpi e pizzicati più netti, puliti (suoni aggiunti %.2f%%).", at, added))) }
             if c > 1.5 { say("Timbro", 2, String(format: "Colore %.1f: troppa seconda armonica, i medi si impastano.", c)) }
             else if sc > 1.6 { say("Timbro", 2, String(format: "Scena %.1f: troppo larga, la voce si allontana e il centro si svuota.", sc)) }
             else if a > 1.5 { say("Timbro", 1, String(format: "Aria %.1f: rischio fruscio sulle sibilanti.", a)) }
@@ -814,6 +814,7 @@ extension AppController {
             if let w = worst, mx > 6, mx <= supFilterCap + 0.05 { say("Filtri", 1, "correzione forte, " + advFilterLine(w) + ". Tutti: " + list + ".") }
             else if let w = worst, mx > supFilterCap + 0.05 { say("Filtri", 2, advFilterLine(w) + ": troppo, il disco forse è così di suo." + (sup.active("Filtri") ? " Lo riporto entro " + commaNum(String(format: "%.1f", supFilterCap)) + " dB." : "") + " Tutti: " + list + ".") }
             else if mx < 0.5 { say("Filtri", -1, "correzioni minime: il disco è già equilibrato. " + list) }
+            else if act.contains(where: { $0.hasGain && $0.gain < -0.4 && $0.freq >= 2000 }) && (r.dev["air"] ?? 0) < -3 { say("Filtri", 1, "taglia gli alti, ma adesso il brano li ha già spenti. " + list + ".") }   // 0.47.2
             else { say("Filtri", 0, list + ".") }
         }
         // DSP
