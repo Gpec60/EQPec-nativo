@@ -98,6 +98,23 @@ extension AppController {
         let fr: [Double] = garaSpec.indices.map { 20 * pow(2, Double($0) / 3) }
         guard fr.count > 10, let e = eqc_create(audio.sampleRate > 0 ? audio.sampleRate : 44100) else { return 0 }
         defer { eqc_destroy(e) }
+        garaSet(e, s)
+        let pa = hpMute ? 0 : max(0, min(1, s.dsp.profAmount))   // 0.40.2
+        var r = [Double](repeating: 0, count: fr.count), col = r
+        eqc_response(e, fr, &r, Int32(r.count))
+        if eqc_color_response(audio.dsp, fr, &col, Int32(col.count)) == 0 { col = [Double](repeating: 0, count: fr.count) }
+        var a = 0.0, b = 0.0
+        for i in fr.indices {
+            let f = fr[i], h = (f / 38) * (f / 38), low = h / (1 + h)
+            let shelf: Double = 4 / (1 + (1500 / f) * (1500 / f))
+            let w: Double = garaSpec[i] * low * low * pow(10, shelf / 10)
+            a += w; b += w * pow(10, (r[i] + col[i]) / 10)
+        }
+        guard a > 0, b > 0 else { return 0 }
+        return 10 * log10(b / a) + s.profile.preamp * pa - (s.dsp.xfeedOn ? 1.2 : 0) + (dio != nil ? dioExtra : 0)
+    }
+    /// bande, cuffia, strati e filtri di «s» in un motore di prova
+    func garaSet(_ e: OpaquePointer, _ s: Setup) {
         eqc_set_graphic_q(e, s.bandQ); eqc_set_graphic(e, s.gains)
         let pa = hpMute ? 0 : max(0, min(1, s.dsp.profAmount))   // 0.40.2
         let airy = airHP
@@ -114,18 +131,6 @@ extension AppController {
         u += s.advisor.prefix(5)
         var uc = u.map { $0.c }
         eqc_set_user(e, &uc, Int32(uc.count))
-        var r = [Double](repeating: 0, count: fr.count), col = r
-        eqc_response(e, fr, &r, Int32(r.count))
-        if eqc_color_response(audio.dsp, fr, &col, Int32(col.count)) == 0 { col = [Double](repeating: 0, count: fr.count) }
-        var a = 0.0, b = 0.0
-        for i in fr.indices {
-            let f = fr[i], h = (f / 38) * (f / 38), low = h / (1 + h)
-            let shelf: Double = 4 / (1 + (1500 / f) * (1500 / f))
-            let w: Double = garaSpec[i] * low * low * pow(10, shelf / 10)
-            a += w; b += w * pow(10, (r[i] + col[i]) / 10)
-        }
-        guard a > 0, b > 0 else { return 0 }
-        return 10 * log10(b / a) + s.profile.preamp * pa - (s.dsp.xfeedOn ? 1.2 : 0)
     }
     /// 0.40.4 il Livello che fa suonare questa impostazione forte quanto l'originale; nil se non c'e' ancora musica per misurare
     func parLevel(_ s: Setup) -> Double? {

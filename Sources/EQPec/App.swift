@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.45.2"
+let appVersion = "0.45.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -326,6 +326,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var cover = CoverState()   // 0.42.0
     var skyPaused = false      // 0.43.0
     var diaryState = DiaryState()   // 0.44.1
+    var dioExtra = 0.0              // 0.45.3 dB che gli strati di Dioniso aggiungono oltre alla curva, misurati sulla musica
     var dioBase = 0.0               // 0.45.0 il Livello prima di Dioniso
     var lastMusic = ""         // 0.43.1
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
@@ -2130,9 +2131,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         p.summary.stringValue = s
         // perche': cose volute (armoniche, timbro, nastro, stadio d'uscita) e cose da evitare (limitatore, clip)
         var want = DACPanel.shared.activeNames()
-        if cur.dsp.satOn { want.append("Saturazione") }
-        if cur.dsp.airOn { want.append("Aria (DSP)") }
-        if cur.dsp.warmOn { want.append("Calore") }
+        if dioDsp(cur.dsp).satOn { want.append("Saturazione") }
+        if dioDsp(cur.dsp).airOn { want.append("Aria (DSP)") }
+        if dioDsp(cur.dsp).warmOn { want.append("Calore") }
         // 0.16.2 funzioni che alzano e abbassano il volume da sole: la misura le conta come differenza, ma non sono distorsione
         let hits: Bool = d.bool(forKey: "timOn") && d.double(forKey: "timAttacco") > 0.05   // 0.41.1 i colpi piu' netti sono volume che si muove
         let movers = [(hits, "Attacco (i colpi più netti)"), (cur.dsp.dessOn, "De-esser"), (cur.dsp.excOn, "Brillantezza"), (cur.dsp.dynOn, "EQ dinamico"), (cur.dsp.compOn, "Compressore"),
@@ -2410,7 +2411,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         eqc_set_presence(audio.dsp, cur.presence)
         let ab = autoB + tiltB * (cur.dsp.followOn ? cur.dsp.followAmount : 1), at = autoT + tiltT * (cur.dsp.followOn ? cur.dsp.followAmount : 1)
         sentAuto = (ab, at)
-        var dd = DSPData.engine(cur.dsp, macVolume: macVolume, autoBass: ab, autoTreble: at)
+        var dd = DSPData.engine(dioDsp(cur.dsp), macVolume: macVolume, autoBass: ab, autoTreble: at)
         // si scende a 16 bit (uscita che non va oltre): dithering automatico, se non l'hai gia' acceso tu
         if !cur.dsp.ditherOn && rateMode != 0 && audio.outBits > 0 && audio.outBits <= 16 && !audio.outFloat { dd.dither_bits = 16; dd.dither_shape = 0 }
         eqc_set_dsp(audio.dsp, &dd)
@@ -2435,7 +2436,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loadIRIfNeeded(); roomUpdate()
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
-        let on = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : []) + (roomOn ? ["Epidauro (" + RoomPlace.all[roomPlace].name + ")"] : [])   // 0.20.0 si vede anche quello del menu Audio
+        var on: [String] = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : []) + (roomOn ? ["Epidauro (" + RoomPlace.all[roomPlace].name + ")"] : [])   // 0.20.0 si vede anche quello del menu Audio
+        for n in dioDspNames { on.append(n + " (Dioniso)") }   // 0.45.3
         dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP (\(on.count)): " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
         dspSummary.textColor = on.isEmpty ? Theme.dim : on.count >= 6 ? Theme.amber : Theme.accent

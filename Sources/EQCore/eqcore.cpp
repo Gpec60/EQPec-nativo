@@ -1960,6 +1960,19 @@ void eqc_input_grid(const float *x, int n, double *f16, double *f24, double *nzf
     }
     if (f16) *f16 = nz ? (double)on16 / nz : 0; if (f24) *f24 = nz ? (double)on24 / nz : 0; if (nzfrac) *nzfrac = n ? (double)nz / n : 0;
 }
+double eqc_music_db(eqc_engine *e, double fs, const float *l, const float *r, int n) {
+    if (!e || !l || !r || n < 8192 || fs < 8000) return -200;
+    std::vector<float> x(l, l + n), y(r, r + n);
+    for (int i = 0; i < n; i += 512) eqc_process(e, &x[i], &y[i], &x[i], &y[i], std::min(512, n - i));
+    const Coef hs = design(EQC_HIGHSHELF, fs, 1500, 4, 0.7071), hp = design_pass(EQC_HIGHPASS, fs, 38, 0.5);
+    double z[2][2][2] = {}, p = 0;
+    for (int i = 0; i < n; i++) for (int c = 0; c < 2; c++) {
+        const double v = bq(hs, z[c][1], bq(hp, z[c][0], c ? y[i] : x[i]));
+        if (i >= n / 4) p += v * v;
+    }
+    p /= n - n / 4;
+    return p > 1e-12 ? 10 * std::log10(p) : -200;
+}
 double eqc_flavor_db(double fs, const float *l, const float *r, int n, const eqc_timbre *t, const eqc_analog *a) {
     if (!l || !r || n < 8192 || fs < 8000) return 0;
     double pw[2] = {0, 0};

@@ -507,7 +507,7 @@ final class FrontKey: FlippedView {
     var on = false { didSet { if on != oldValue { needsDisplay = true; setAccessibilityValue(on) } } }
     var lamp = Front.blue
     var subtitle: String? = nil   // 0.45.0 la riga piccola quando cambia (il grado di Dioniso)
-    var onClick: (() -> Void)?
+    var onClick: (() -> Void)?, onMenu: (() -> Void)?   // 0.45.3 clic destro
     private var down = false { didSet { needsDisplay = true } }
     init(_ t: String, tip: String) {
         title = t; super.init(frame: .zero); toolTip = tip
@@ -533,7 +533,8 @@ final class FrontKey: FlippedView {
             Front.text(subtitle ?? Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
         } else { Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), col) }
     }
-    override func mouseDown(with e: NSEvent) { down = true }
+    override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control), let m = onMenu { m(); return }; down = true }
+    override func rightMouseDown(with e: NSEvent) { if let m = onMenu { m() } else { super.rightMouseDown(with: e) } }
     override func mouseDragged(with e: NSEvent) { down = bounds.contains(convert(e.locationInWindow, from: nil)) }
     override func mouseUp(with e: NSEvent) { let hit = down; down = false; if hit { onClick?() } }
     override func accessibilityPerformPress() -> Bool { onClick?(); return true }
@@ -808,6 +809,7 @@ extension AppController {
         f.keyAll.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.demiurgo { self.frontRefresh() } else { self.demiurgoPressed() } }
         f.keyTir.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.tiranno { self.frontRefresh() } else { self.tirannoPressed() } }
         f.keyDio.onClick = { [weak self] in self?.dionisoPressed() }   // 0.45.0
+        f.keyDio.onMenu = { [weak self] in self?.dioMenu() }        // 0.45.3
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
@@ -1197,6 +1199,7 @@ extension AppController {
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
         var on: [String] = cur.dsp.onNames
+        for n in dioDspNames { on.append(n + " (Dioniso)") }   // 0.45.3
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }

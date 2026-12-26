@@ -113,12 +113,12 @@ final class ScreenView: FlippedView {
     }
     private func drawDist() {
         t("Distorsione aggiunta", 18, 20, 12.5, Front.dim)
-        // scala: 0,01 - 1 %, logaritmica
-        func y(_ v: Double) -> CGFloat { CGFloat(1 - max(0, min(1, (log10(max(0.01, min(1, v))) + 2) / 2))) }
+        // 0.45.3 scala: 0,01 - 10 %, logaritmica (prima finiva a 1)
+        func y(_ v: Double) -> CGFloat { CGFloat(1 - max(0, min(1, (log10(max(0.01, min(10, v))) + 2) / 3))) }
         let r = plot, edge = y(0.3)
         Front.amber.withAlphaComponent(0.07).setFill(); NSRect(x: r.minX, y: r.minY, width: r.width, height: r.height * edge).fill(using: .sourceOver)
-        grid([(0, "1%"), (edge, "0,3"), (y(0.1), "0,1"), (y(0.03), "0,03"), (1, "0,01")])
-        t("qui si comincia a sentire", r.maxX - 6, r.minY + 12, 10.5, Front.amber, .right)
+        grid([(0, "10%"), (y(3), "3"), (y(1), "1"), (edge, "0,3"), (y(0.1), "0,1"), (y(0.03), "0,03"), (1, "0,01")])
+        t("da qui in su si comincia a sentire", r.maxX - 6, r.minY + r.height * edge - 9, 10.5, Front.amber, .right)
         let n = 60, v = data.dist
         let p = NSBezierPath()
         var open = false

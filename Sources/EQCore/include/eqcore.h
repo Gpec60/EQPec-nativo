@@ -261,6 +261,8 @@ typedef struct {
     double palette[6];      // 0.16.0 Palette: 22 Hz, 120 Hz, 500 Hz, 2,5 kHz, 6 kHz, 18 kHz (dB; estremi +-12, medi +-6)
 } eqc_analog;
 // 0.37.0 quanti dB (pesati come l'orecchio) aggiungono Timbro e Analogico a questo pezzo di musica: per pareggiare il volume nella gara dei sapori
+// 0.45.3 volume pesato (dB) di questo pezzo di musica dopo il motore di prova «e» (mai quello che suona). -200 = silenzio
+double eqc_music_db(eqc_engine *e, double fs, const float *l, const float *r, int n);
 double eqc_flavor_db(double fs, const float *l, const float *r, int n, const eqc_timbre *t, const eqc_analog *a);
 void eqc_set_analog(eqc_engine *e, const eqc_analog *a);
 /* 0.15.0 Analisi (thread interfaccia): spettro in dBFS su nbins bande logaritmiche fra fmin e fmax (il massimo in ogni banda) */
