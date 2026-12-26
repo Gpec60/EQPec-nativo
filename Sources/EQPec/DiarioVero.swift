@@ -9,7 +9,7 @@ struct SoundFact {
     var bands = [Double](repeating: 0, count: 31)      // solo le Bande
     var volume = 0.0
     var harm = 0.0, harmType = 0, tape = 0.0, attack = 0.0, scene = 1.0
-    var dac = "", room = "", hp = "", bypass = false
+    var dac = "", room = "", hp = "", dio = "", bypass = false
 
     static func avg(_ v: [Double], _ lo: Double, _ hi: Double) -> Double {
         var s = 0.0, n = 0.0
@@ -26,7 +26,7 @@ struct SoundFact {
     func still(_ b: SoundFact) -> Bool {
         let c: Bool = zip(total, b.total).allSatisfy { abs($0 - $1) < 0.12 }
         let s: Bool = abs(harm - b.harm) < 0.05 && abs(tape - b.tape) < 0.05 && abs(attack - b.attack) < 0.03 && abs(scene - b.scene) < 0.03
-        return c && s && dac == b.dac && room == b.room && bypass == b.bypass
+        return c && s && dac == b.dac && room == b.room && dio == b.dio && bypass == b.bypass
     }
     /// che cosa si sente di diverso passando da questo a «b»; vuoto = niente che si senta
     func changes(to b: SoundFact, volumes: Bool) -> [String] {
@@ -50,6 +50,7 @@ struct SoundFact {
         if abs(tape - b.tape) >= 0.3 { o.append(b.tape == 0 ? "nastro tolto" : tape == 0 ? "nastro messo" : "nastro ritoccato") }
         if abs(attack - b.attack) >= 0.15 { o.append(b.attack > attack ? "colpi più netti" : "colpi più morbidi") }
         if abs(scene - b.scene) >= 0.15 { o.append(b.scene > scene ? "scena più larga" : "scena più stretta") }
+        if dio != b.dio { o.append(b.dio.isEmpty ? "Dioniso spento" : "Dioniso " + b.dio) }
         if dac != b.dac { o.append(b.dac.isEmpty ? "DAC virtuale spento" : "DAC " + b.dac) }
         if room != b.room { o.append(b.room.isEmpty ? "Epidauro spento" : "Epidauro: " + b.room) }
         return o
@@ -69,14 +70,21 @@ extension AppController {
         if eqc_color_response(audio.dsp, fr, &c, n) != 0 { for i in 0..<fr.count { f.total[i] += c[i] } }
         var eq = [Double](repeating: 0, count: fr.count)
         eqc_group_response(audio.dsp, Int32(EQC_GROUP_EQ), fr, &eq, n)
+        var extra = [Double](repeating: 0, count: fr.count)                    // lo strato di Dioniso non e' della cuffia
+        if !dioFilters.isEmpty, let e = eqc_create(48000) {
+            var c = dioFilters.map { $0.c }
+            eqc_set_param(e, &c, Int32(c.count), 0); eqc_response(e, fr, &extra, n); eqc_destroy(e)
+        }
         for i in 0..<fr.count {
             f.bands[i] = i < cur.gains.count ? cur.gains[i] : 0
-            f.head[i] = eq[i] - f.bands[i]
+            f.head[i] = eq[i] - f.bands[i] - extra[i]
         }
+        f.dio = dio?.name ?? ""
         f.volume = cur.level
-        f.harmType = d.integer(forKey: "harmType"); f.harm = f.harmType == 0 ? 0 : d.double(forKey: "harmAmount") * 0.5
-        f.tape = d.bool(forKey: "tapeOn") ? d.double(forKey: "tapeDrive") : 0
-        if d.bool(forKey: "timOn") { f.attack = d.double(forKey: "timAttacco"); f.scene = d.double(forKey: "timScena") }
+        let an = DACPanel.shared.analogSetting(), ti = DACPanel.shared.timbreSetting()   // quello che suona, strati compresi
+        f.harmType = Int(an.harm_type); f.harm = an.harm_type == 0 ? 0 : an.harm_amount * 0.5
+        f.tape = an.tape_on != 0 ? an.tape_drive : 0
+        if ti.on != 0 { f.attack = ti.attacco; f.scene = ti.scena }
         f.dac = DACPanel.shared.dacOn ? dacShown : ""
         f.room = roomOn ? RoomPlace.all[max(0, min(RoomPlace.all.count - 1, roomPlace))].name : ""
         f.hp = cur.profile.filters.isEmpty || hpMute ? "" : cur.profile.name
@@ -131,7 +139,7 @@ extension AppController {
                 if abs(hB) >= 0.7 || abs(hT) >= 0.7 { from.append("correzione della cuffia (bassi " + SoundFact.db(hB) + ", alti " + SoundFact.db(hT) + ")") }
                 if abs(mB) >= 0.7 || abs(mT) >= 0.7 { from.append("le tue Bande (bassi " + SoundFact.db(mB) + ", alti " + SoundFact.db(mT) + ")") }
                 let rB = B - hB - mB, rT = T - hT - mT
-                if abs(rB) >= 0.7 || abs(rT) >= 0.7 { from.append((demiurgo ? "il Demiurgo" : "filtri e sapori") + " (bassi " + SoundFact.db(rB) + ", alti " + SoundFact.db(rT) + ")") }
+                if abs(rB) >= 0.7 || abs(rT) >= 0.7 { from.append((dio != nil ? "Dioniso" : demiurgo ? "il Demiurgo" : "filtri e sapori") + " (bassi " + SoundFact.db(rB) + ", alti " + SoundFact.db(rT) + ")") }
                 if !from.isEmpty { t += " Viene da: " + from.joined(separator: "; ") + "." }
                 if hB <= -3 { t += " La cuffia gonfia i bassi da sola: all'orecchio il calo è minore." }
             }

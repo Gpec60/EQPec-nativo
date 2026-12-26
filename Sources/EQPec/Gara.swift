@@ -106,7 +106,7 @@ extension AppController {
             if airy && f.type == "peaking" && f.gain < 0 && f.freq >= 2500 && f.freq <= 9500 { f.gain *= 0.35 }   // 0.41.0 come in applyParam
             return f
         }
-        prof += tirFront
+        prof += dioFilters + tirFront
         var c = Array((prof + s.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         eqc_set_param(e, &c, Int32(c.count), 0)
         var u = Array(s.filters.prefix(FiltersPanel.maxMine))
@@ -200,6 +200,7 @@ extension AppController {
     }
     func garaStart() {
         if gara.on { garaEnd(restore: true) }
+        dionisoSet(0)   // 0.45.0 si gareggia sobri
         guard powered, audio.running, inHold > 0.001, garaSpec.reduce(0, +) > 0 else {
             gara.sapori = garaSaporiMode
             analysisPanel.abxText.stringValue = "Accendi EQPec e fai partire un brano che conosci, aspetta 10 secondi e premi Ricomincia."

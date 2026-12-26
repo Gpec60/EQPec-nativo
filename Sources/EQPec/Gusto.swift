@@ -78,7 +78,7 @@ extension AppController {
 
     /// ogni 5 secondi, dal Supervisore, quando ha riconosciuto il genere
     func tasteTick() {
-        guard demiurgo, tasteOn, powered, !bypass, !gara.on, audio.running, supScene >= 0, !supUncertain else { return }
+        guard demiurgo, tasteOn, powered, !bypass, !gara.on, dio == nil, audio.running, supScene >= 0, !supUncertain else { return }
         let hp = tasteHP, now = Date()
         if hp != taste.hp {   // altra cuffia: si ricomincia a guardare da qui
             taste.hp = hp; taste.ref = cur.gains; taste.seen = cur.gains; taste.seenAt = now; taste.scene = -1; taste.track = "\u{1}"

@@ -230,6 +230,7 @@ extension AppController {
         if !cur.name.isEmpty { s.append(cur.name) }
         if demiurgo { s.append("pari: " + ["niente", "un filo", "un po'", "tante"][pariDose]) }
         if !cur.profile.filters.isEmpty && (hpMute || cur.dsp.profAmount < 0.99) { s.append(hpMute ? "cuffia nuda" : "cuffia " + hpWord) }
+        if let x = dio { s.append("Dioniso " + x.name) }
         if roomOn { s.append("Epidauro " + RoomPlace.all[roomPlace].name) }
         p.what = s.joined(separator: " · ")
         return p
@@ -237,6 +238,7 @@ extension AppController {
     /// torna al suono di una riga: bande, cuffia, Demiurgo, Tiranno, armoniche pari e luogo (non cambia l'uscita)
     func provaRestore(_ p: Prova) {
         guard powered else { flash("Prima accendi EQPec"); return }
+        dionisoSet(0)
         garaEnd(restore: true)
         if bypass { toggleBypass() }
         hpMute = p.what.contains("cuffia nuda")

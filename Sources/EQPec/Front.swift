@@ -463,7 +463,8 @@ enum Antichi {
         "Avanzate": ("Odisseo", "Itaca. L'uomo dai mille ingegni, passato anche dalla Sicilia."),
         "Originale": ("Parmenide", "Elea. L'essere che non cambia."),
         "Demiurgo": ("Demiurgo", "Nel Timeo di Platone mette ordine nel mondo."),
-        "Tiranno": ("Tiranno", "come Dionisio di Siracusa, che comandava su tutti.")]
+        "Tiranno": ("Tiranno", "come Dionisio di Siracusa, che comandava su tutti."),
+        "Dioniso": ("Dioniso", "Il dio del vino e dell'eccesso.")]
     /// la riga che spiega chi era
     static func tip(_ a: (String, String)?) -> String {
         guard on, let x = a else { return "" }
@@ -505,6 +506,7 @@ final class FrontKey: FlippedView {
     var title: String { didSet { if title != oldValue { needsDisplay = true } } }
     var on = false { didSet { if on != oldValue { needsDisplay = true; setAccessibilityValue(on) } } }
     var lamp = Front.blue
+    var subtitle: String? = nil   // 0.45.0 la riga piccola quando cambia (il grado di Dioniso)
     var onClick: (() -> Void)?
     private var down = false { didSet { needsDisplay = true } }
     init(_ t: String, tip: String) {
@@ -528,7 +530,7 @@ final class FrontKey: FlippedView {
         let col = on ? Front.ivory : Front.dim
         if Antichi.on, let a = Antichi.keys[title] {
             Front.gold(a.0, b.midX, k.minY + 17, Theme.font(12, .regular), strong: on, maxWidth: b.width - 4)
-            Front.text(Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
+            Front.text(subtitle ?? Antichi.sub[title] ?? title, b.midX, k.minY + 30, Theme.font(9.5, .regular), Front.dim, maxWidth: b.width - 4)
         } else { Front.text(title, b.midX, k.minY + 22, Theme.font(13, .regular), col) }
     }
     override func mouseDown(with e: NSEvent) { down = true }
@@ -729,7 +731,7 @@ final class FrontPanel: FlippedView {
                               FrontKey("Verifica", tip: "Che cosa aggiunge EQPec, prima e dopo"), FrontKey("Avanzate", tip: "DSP, cuffia, casse, solo bande, Pultec, audio del Mac")]
     let line = FrontText()
     lazy var groupTips: [String] = groups.map { $0.toolTip ?? "" }
-    let keyAll = FrontKey("Demiurgo", tip: ""), keyTir = FrontKey("Tiranno", tip: "")
+    let keyAll = FrontKey("Demiurgo", tip: ""), keyTir = FrontKey("Tiranno", tip: ""), keyDio = FrontKey("Dioniso", tip: "")
     let keyScr = FrontKey("Schermi", tip: "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra")
     let scrL = ScreenView([.dist, .dyn, .freq, .wave, .harm, .hit]), scrR = ScreenView([.song, .lyrics, .who, .switches]), mini = MiniLevel()
     let keyA = FrontKey("A", tip: "Prima impostazione"), keyB = FrontKey("B", tip: "Seconda impostazione")
@@ -758,8 +760,9 @@ final class FrontPanel: FlippedView {
         for h in [head, bar] { h.appearance = appearance }
         var x: CGFloat = 58
         for (k, g) in zip(groups, tabGroups) { on(bar, k, x, 648, g.width, 41); x += g.width + 5 }
-        on(bar, keyA, 544, 648, 42, 41); on(bar, keyB, 590, 648, 42, 41); on(bar, keyOrig, 636, 648, 84, 41); on(bar, keyScr, 724, 648, 78, 41)
-        on(bar, keyAll, 814, 648, 84, 41); on(bar, keyTir, 902, 648, 74, 41); on(bar, keyOn, 986, 648, 56, 41)
+        on(bar, keyA, 533, 648, 36, 41); on(bar, keyB, 572, 648, 36, 41); on(bar, keyOrig, 612, 648, 76, 41); on(bar, keyScr, 692, 648, 68, 41)
+        on(bar, keyAll, 765, 648, 78, 41); on(bar, keyTir, 846, 648, 68, 41); on(bar, keyDio, 917, 648, 68, 41); on(bar, keyOn, 990, 648, 52, 41)
+        keyDio.lamp = Front.rgb(0.80, 0.30, 0.62)   // vino
         keyTir.lamp = Front.amber
         keyOn.lamp = Front.green
         line.center = true; on(bar, line, 60, 693, 980, 22)
@@ -804,6 +807,7 @@ extension AppController {
         f.keyOrig.onClick = { [weak self] in self?.analysisPanel.onBypass?(); self?.frontRefresh() }   // stesso volume: confronto onesto
         f.keyAll.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.demiurgo { self.frontRefresh() } else { self.demiurgoPressed() } }
         f.keyTir.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.tiranno { self.frontRefresh() } else { self.tirannoPressed() } }
+        f.keyDio.onClick = { [weak self] in self?.dionisoPressed() }   // 0.45.0
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
         f.diary.onClick = { [weak self] in self?.showDiary() }
@@ -848,7 +852,7 @@ extension AppController {
     }
     func namesShow() {
         let f = frontPanel
-        for k in f.groups + [f.keyOrig, f.keyAll, f.keyTir, f.keyScr] { k.needsDisplay = true }
+        for k in f.groups + [f.keyOrig, f.keyAll, f.keyTir, f.keyDio, f.keyScr] { k.needsDisplay = true }
         for (k, tip) in zip(f.groups, f.groupTips) { k.toolTip = tip + Antichi.tip(Antichi.keys[k.title]) }
         for k in f.knobs + colorePage.knobs + dacPage.knobs + pultecKnobs { k.assign(FrontFn.of(k.fn)) }
         f.keyScr.toolTip = "Al posto delle lancette: grafici a sinistra, copertina, testo e comandi a destra" + Antichi.tip(Antichi.keys["Schermi"])
@@ -1194,7 +1198,8 @@ extension AppController {
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."
         if f.genre.toolTip != tip { f.genre.toolTip = tip }
-        if bypass { for k in [f.keyA, f.keyB, f.keyAll, f.keyTir] { k.on = false } }   // 0.33.1 con Parmenide si spegne chi tocca il suono; le pagine e gli Schermi no
+        dionisoKey()   // 0.45.0
+        if bypass { for k in [f.keyA, f.keyB, f.keyAll, f.keyTir, f.keyDio] { k.on = false } }   // 0.33.1 con Parmenide si spegne chi tocca il suono; le pagine e gli Schermi no
         for k in f.knobs { frontShow(k) }
     }
 }

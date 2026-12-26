@@ -688,7 +688,7 @@ extension AppController {
             if sup.active(s) && supModuleOn(s) { if supSince[s] == nil { supSince[s] = Date() } } else { supSince[s] = nil }
         }
         // misure sul suono vero: suoni aggiunti, equilibrio, dinamica
-        guard soundStill >= 1, !roomOn else { return }   // 0.41.1 si giudica solo a suono fermo
+        guard soundStill >= 1, !roomOn, dio == nil else { return }   // 0.45.0 Dioniso esagera apposta: non si giudica · 0.41.1 si giudica solo a suono fermo
         let n = audio.distN
         let st = audio.recentStereo(n)
         if supScratch == nil { supScratch = eqc_create(max(8000, audio.sampleRate)) }

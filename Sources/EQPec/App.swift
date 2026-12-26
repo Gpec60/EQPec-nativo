@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.44.1"
+let appVersion = "0.45.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -326,6 +326,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var cover = CoverState()   // 0.42.0
     var skyPaused = false      // 0.43.0
     var diaryState = DiaryState()   // 0.44.1
+    var dioBase = 0.0               // 0.45.0 il Livello prima di Dioniso
     var lastMusic = ""         // 0.43.1
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
     var drops: [(at: Date, why: String)] = []
@@ -1157,6 +1158,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// A/B: ognuno ha la sua impostazione completa. Cambiare non perde niente.
     func selectSlot(_ k: Int, quiet: Bool = false) {
         guard k != active else { return }
+        dionisoSet(0)   // 0.45.0
         garaEnd(restore: true)
         if slotOf < 0 { slotOf = active }
         if quiet { slotSwap(k) } else { slotModes(k) }   // 0.36.4 A e B ricordano anche Demiurgo, Tiranno e Supervisore
@@ -2287,7 +2289,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var loud: [Filter] = []
         if loudBass > 0.05 { loud.append(Filter(type: "lowshelf", freq: 100, gain: loudBass, q: 0.7)) }
         if loudTreble > 0.05 { loud.append(Filter(type: "highshelf", freq: 10000, gain: loudTreble, q: 0.7)) }
-        var all = Array((loud + tirFront + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
+        var all = Array((loud + dioFilters + tirFront + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         pre -= max(0, loudBass) * 0.5   // 0.16.3 solo meta': a volume basso c'e' spazio, e il limitatore ferma i rari picchi
         eqc_set_param(audio.dsp, &all, Int32(all.count), pre)
         if abs(pre - lastPre) > 0.05 { pkAt0 = 0 }   // cuffia diversa: i picchi si rimisurano
@@ -2299,8 +2301,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var seen = [Double](repeating: 0, count: 31)   // 0.35.3 puntini grigi sui cursori
         if !cfp.isEmpty { eqc_response(paramProbe, Presets.bandFreqs, &seen, 31) }
         sliders.phones = cfp.isEmpty ? [] : seen
-        if !tirFront.isEmpty {   // 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
-            cfp = (loud + tirFront + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
+        if !tirFront.isEmpty || !dioFilters.isEmpty {   // 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
+            cfp = (loud + dioFilters + tirFront + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
             eqc_set_param(paramProbe, &cfp, Int32(cfp.count), 0)
         }
     }
@@ -3852,6 +3854,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         slots[active] = cur
         powered = d.object(forKey: "powered") as? Bool ?? true
         outputUID = d.string(forKey: "outputUID")
+        let dd = d.double(forKey: "dioDelta")   // 0.45.0
+        if dd != 0 { cur.level = max(-24, min(10, cur.level + dd)); slots[active] = cur; d.set(0, forKey: "dioDelta") }
     }
 
     /// 0.13.3 memoria per uscita: l'ultimo setup usato su ogni uscita (cuffie, AirPods, DAC...) torna da solo

@@ -250,10 +250,12 @@ final class DACPanel: NSObject, NSWindowDelegate {
         let o = d.integer(forKey: "dacOs"); if o > 0 && s.filter != 6 { s.os = o == 1 ? 4 : o == 2 ? 8 : 16 }
         return s
     }
+    var dioGrade = 0   // 0.45.0 Dioniso: 0 spento, 1..3. Non si salva
     func timbreSetting() -> eqc_timbre {
         var t = eqc_timbre()
         t.on = d.bool(forKey: "timOn") ? 1 : 0
         t.colore = num("timColore"); t.attacco = num("timAttacco"); t.aria = num("timAria"); t.scena = num("timScena")
+        DioGrade.at(dioGrade)?.over(&t)   // 0.45.0
         return t
     }
     func analogSetting() -> eqc_analog {
@@ -267,6 +269,7 @@ final class DACPanel: NSObject, NSWindowDelegate {
         a.pul_atten_f = int("pulAttenF"); a.pul_high_atten = num("pulHighAtten")
         a.tape_on = d.bool(forKey: "tapeOn") ? 1 : 0; a.tape_drive = num("tapeDrive"); a.tape_speed = int("tapeSpeed")
         a.palette = (num("pal0"), num("pal1"), num("pal2"), num("pal3"), num("pal4"), num("pal5"))
+        DioGrade.at(dioGrade)?.over(&a)   // 0.45.0
         return a
     }
     private func apply() {
