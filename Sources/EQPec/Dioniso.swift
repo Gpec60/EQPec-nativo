@@ -35,12 +35,32 @@ extension AppController {
         guard powered else { flash("Prima accendi EQPec"); return }
         if leaveOriginal() && dio != nil { frontRefresh(); return }
         garaEnd(restore: true)
-        dionisoSet((DACPanel.shared.dioGrade + 1) % (DioGrade.all.count + 1))
+        let next = (DACPanel.shared.dioGrade + 1) % (DioGrade.all.count + 1)
+        if DACPanel.shared.dioGrade == 0 {   // 0.45.5 all'accensione: proposta e benestare
+            dioNow = nil
+            if dioAuto {
+                let (list, why) = dioPropose()
+                let a = NSAlert()
+                a.messageText = "Dioniso propone: " + list.joined(separator: ", ")
+                a.informativeText = "Perché " + why + ". Li accendo solo con il tuo sì."
+                for t in ["Va bene", "Scelgo io", "Senza DSP", "Annulla"] { a.addButton(withTitle: t) }
+                switch a.runModal() {
+                case .alertFirstButtonReturn: dioNow = list
+                case .alertSecondButtonReturn:
+                    d.set(false, forKey: "dioAuto"); d.set(list, forKey: "dioDsp")
+                    dionisoSet(next); dioMenu(); return
+                case .alertThirdButtonReturn: dioNow = []
+                default: frontRefresh(); return
+                }
+            }
+        }
+        dionisoSet(next)
     }
     func dionisoSet(_ g: Int) {
         guard g != DACPanel.shared.dioGrade else { return }
         if DACPanel.shared.dioGrade == 0 { dioBase = cur.level }
         dioChange { DACPanel.shared.dioGrade = g; DACPanel.shared.supSet([:]) }   // riapplica il Timbro e le armoniche con o senza lo strato
+        if g == 0 { dioNow = nil }
         if g == 0 { cur.level = min(cur.level, max(dioBase, parLevel(cur) ?? dioBase)) }          // spegnendo, mai piu' forte di prima
         d.set(g == 0 ? 0 : dioBase - cur.level, forKey: "dioDelta")                               // se Tales si chiude con Dioniso acceso, il Livello torna giusto
         pkAt0 = 0
@@ -70,26 +90,54 @@ extension AppController {
 struct DioDSP {
     let name: String, help: String
     let put: (inout DSPSetup, Int) -> Void
-    static let first = ["Bassi+", "Punch", "Respiro"]
+    static let first = ["Ambiente", "Riverbero", "Respiro"]
     private static func most(_ on: Bool, _ v: Double, _ to: Double) -> Double { on ? max(v, to) : to }
     static let all: [DioDSP] = [
         DioDSP(name: "Bassi+", help: "bassi più profondi", put: { s, g in s.bplus = most(s.bplusOn, s.bplus, [0.4, 0.7, 1.0][g]); s.bplusOn = true }),
-        DioDSP(name: "Punch", help: "colpi più forti", put: { s, g in s.punch = most(s.punchOn, s.punch, [0.4, 0.7, 1.0][g]); s.punchOn = true }),
+        DioDSP(name: "Punch", help: "colpi più netti (si sente poco)", put: { s, g in s.punch = most(s.punchOn, s.punch, [0.4, 0.7, 1.0][g]); s.punchOn = true }),
         DioDSP(name: "Calore", help: "come una valvola", put: { s, g in s.warmDb = most(s.warmOn, s.warmDb, [3.0, 6.0, 10.0][g]); s.warmOn = true }),
-        DioDSP(name: "Saturazione", help: "più ricca, da valvola", put: { s, g in s.sat = most(s.satOn, s.sat, [0.4, 0.7, 1.0][g]); s.satOn = true }),
+        DioDSP(name: "Saturazione", help: "più ricca (si sente poco)", put: { s, g in s.sat = most(s.satOn, s.sat, [0.4, 0.7, 1.0][g]); s.satOn = true }),
         DioDSP(name: "Brillantezza", help: "alti più vivi", put: { s, g in s.exc = most(s.excOn, s.exc, [0.3, 0.6, 1.0][g]); s.excOn = true }),
         DioDSP(name: "Aria", help: "alti più aperti", put: { s, g in s.air = most(s.airOn, s.air, [0.4, 0.7, 1.0][g]); s.airOn = true }),
         DioDSP(name: "Voce", help: "voci in avanti", put: { s, g in s.voiceDb = most(s.voiceOn, s.voiceDb, [2.0, 4.0, 6.0][g]); s.voiceOn = true }),
         DioDSP(name: "Respiro", help: "tutto più grande", put: { s, g in s.respSize = most(s.respOn, s.respSize, [0.5, 0.75, 1.0][g]); s.respOn = true }),
         DioDSP(name: "Ampiezza", help: "più largo", put: { s, g in s.width = most(s.widthOn, s.width, [1.2, 1.45, 1.8][g]); s.widthOn = true }),
-        DioDSP(name: "Ambiente", help: "una stanza intorno", put: { s, g in s.amb = most(s.ambOn, s.amb, [0.3, 0.55, 0.9][g]); s.ambOn = true }),
-        DioDSP(name: "Riverbero", help: "una sala", put: { s, g in s.rev = most(s.revOn, s.rev, [0.2, 0.4, 0.7][g]); s.revOn = true }),
+        DioDSP(name: "Ambiente", help: "una stanza intorno", put: { s, g in s.amb = most(s.ambOn, s.amb, [0.5, 0.75, 1.0][g]); s.ambOn = true }),
+        DioDSP(name: "Riverbero", help: "una sala", put: { s, g in if !s.revOn { s.revRoom = [1, 2, 2][g] }; s.rev = most(s.revOn, s.rev, [0.5, 0.75, 1.0][g]); s.revOn = true }),
         DioDSP(name: "Crossfeed", help: "in cuffia come con le casse", put: { s, g in s.xfeedLevel = s.xfeedOn ? max(s.xfeedLevel, g) : g; s.xfeedOn = true })
     ]
 }
 
 extension AppController {
-    var dioPicks: [String] { (d.array(forKey: "dioDsp") as? [String]) ?? DioDSP.first }
+    var dioPicks: [String] { dioNow ?? (d.array(forKey: "dioDsp") as? [String]) ?? DioDSP.first }
+    /// Dioniso propone da se' e chiede il benestare; diventa false quando le spunte le metti tu
+    var dioAuto: Bool { d.object(forKey: "dioAuto") as? Bool ?? true }
+    /// la proposta per questo brano: genere, poi quello che la misura dice di bassi e alti
+    func dioPropose() -> ([String], String) {
+        let r = advResult
+        var sc = supScene
+        if sc < 0 && r.ready { sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0 }
+        sc = max(0, min(10, sc))
+        let table: [[String]] = [
+            ["Ambiente", "Riverbero", "Respiro"],          // non riconosciuto
+            ["Ambiente", "Bassi+", "Ampiezza"],            // rock
+            ["Ambiente", "Bassi+", "Brillantezza"],        // pop
+            ["Ambiente", "Bassi+", "Ampiezza"],            // metal
+            ["Ambiente", "Bassi+", "Ampiezza"],            // hip-hop
+            ["Ambiente", "Bassi+", "Ampiezza"],            // elettronica
+            ["Ambiente", "Riverbero", "Calore"],           // jazz
+            ["Ambiente", "Riverbero", "Respiro"],          // classica
+            ["Ambiente", "Calore", "Brillantezza"],        // acustica
+            ["Voce"],                                      // parlato
+            ["Ambiente", "Riverbero", "Bassi+"]]           // cinema
+        var l = table[sc]
+        var why: String = sc == 0 ? "il genere non lo so ancora, intanto ti do la sala" : "è " + Advisor.sceneNames[sc]
+        if sc != Advisor.voiceScene && r.ready {
+            if (r.dev["bass"] ?? 0) > 3 && l.contains("Bassi+") { l.removeAll { $0 == "Bassi+" }; why += ", i bassi ci sono già" }
+            if (r.dev["air"] ?? 0) < -3 { l.append("Aria"); why += ", gli alti sono un po' spenti" }
+        }
+        return (DioDSP.all.map { $0.name }.filter { l.contains($0) }, why)
+    }
     /// quelli accesi adesso da Dioniso
     var dioDspNames: [String] {
         guard dio != nil else { return [] }
@@ -147,12 +195,19 @@ extension AppController {
             i.target = self; i.tag = k; i.state = p.contains(x.name) ? .on : .off; i.indentationLevel = 1; m.addItem(i)
         }
         m.addItem(.separator())
+        let au = NSMenuItem(title: "Proponi tu, e chiedimi", action: #selector(dioPicked(_:)), keyEquivalent: "")
+        au.target = self; au.tag = 102; au.state = dioAuto ? .on : .off; m.addItem(au)
         for (k, t) in [(100, "Tutti"), (101, "Nessuno")] {
             let i = NSMenuItem(title: t, action: #selector(dioPicked(_:)), keyEquivalent: ""); i.target = self; i.tag = k; m.addItem(i)
         }
         m.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: frontPanel.keyDio)
     }
     @objc func dioPicked(_ i: NSMenuItem) {
+        if i.tag == 102 {
+            d.set(!dioAuto, forKey: "dioAuto")
+            flash(dioAuto ? "Dioniso: alla prossima accensione propone lui e ti chiede" : "Dioniso: usa le tue spunte, senza chiedere")
+            return
+        }
         var p = dioPicks
         if i.tag == 100 { p = DioDSP.all.map { $0.name } }
         else if i.tag == 101 { p = [] }
@@ -161,7 +216,8 @@ extension AppController {
             if let at = p.firstIndex(of: n) { p.remove(at: at) } else { p.append(n) }
         }
         let live = dio != nil
-        if live { dioChange { d.set(p, forKey: "dioDsp") } } else { d.set(p, forKey: "dioDsp") }
+        let keep = { () -> Void in self.d.set(false, forKey: "dioAuto"); self.d.set(p, forKey: "dioDsp"); self.dioNow = nil }   // hai scelto tu
+        if live { dioChange(keep) } else { keep() }
         let names: [String] = DioDSP.all.map { $0.name }.filter { p.contains($0) }
         let list: String = names.isEmpty ? "nessun DSP" : names.joined(separator: ", ")
         if live {

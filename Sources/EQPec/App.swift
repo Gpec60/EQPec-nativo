@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.45.4"
+let appVersion = "0.45.5"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -326,6 +326,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var cover = CoverState()   // 0.42.0
     var skyPaused = false      // 0.43.0
     var diaryState = DiaryState()   // 0.44.1
+    var dioNow: [String]? = nil     // 0.45.5 i DSP proposti da Dioniso e approvati: valgono finche' resta acceso
     var dioExtra = 0.0              // 0.45.3 dB che gli strati di Dioniso aggiungono oltre alla curva, misurati sulla musica
     var dioBase = 0.0               // 0.45.0 il Livello prima di Dioniso
     var lastMusic = ""         // 0.43.1
