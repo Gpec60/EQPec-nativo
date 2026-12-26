@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.45.6"
+let appVersion = "0.45.7"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1367,7 +1367,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if advAuto && advMine && r.ready && r.confident && audio.running && !bypass {
             // 0.18.3 i filtri si decidono all'inizio del brano (25 s) e poi restano: non inseguono musica/voce
             if nowPlaying != advLockKey || advLockTargets == nil && advLockAt == .distantPast { advLockKey = nowPlaying; advLockTargets = nil; advLockAt = Date() }
-            if advLockTargets == nil && Date().timeIntervalSince(advLockAt) > 25 {
+            // 0.45.7 un taglio dei bassi deciso su un inizio poco indicativo si ritira se poi i bassi risultano sotto il tipico
+            if let l = advLockTargets, l.count > 1, l[1].gain < 0, advisor.heard >= 20, r.targets.count > 1, (r.dev["bass"] ?? 0) < 0 {
+                advLockTargets?[1] = r.targets[1]
+                diaryEvent("Bassi: il taglio deciso all'inizio non serve, i bassi sono sotto il tipico. Lo tolgo.")
+            }
+            if advLockTargets == nil && Date().timeIntervalSince(advLockAt) > 25 && advisor.heard >= 20 {   // 0.45.7 servono 20 s di musica sentita
                 advLockTargets = r.targets
                 diaryEvent("Filtri decisi per " + (nowPlaying.isEmpty ? "questo audio (senza brano: restano fermi)" : "questo brano") + ": " + demiFilters(r.targets).filter { $0.enabled && ($0.isPass || abs($0.gain) >= 0.1) }.map { advFilterLine($0) }.joined(separator: "; "), who: sup.active("Filtri") ? "Supervisore" : "Consigliere")
             }
