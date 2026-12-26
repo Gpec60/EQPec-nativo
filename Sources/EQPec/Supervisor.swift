@@ -419,8 +419,8 @@ extension AppController {
         case "DSP":
             if m == .off || m == .fixed { autoDspGone() } else { autoDspReset() }   // 0.47.0
             if m == .off { if advDSP { advisorSetDSP(false) } }
-            else if m == .fixed { if advDSP { d.set(false, forKey: "advisorDSP"); advOwned = []; advBackup = nil; saveAdvOwned(); showAdvisorDSP() } }
-            else { if !advAll { d.set(true, forKey: "advAll") }; if !advDSP { advisorSetDSP(true) } }
+            else if m == .fixed { if advDSP { d.set(false, forKey: "advisorDSP"); d.set(Array(advOwned), forKey: "advFixed"); advOwned = []; advBackup = nil; saveAdvOwned(); showAdvisorDSP() } }
+            else { if !advAll { d.set(true, forKey: "advAll") }; if !advDSP { advisorSetDSP(true) }; advReclaim() }
             applyDSP(); showAdvisorDSP()   // 0.47.0 gli automatici entrano o escono subito
         case "DAC":
             if m == .off { DACPanel.shared.supSet(["dacOn": false]) }

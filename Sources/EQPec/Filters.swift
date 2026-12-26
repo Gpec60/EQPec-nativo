@@ -354,7 +354,14 @@ final class Advisor {
         let cs = min(0, corr(dS, 2.5, 0.8))     // sibilanti: taglio stretto se forti
         if cs < 0 { t[4].gain = max(-12, cs); t[4].q = cs <= -2 ? 3.0 : 2.0; t[4].freq = cs <= -2 ? 7500 : 7000; notes.append("sibilanti") }
         if ![9].contains(sc) {
-            let ca = corr(dA, 3, 0.8)  // alti: un tocco d'aria se spenti, poco meno se molto brillanti
+            var ca = corr(dA, 3, 0.8)
+            // 0.47.3 come per i bassi: se gli alti mancano di molto, in quel brano non ci sono (strumenti scuri, passaggi piano). Alzarli porta su il fruscio: al massimo +4 dB, da -9 cala, da -15 niente
+            if ca > 0 {
+                ca = min(4, ca)
+                if dA < -9 { ca = (ca * max(0, min(1, (dA + 15) / 6)) * 2).rounded() / 2 }
+                if dA < -12 { notes.append("quasi senza alti: non li invento") }
+            }
+            // alti: un tocco d'aria se spenti, poco meno se molto brillanti
             if ca != 0 { t[3].gain = max(-12, min(12, t[3].gain + ca)); notes.append(ca > 0 ? "alti spenti" : "alti molto brillanti") }
         }
         // 0.13.4 Voce: con il parlato riconosciuto (o scelto), voce chiara e bassi puliti senza passa-alto
@@ -373,7 +380,7 @@ final class Advisor {
         if cs < 0 { r.dsp["De-esser"] = cs <= -2 ? 0.4 : 0.25 }
         let cp0 = min(0, corr(dP, 2, 0.6))
         if sc != 9 && cp0 < 0 { r.dsp["EQ dinamico"] = cp0 <= -2 ? 4 : 3 }
-        if ![7, 9].contains(sc), corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
+        if ![7, 9].contains(sc), dA > -12, corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
         if [0, 1, 2, 3, 4, 5, 10].contains(sc), cb > 0 { r.dsp["Bassi+"] = cb >= 1.5 ? 0.35 : 0.25 }
         if [6, 8].contains(sc), (min(0, corr(dP, 2, 0.6)) < 0 || corr(dA, 3, 0.5) < 0) { r.dsp["Calore"] = 2 }
         if c.all {   // 0.13.6 Tutto il DSP: solo quando i filtri non bastano o la situazione lo chiede, sempre poco

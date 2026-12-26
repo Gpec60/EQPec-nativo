@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.47.2"
+let appVersion = "0.47.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -494,6 +494,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         signalSource = sig
         restoreAutoState()
         cleanOnce()   // 0.41.0
+        dspOrphans()  // 0.47.3
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
         if powered { askMicrophoneThenStart() } else { restoreSystemOutput(); refreshPower() }
@@ -1572,6 +1573,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if name == "Respiro" { cur.dsp.respAir = b.respAir; cur.dsp.respBody = b.respBody; cur.dsp.respWidth = b.respWidth; cur.dsp.respSpace = b.respSpace }
         advOwned.remove(name)
         if advOwned.isEmpty { advBackup = nil }
+    }
+    /// 0.47.3 le funzioni che aveva acceso lui e che «Acceso fisso» aveva lasciato accese tornano sue: prima restavano accese per sempre
+    func advReclaim() {
+        let was = d.stringArray(forKey: "advFixed") ?? []
+        guard !was.isEmpty else { return }
+        d.removeObject(forKey: "advFixed")
+        for (name, on, _, _) in Self.advMods where was.contains(name) && cur.dsp[keyPath: on] { advOwned.insert(name) }
+        saveAdvOwned()
+    }
+    /// 0.47.3 una volta sola: De-esser ed EQ dinamico rimasti accesi dal passaggio ad «Acceso fisso» e poi di nuovo a «Decide lui»
+    func dspOrphans() {
+        guard d.object(forKey: "pulizia0473") == nil else { return }
+        d.set(true, forKey: "pulizia0473")
+        guard sup.on, sup.active("DSP"), advOwned.isEmpty, cur.dsp.dessOn || cur.dsp.dynOn else { return }
+        cur.dsp.dessOn = false; cur.dsp.dynOn = false
+        applyDSP(); refreshCurve(); saveState()
+        Log.write("DSP: spenti De-esser ed EQ dinamico rimasti accesi senza padrone")
+        diaryEvent("Spenti De-esser ed EQ dinamico: erano rimasti accesi per errore", who: "Supervisore")
     }
     /// Rimetti come prima: spegne le funzioni accese dal Consigliere, con i valori di prima
     func advisorRestoreDSP() {
