@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.45.7"
+let appVersion = "0.45.8"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1469,14 +1469,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var fresh = r.dsp
         // 0.20.0 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
         if supDSPActive, !supSingle, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
-        if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 { dspLockWant = fresh }
+        if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 && advisor.heard >= 20 { dspLockWant = fresh }
         let want = dspLockWant ?? dspLockPrev ?? fresh   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
         let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
             // 0.18.0 ne' il Consigliere ne' il Supervisore accendono da soli funzioni che comprimono o cambiano il volume
             // (prima, col volume del Mac basso, il Consigliere accendeva Loudness; con musica dura, EQ dinamico)
-            let usable = (advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name) && !(supDSPActive && supSingle && Self.supDoubles.contains(name))
+            // 0.45.8 le sei funzioni con la casella «può usare» le usa chiunque, se spuntate (la spunta e' il tuo permesso).
+            // Il Demiurgo resta com'era: non aggiunge sapori.
+            let ticked = !demiClean && !Advisor.allExtra.contains(name)
+            let usable = ticked || ((advAll || !Advisor.allExtra.contains(name)) && !Self.supNoDSP.contains(name) && !(supDSPActive && supSingle && Self.supDoubles.contains(name)))
             let target = usable ? (want[name] ?? 0) : 0
             if advOwned.contains(name) {
                 if !cur.dsp[keyPath: on] {   // l'hai spenta tu: non la riaccende piu' (casella tolta nel box)

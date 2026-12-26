@@ -29,14 +29,14 @@ final class Supervisor: NSObject, NSWindowDelegate {
     static let scenarios = ["Filtri", "DSP", "DAC", "Timbro", "Armoniche", "Palette", "Nastro", "Analogico"]
     static let modeNames = ["Spento fisso", "Decide lui", "Acceso, dosa lui", "Acceso fisso"]
     static let scenarioNotes = ["Filtri": "i 5 filtri del Consigliere (bassi, medi, alti, sibilanti)",
-                                "DSP": "solo quelle senza doppioni (mai compressore, loudness, livello automatico)",
+                                "DSP": "quelle spuntate in «può usare», quando il brano le chiede (mai compressore, loudness, livello automatico)",
                                 "DAC": "filtri, convertitore, noise shaping, stadio d'uscita, carattere",
                                 "Timbro": "colore, aria e scena",
                                 "Armoniche": "pari o dispari, quante e dove",
                                 "Palette": "i 6 controlli larghi: solo con «Acceso, dosa lui»",
                                 "Nastro": "saturazione dolce del nastro",
                                 "Analogico": "Pultec e Baxandall: solo con «Acceso, dosa lui»"]
-    static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "funzioni pulite, mai compressione", "DAC": "tutto il DAC",
+    static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "le caselle «può usare»", "DAC": "tutto il DAC",
                                 "Timbro": "colore, aria, scena", "Armoniche": "pari o dispari, quante", "Palette": "6 controlli larghi",
                                 "Nastro": "saturazione dolce", "Analogico": "Pultec e Baxandall"]
     private let d = UserDefaults.standard
@@ -811,7 +811,7 @@ extension AppController {
             else { say("Filtri", 0, list + ".") }
         }
         // DSP
-        if supModuleOn("DSP") { say("DSP", 0, advOwned.sorted().joined(separator: ", ") + ": funzioni pulite, niente compressione.") }
+        if supModuleOn("DSP") { say("DSP", 0, advOwned.sorted().joined(separator: ", ") + ": fra quelle che hai spuntato.") }
         if items.isEmpty { items.append((9, "Niente", "il Supervisore non ha acceso niente: il suono è quello che hai regolato tu.")) }
 
         // insieme: suoni aggiunti, equilibrio, dinamica
