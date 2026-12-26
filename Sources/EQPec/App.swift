@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.44.0"
+let appVersion = "0.44.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -325,6 +325,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var taste = TasteState()   // 0.39.0
     var cover = CoverState()   // 0.42.0
     var skyPaused = false      // 0.43.0
+    var diaryState = DiaryState()   // 0.44.1
     var lastMusic = ""         // 0.43.1
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
     var drops: [(at: Date, why: String)] = []

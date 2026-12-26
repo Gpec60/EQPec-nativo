@@ -11,7 +11,7 @@ struct DiarySample {
     var inBass: Double, inTreb: Double, outBass: Double, outTreb: Double   // dB rispetto ai medi
     var added: Double         // suoni aggiunti %, -1 se non misurato
 }
-struct DiaryEvent { var t: Date; var text: String; var who: String }
+struct DiaryEvent { var t: Date; var text: String; var who: String; var sound = false }   // sound: un cambio vero del suono
 
 /// la striscia del tempo
 final class DiaryView: NSView {
@@ -83,7 +83,7 @@ final class DiaryView: NSView {
         lane(38, 60) { $0.outBass - $0.inBass }
         lane(106, 60) { $0.outTreb - $0.inTreb }
         // cambi fatti da EQPec da solo: un segno per ciascuno
-        for e in events where now.timeIntervalSince(e.t) <= span {
+        for e in events where e.sound && now.timeIntervalSince(e.t) <= span {
             let xx = x(e.t)
             let col: NSColor = e.who == "Supervisore" ? .systemPurple : e.who == "Volume da solo" ? .systemOrange : .systemYellow
             col.setFill(); NSBezierPath(ovalIn: NSRect(x: xx - 4, y: 182, width: 8, height: 8)).fill()
@@ -108,8 +108,19 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
         samples.removeAll { $0.t < cut }
         if window?.isVisible == true { view.samples = samples; view.events = events }
     }
-    func event(_ text: String, who: String) {
-        events.append(DiaryEvent(t: Date(), text: text, who: who))
+    var answer: (([DiarySample], [DiaryEvent]) -> String)?
+    /// ultima volta che hai fatto qualcosa tu
+    var touched: Date { events.last { $0.who == "Tu" }?.t ?? .distantPast }
+    /// una cosa fatta da te negli ultimi 15 secondi: alla sua riga si aggiunge l'effetto
+    func completeMine(_ what: String) -> Bool {
+        guard let i = events.lastIndex(where: { $0.who == "Tu" && !$0.sound && Date().timeIntervalSince($0.t) < 15 }) else { return false }
+        events[i].text += ". Effetto: " + what; events[i].sound = true
+        if window?.isVisible == true { refreshList(); view.events = events; refreshSummary() }
+        return true
+    }
+    func event(_ text: String, who: String, sound: Bool = false) {
+        if let l = events.last, l.text == text, l.who == who, Date().timeIntervalSince(l.t) < 120 { return }   // la stessa riga due volte non serve
+        events.append(DiaryEvent(t: Date(), text: text, who: who, sound: sound))
         if events.count > 120 { events.removeFirst(events.count - 120) }
         if window?.isVisible == true { refreshList(); view.events = events; refreshSummary() }
     }
@@ -122,39 +133,39 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
     func backState(_ on: Bool) { back.title = on ? "Torna ad adesso" : "Com'era 10 secondi fa" }
 
     private func build(beside main: NSWindow) {
-        let w: CGFloat = 760, h: CGFloat = 530
+        let w: CGFloat = 760, h: CGFloat = 610
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         p.title = "Diario del suono"
         p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.delegate = self
-        p.minSize = NSSize(width: 700, height: 450)
+        p.minSize = NSSize(width: 700, height: 530)
         guard let c = p.contentView else { return }
         // 0.20.0 prima la risposta, in parole; poi come si legge
         summary.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        summary.maximumNumberOfLines = 3
-        summary.frame = NSRect(x: 12, y: h - 64, width: w - 24, height: 54); summary.autoresizingMask = [.width, .minYMargin]
+        summary.maximumNumberOfLines = 8
+        summary.frame = NSRect(x: 12, y: h - 144, width: w - 24, height: 134); summary.autoresizingMask = [.width, .minYMargin]
         c.addSubview(summary)
         let how = NSTextField(wrappingLabelWithString: "Come si legge: il tempo va da sinistra (5 minuti fa) a destra (adesso). "
             + "Suona: blu musica, verde voce, azzurro voce con musica, grigio silenzio. "
             + "Bassi e Alti: la riga in mezzo è il disco com'è; blu sopra = EQPec li alza rispetto ai medi, blu sotto = li abbassa. "
-            + "Cambi: ogni pallino è una cosa che EQPec ha cambiato da solo, spiegata nell'elenco sotto.")
+            + "Cambi: ogni pallino è un cambio che si può sentire, spiegato nell'elenco sotto.")
         how.font = NSFont.systemFont(ofSize: 11); how.textColor = .secondaryLabelColor
-        how.frame = NSRect(x: 12, y: h - 112, width: w - 24, height: 46); how.autoresizingMask = [.width, .minYMargin]
+        how.frame = NSRect(x: 12, y: h - 192, width: w - 24, height: 46); how.autoresizingMask = [.width, .minYMargin]
         c.addSubview(how)
-        view.frame = NSRect(x: 12, y: h - 340, width: w - 24, height: 220); view.autoresizingMask = [.width, .minYMargin]
+        view.frame = NSRect(x: 12, y: h - 420, width: w - 24, height: 220); view.autoresizingMask = [.width, .minYMargin]
         c.addSubview(view)
         back.bezelStyle = .rounded; back.target = self; back.action = #selector(backClicked)
         back.toolTip = "Per 15 secondi rimette le regolazioni che c'erano 10 secondi fa (gli automatismi si fermano), così senti se il cambio era di EQPec o del brano. Un altro clic torna ad adesso."
-        back.frame = NSRect(x: 12, y: h - 374, width: 200, height: 28); back.autoresizingMask = [.minYMargin]
+        back.frame = NSRect(x: 12, y: h - 454, width: 200, height: 28); back.autoresizingMask = [.minYMargin]
         c.addSubview(back)
-        let lt = NSTextField(labelWithString: "Cosa ha cambiato EQPec da solo (il più recente in alto)")
+        let lt = NSTextField(labelWithString: "Che cosa è cambiato nel suono (il più recente in alto)")
         lt.font = NSFont.boldSystemFont(ofSize: 11)
-        lt.frame = NSRect(x: 224, y: h - 368, width: 400, height: 18); lt.autoresizingMask = [.minYMargin]
+        lt.frame = NSRect(x: 224, y: h - 448, width: 400, height: 18); lt.autoresizingMask = [.minYMargin]
         c.addSubview(lt)
-        let sv = NSScrollView(frame: NSRect(x: 12, y: 10, width: w - 24, height: h - 390))
+        let sv = NSScrollView(frame: NSRect(x: 12, y: 10, width: w - 24, height: h - 470))
         sv.hasVerticalScroller = true; sv.drawsBackground = false; sv.borderType = .lineBorder; sv.autoresizingMask = [.width, .height]
         list.isEditable = false; list.drawsBackground = false; list.font = NSFont.systemFont(ofSize: 11)
         list.isVerticallyResizable = true; list.autoresizingMask = [.width]; list.textContainer?.widthTracksTextView = true
-        list.frame = NSRect(x: 0, y: 0, width: w - 28, height: h - 390)
+        list.frame = NSRect(x: 0, y: 0, width: w - 28, height: h - 470)
         sv.documentView = list
         c.addSubview(sv)
         let f = main.frame
@@ -168,21 +179,8 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
         refreshSummary()
     }
     private let summary = NSTextField(wrappingLabelWithString: "")
-    /// la risposta in parole: cosa suona, cosa fa EQPec al suono, e se il suono e' cambiato per colpa sua o del brano
     private func refreshSummary() {
-        guard let last = samples.last(where: { $0.content != 0 }) else { summary.stringValue = "Fai partire la musica: qui scrivo cosa entra, cosa esce e cosa cambia EQPec."; return }
-        let rec = samples.filter { $0.content != 0 }.suffix(10)
-        let n = Double(max(1, rec.count))
-        let db = rec.map { $0.outBass - $0.inBass }.reduce(0, +) / n, dt = rec.map { $0.outTreb - $0.inTreb }.reduce(0, +) / n
-        func say(_ v: Double, _ what: String, _ up: String, _ down: String) -> String {
-            if abs(v) < 1 { return what + " quasi come nel disco" }
-            return what + " " + (v > 0 ? up : down) + String(format: " (%+.0f dB)", v).replacingOccurrences(of: "-", with: "−")
-        }
-        let what = last.content == 2 ? "una voce" : last.content == 3 ? "una voce con musica sotto" : last.sure ? "musica (" + last.scene + ")" : "musica, genere incerto"
-        var t = "Adesso suona " + what + ". Dopo EQPec: " + say(db, "bassi", "più forti", "più leggeri") + ", " + say(dt, "alti", "più presenti", "più morbidi") + ".\n"
-        let mine = events.filter { $0.who != "Tu" && Date().timeIntervalSince($0.t) < 60 }
-        if let e = mine.last { t += "Nell'ultimo minuto EQPec ha cambiato qualcosa da solo (" + e.who + "): se senti una differenza, può essere lui." }
-        else { t += "Nell'ultimo minuto EQPec non ha cambiato niente: se senti una differenza, viene dal brano." }
+        let t = answer?(samples, events) ?? ""
         if summary.stringValue != t { summary.stringValue = t }
     }
     @objc private func backClicked() { onBack?() }
@@ -194,18 +192,27 @@ final class DiaryWindow: NSObject, NSWindowDelegate {
             out.append(NSAttributedString(string: f.string(from: e.t) + "  " + e.who + ": ", attributes: [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: col]))
             out.append(NSAttributedString(string: e.text + "\n", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]))
         }
-        if events.isEmpty { out.append(NSAttributedString(string: "Niente: EQPec non ha cambiato niente da solo.", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])) }
+        if events.isEmpty { out.append(NSAttributedString(string: "Ancora niente: da quando è aperto, Tales non ha cambiato nulla che si senta.", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])) }
         list.textStorage?.setAttributedString(out)
     }
 }
 
 // ---------- dentro EQPec ----------
 extension AppController {
-    func diaryEvent(_ text: String, who: String) { DiaryWindow.shared.event(text, who: who) }
+    /// 0.44.1 le intenzioni degli automatismi restano da parte: si scrive solo se il suono cambia davvero (vedi DiarioVero)
+    func diaryEvent(_ text: String, who: String) {
+        let plan = ["Volume da solo", "Consigliere", "Supervisore", "DAC"].contains(who) || text.hasPrefix("Chi fa cosa") || text.hasPrefix("Il tuo gusto")
+        guard plan else { DiaryWindow.shared.event(text, who: who); return }
+        diaryHint(text.replacingOccurrences(of: "Chi fa cosa in questo brano. ", with: "").replacingOccurrences(of: "Volume da solo: ", with: ""), who: who)
+    }
     @objc func showDiary() { DiaryWindow.shared.show(beside: window) }
 
     func diarySetup() {
-        sup.onLog = { [weak self] s in self?.diaryEvent(s, who: "Supervisore") }
+        sup.onLog = { [weak self] s in
+            guard !s.hasPrefix("sento "), !s.hasPrefix("Demiurgo,"), !s.hasPrefix("acceso:"), !s.hasPrefix("spento:") else { return }   // non sono cambi del suono
+            if s.hasPrefix("comprime il limitatore") { DiaryWindow.shared.event("Consiglio: " + s, who: "Supervisore") } else { self?.diaryHint(s, who: "Supervisore") }
+        }
+        DiaryWindow.shared.answer = { [weak self] s, e in self?.diaryAnswer(s, e) ?? "" }
         sup.onDiary = { [weak self] in self?.showDiary() }
         DiaryWindow.shared.onBack = { [weak self] in self?.diaryBackToggle() }
     }
@@ -221,26 +228,26 @@ extension AppController {
             diarySnaps.append((Date(), cur, dk))
             if diarySnaps.count > 7 { diarySnaps.removeFirst() }
         } else if let u = diaryBackUntil, Date() > u { diaryBackToggle() }
+        diaryFacts()   // 0.44.1
         guard audio.running, powered else { return }
         let n = 8192
         let st = audio.recentStereo(n)
-        var si = [Float](repeating: -160, count: 48), so = [Float](repeating: -160, count: 48)
-        let mi = zip(st.inL, st.inR).map { ($0 + $1) * 0.5 }, mo = zip(st.outL, st.outR).map { ($0 + $1) * 0.5 }
+        var si = [Float](repeating: -160, count: 48)
+        let mi = zip(st.inL, st.inR).map { ($0 + $1) * 0.5 }
         mi.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &si, 48, 20, 20000) }
-        mo.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &so, 48, 20, 20000) }
+        let fact = diaryState.last ?? soundFact()   // 0.44.1 la linea e' quello che Tales fa davvero: due misure in istanti diversi ballavano
         func band(_ v: [Float], _ lo: Double, _ hi: Double) -> Double {
             var s = 0.0, c = 0.0
             for i in 0..<48 { let f = 20 * pow(1000.0, (Double(i) + 0.5) / 48); if f >= lo && f < hi { s += Double(v[i]); c += 1 } }
             return c > 0 ? s / c : -160
         }
-        let inMid = band(si, 250, 4000), outMid = band(so, 250, 4000)
+        let inMid = band(si, 250, 4000), inB = band(si, 40, 250) - inMid, inT = band(si, 4000, 16000) - inMid
         let silent = inMid < -75
         let r = advResult
         let content = silent ? 0 : r.speech > 0.5 ? (advisor.voice ? 2 : 3) : 1
         let s = DiarySample(t: Date(), content: content, scene: sup.on && supScene >= 0 ? Advisor.sceneNames[supScene] : r.scene,
                             sure: r.fromTag || (sup.on && !supUncertain),
-                            inBass: band(si, 40, 250) - inMid, inTreb: band(si, 4000, 16000) - inMid,
-                            outBass: band(so, 40, 250) - outMid, outTreb: band(so, 4000, 16000) - outMid, added: -1)
+                            inBass: inB, inTreb: inT, outBass: inB + SoundFact.bass(fact.total), outTreb: inT + SoundFact.treb(fact.total), added: -1)
         DiaryWindow.shared.add(s)
     }
 

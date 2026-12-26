@@ -472,7 +472,7 @@ extension AppController {
         let need = early ? 3 : (key.isEmpty ? 36 : Int.max)
         if supScene < 0 || (sc != supScene && supCandN >= need) {
             supScene = sc; supBackoff = 0; supDose = [:]   // 0.18.0 genere nuovo: si riparte dal piano
-            sup.log("sento \(Advisor.sceneNames[sc]) (\(supHow)) → " + Supervisor.plan(sc).why)
+            sup.log("sento \(Advisor.sceneNames[sc]) (\(supHow)) → " + (demiClean ? "col Demiurgo non aggiungo sapori: decide lui dopo 20 secondi di ascolto" : Supervisor.plan(sc).why))
         }
         // dinamica: se EQPec schiaccia, il Supervisore si ritira un passo alla volta
         let lost = supRecentLoss()
@@ -756,7 +756,7 @@ extension AppController {
                 if sup.active("Timbro"), Date().timeIntervalSince(supCorrAt["Attacco"] ?? .distantPast) > 30 {
                     let nd = (supDose["Attacco"] ?? 1) * 0.7
                     supDose["Attacco"] = nd; supCorrAt["Attacco"] = Date()
-                    sup.log(nd < 0.5 ? "Attacco: sporca ancora, lo spengo per questo genere" : "Attacco: sporca, lo abbasso (\(Int(nd * 100))% del piano)")
+                    sup.log(nd < 0.5 ? "Attacco: sporca ancora, lo spengo per questo genere" : "Attacco: sporca i colpi, meno \(Int(((1 - nd) * 100).rounded()))% rispetto al previsto")
                 }
             } else if at > 0.05 { say("Timbro", 0, commaNum(String(format: "Attacco %.1f: colpi e pizzicati più netti, puliti (suoni aggiunti %.2f%%).", at, max(0, added)))) }
             if c > 1.5 { say("Timbro", 2, String(format: "Colore %.1f: troppa seconda armonica, i medi si impastano.", c)) }
@@ -769,7 +769,8 @@ extension AppController {
         if supModuleOn("Armoniche") {
             let amt = d.double(forKey: "harmAmount"), t = ["", "pari", "dispari", "miste"][min(3, d.integer(forKey: "harmType"))]
             let p = amt * 0.5
-            if amt > 1.2 { say("Armoniche", 2, "\(t) al \(pc(p)): si sentono come effetto, il suono si ispessisce.") }
+            if supChosen("Armoniche") { say("Armoniche", 0, "\(t) al \(pc(p)): è la dose che hai scelto tu, non la tocco.") }
+            else if amt > 1.2 { say("Armoniche", 2, "\(t) al \(pc(p)): si sentono come effetto, il suono si ispessisce.") }
             else if amt < 0.3 { say("Armoniche", -1, "\(t) al \(pc(p)): sotto la soglia, non cambiano niente.") }
             else { say("Armoniche", 0, "\(t) al \(pc(p)): calore senza sporco.") }
         }
@@ -850,16 +851,18 @@ extension AppController {
         sup.showReport(items.map { ($0.0, $0.1, commaNum($0.2)) }, overall: overall)
 
         // si corregge da solo, solo dove decide lui
-        for (s, lv) in verdict where lv == 2 && sup.active(s) && ["Timbro", "Armoniche", "Nastro", "Analogico"].contains(s) {
+        for (s, lv) in verdict where lv == 2 && sup.active(s) && !supChosen(s) && ["Timbro", "Armoniche", "Nastro", "Analogico"].contains(s) {
             let last = supCorrAt[s] ?? .distantPast
             guard Date().timeIntervalSince(last) > 30 else { continue }
             var floor = 0.4
             if s == "Armoniche", let pa = Optional(Supervisor.plan(max(0, supScene)).harmAmount), pa > 0 { floor = min(1, 0.35 / pa) }   // 0.18.1 mai sotto lo 0,17%: sotto non serve a niente
             let nd = max(floor, (supDose[s] ?? 1) * 0.75)
-            if nd < (supDose[s] ?? 1) - 0.01 { supDose[s] = nd; supCorrAt[s] = Date(); sup.log("\(s) esagera: lo riduco (\(Int(nd * 100))% del piano)") }
+            if nd < (supDose[s] ?? 1) - 0.01 { supDose[s] = nd; supCorrAt[s] = Date(); sup.log("\(s): " + (nd > 0.8 ? "un po' troppo, meno " : "troppo, meno ") + "\(Int(((1 - nd) * 100).rounded()))% rispetto al previsto") }
         }
     }
 
+    /// 0.44.1 un sapore scelto da te (armoniche pari, Tiranno): il giudizio non lo corregge, e non dice di averlo fatto
+    func supChosen(_ s: String) -> Bool { tirSet.merging(pariSet) { $1 }.keys.contains { supScenario(ofKey: $0) == s } }
     /// i numeri con la virgola (3.5 -> 3,5), il resto com'e'
     func commaNum(_ s: String) -> String {
         guard let re = try? NSRegularExpression(pattern: "(\\d)\\.(\\d)") else { return s }
