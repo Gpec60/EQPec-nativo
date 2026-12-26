@@ -820,6 +820,9 @@ extension AppController {
         if added >= 0 {
             if added < 0.1 { parts.append("pulito (suoni aggiunti \(pc(added)))") }
             else if added < 1 { parts.append("colore leggero (suoni aggiunti \(pc(added)), non si sentono come sporco)") }
+            else if supModuleOn("Armoniche"), supChosen("Armoniche"), added <= d.double(forKey: "harmAmount") * 0.75 + 0.3 {   // 0.46.2 e' la dose scelta da lui: non e' un difetto. Se c'e' molto di piu', viene da altro e si dice
+                parts.append("colore scelto da te (suoni aggiunti \(pc(added)), quasi tutti dalle tue armoniche)")
+            }
             else { parts.append("troppe aggiunte (\(pc(added))): si sente sporco"); bad += 1 }
         }
         // 0.18.1 bassi e alti giudicati insieme al disco: alzare i bassi di un disco che ne ha pochi e' giusto, gonfiarli a uno che ne ha gia' e' troppo
