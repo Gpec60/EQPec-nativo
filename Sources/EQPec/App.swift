@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.46.0"
+let appVersion = "0.46.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -987,6 +987,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+    /// 0.46.1 uscendo con un DAC a volume fisso e il Mac basso il suono salirebbe di colpo: prima si avvisa (non quando il Mac si spegne o si esce dalla sessione)
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        guard needsHold, !quitting else { return .terminateNow }
+        let why: NSAppleEventDescriptor? = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(0x7768793F))   // 'why?'
+        if why != nil { return .terminateNow }
+        let up: Int = Int((64 - Double(vol.shown) * 64).rounded())
+        let name: String = audio.output?.name ?? "il DAC"
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = "Attento al volume: senza Tales salirà di circa \(up) dB"
+        a.informativeText = "\(name) non si regola dal Mac: adesso il volume lo abbassa Tales. Prima di uscire togli le cuffie e abbassa la manopola del DAC."
+        a.addButton(withTitle: "Annulla")
+        a.addButton(withTitle: "Ho abbassato, esci")
+        NSApp.activate(ignoringOtherApps: true)
+        return a.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
     func applicationWillTerminate(_ n: Notification) { garaEnd(restore: true); shutdown() }
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return true }
     @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); if window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
