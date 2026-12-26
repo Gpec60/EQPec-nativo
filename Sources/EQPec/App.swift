@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.47.3"
+let appVersion = "0.47.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1522,7 +1522,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if advisor.heard >= 20 {
             for (n, k) in [("De-esser", "sib"), ("EQ dinamico", "pres")] where (dspLockWant?[n] ?? 0) > 0 && (fresh[n] ?? 0) <= 0 && (r.dev[k] ?? 0) < 0 { dspLockWant?[n] = 0 }
         }
-        let want = dspLockWant ?? dspLockPrev ?? fresh   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
+        var want = dspLockWant ?? dspLockPrev ?? fresh
+        // 0.47.4 De-esser ed EQ dinamico abbassano i passaggi duri: solo se questo brano li chiede adesso, dopo 20 s sentiti.
+        // Mai dal brano prima o dai primi secondi (prima a inizio brano si riaccendevano cosi')
+        for n in ["De-esser", "EQ dinamico"] where !(dspLockWant != nil && advisor.heard >= 20 && (fresh[n] ?? 0) > 0) { want[n] = 0 }
+        _ = want   // 0.20.1 finche' non ha deciso resta com'era: niente spento e riacceso a ogni brano
         let who = supDSPActive ? "Supervisore" : "Consigliere"
         for (name, on, val, step) in Self.advMods {
             let isSwitch = val == \DSPSetup.advNone
