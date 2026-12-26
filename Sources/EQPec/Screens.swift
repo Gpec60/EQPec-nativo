@@ -20,8 +20,15 @@ private final class ScreenDots: FlippedView {
     override func draw(_ dirtyRect: NSRect) {
         for i in 0..<n {
             (i == k ? Front.blue : Front.ivory.withAlphaComponent(0.28)).setFill()
-            NSBezierPath(ovalIn: NSRect(x: bounds.width - 10 - CGFloat(n - 1 - i) * 13, y: 5, width: 6.4, height: 6.4)).fill()
+            NSBezierPath(ovalIn: NSRect(x: cx(i) - 3.5, y: 4.7, width: 7, height: 7)).fill()
         }
+    }
+    static let step: CGFloat = 15
+    private func cx(_ i: Int) -> CGFloat { bounds.width - 7 - CGFloat(n - 1 - i) * ScreenDots.step }
+    /// 0.45.2 il pallino sotto il mouse; il bersaglio e' piu' grande del disegno
+    func at(_ p: NSPoint) -> Int? {
+        guard p.y > -9, p.y < 25 else { return nil }
+        return (0..<n).first { abs(p.x - cx($0)) <= ScreenDots.step / 2 }
     }
 }
 
@@ -40,7 +47,7 @@ final class ScreenView: FlippedView {
         pages = p; super.init(frame: .zero)
         appearance = NSAppearance(named: .darkAqua)
         addSubview(bars); addSubview(hit); addSubview(dots); dots.n = p.count
-        toolTip = "Clic: pagina dopo. Tasto destro: pagina prima."
+        toolTip = "Clic su un pallino: quella pagina. Clic altrove: pagina dopo. Tasto destro: pagina prima."
         go(0)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -57,6 +64,7 @@ final class ScreenView: FlippedView {
     }
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
+        if let i = dots.at(dots.convert(p, from: self)) { if i != k { go(i); onPage?(k) }; return }   // 0.45.2 clic sul pallino: quella pagina
         if page == .switches, p.y > 36 {
             let i = Int((p.y - 40) / 28)
             if i >= 0 && i < data.switches.count { onSwitch?(i) }
