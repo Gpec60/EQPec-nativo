@@ -818,6 +818,7 @@ extension AppController {
         f.keyAll.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.demiurgo { self.frontRefresh() } else { self.demiurgoPressed() } }
         f.keyTir.onClick = { [weak self] in guard let self = self else { return }; if self.leaveOriginal() && self.tiranno { self.frontRefresh() } else { self.tirannoPressed() } }
         f.keyDio.onClick = { [weak self] in self?.dionisoPressed() }   // 0.45.0
+        f.keyAll.onMenu = { [weak self] in self?.autoDspMenu() }    // 0.47.0
         f.keyDio.onMenu = { [weak self] in self?.dioMenu() }        // 0.45.3
         f.keyOn.onClick = { [weak self] in self?.togglePower(); self?.frontRefresh() }
         f.genre.onClick = { [weak self] in self?.genreMenu() }
@@ -1208,6 +1209,7 @@ extension AppController {
         f.genre.big = g; f.genre.small = s
         let fl: [String] = advActive.filter { !$0.isPass }.map { advFilterLine($0) }
         var on: [String] = cur.dsp.onNames
+        for n in autoDspNames where !dioDspNames.contains(n) { on.append(n + (demiurgo ? " (Demiurgo)" : " (Supervisore)")) }   // 0.47.0
         for n in dioDspNames { on.append(n + " (Dioniso)") }   // 0.45.3
         if loudOn { on.append("Loudness automatico") }
         tip += "\n\nFiltri adesso: " + (fl.isEmpty ? "nessuno" : fl.joined(separator: " · ")) + ".\nAcceso: " + (on.isEmpty ? "niente altro" : on.joined(separator: ", ")) + "."

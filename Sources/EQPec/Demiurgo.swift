@@ -233,7 +233,8 @@ extension AppController {
         if !on { t = "Demiurgo: fedele. Corregge la cuffia e i difetti veri del disco, porta il volume pari a quello del Mac senza comprimere, e se il disco è a posto non lo tocca. Il Tiranno porta i musicisti più avanti." }
         else if y.isEmpty { t = "Demiurgo acceso: gestisce tutto EQPec. Premi per spegnerlo: restano solo la cuffia e le tue bande." }
         else { t = "Demiurgo acceso, ma questi li hai ripresi tu: " + y.joined(separator: ", ") + ". Premi per ridarglieli." }
-        if k.toolTip != t { k.toolTip = t }
+        let t2: String = t + " Freccina in alto a destra: i DSP che sceglie da solo."
+        if k.toolTip != t2 { k.toolTip = t2 }
         let q = frontPanel.keyTir, tt = tiranno
         q.on = tt && !bypass
         let names: String = tirNames

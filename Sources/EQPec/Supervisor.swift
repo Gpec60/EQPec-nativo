@@ -29,14 +29,14 @@ final class Supervisor: NSObject, NSWindowDelegate {
     static let scenarios = ["Filtri", "DSP", "DAC", "Timbro", "Armoniche", "Palette", "Nastro", "Analogico"]
     static let modeNames = ["Spento fisso", "Decide lui", "Acceso, dosa lui", "Acceso fisso"]
     static let scenarioNotes = ["Filtri": "i 5 filtri del Consigliere (bassi, medi, alti, sibilanti)",
-                                "DSP": "quelle spuntate in «può usare», quando il brano le chiede (mai compressore, loudness, livello automatico)",
+                                "DSP": "li sceglie da solo per ogni brano (mai compressore, loudness, livello automatico)",
                                 "DAC": "filtri, convertitore, noise shaping, stadio d'uscita, carattere",
                                 "Timbro": "colore, aria e scena",
                                 "Armoniche": "pari o dispari, quante e dove",
                                 "Palette": "i 6 controlli larghi: solo con «Acceso, dosa lui»",
                                 "Nastro": "saturazione dolce del nastro",
                                 "Analogico": "Pultec e Baxandall: solo con «Acceso, dosa lui»"]
-    static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "le caselle «può usare»", "DAC": "tutto il DAC",
+    static let scenarioShort = ["Filtri": "5 filtri del Consigliere", "DSP": "sceglie lui · ▾ sul tasto Demiurgo", "DAC": "tutto il DAC",
                                 "Timbro": "colore, aria, scena", "Armoniche": "pari o dispari, quante", "Palette": "6 controlli larghi",
                                 "Nastro": "saturazione dolce", "Analogico": "Pultec e Baxandall"]
     private let d = UserDefaults.standard
@@ -377,10 +377,12 @@ extension AppController {
             d.set(cur.advFrom, forKey: "supBackupAdvFrom")
             if DACPanel.shared.aiOn { d.set(false, forKey: "aiTimbre"); DACPanel.shared.supRefresh() }   // il Consigliere del Timbro lascia il posto
             supScene = -1; supCand = -1; supCandN = 0; supBackoff = 0
+            autoDspGone(); autoDspReset()   // 0.47.0 si decide da capo, a volume pari
             for s in Supervisor.scenarios { supModeChanged(s, sup.mode(s), quiet: true) }
             sup.log("acceso: " + Supervisor.scenarios.map { "\($0) \(Supervisor.modeNames[sup.mode($0).rawValue].lowercased())" }.joined(separator: " · "))
             flash("Supervisore acceso: ascolta e decide fra qualche secondo")
         } else {
+            autoDspGone()   // 0.47.0
             supRestore()
             DACPanel.shared.setMarks([]); supSince = [:]; supDose = [:]
             sup.log("spento: tutto come prima")
@@ -415,9 +417,11 @@ extension AppController {
             else if m == .fixed { if advAuto { advAuto = false; d.set(false, forKey: "advisorAuto"); if !cur.advisor.isEmpty { cur.advFrom = "Supervisore (fissati)" }; saveState() } }
             else if !advAuto { advisorSetAuto(true) }
         case "DSP":
+            if m == .off || m == .fixed { autoDspGone() } else { autoDspReset() }   // 0.47.0
             if m == .off { if advDSP { advisorSetDSP(false) } }
             else if m == .fixed { if advDSP { d.set(false, forKey: "advisorDSP"); advOwned = []; advBackup = nil; saveAdvOwned(); showAdvisorDSP() } }
             else { if !advAll { d.set(true, forKey: "advAll") }; if !advDSP { advisorSetDSP(true) } }
+            applyDSP(); showAdvisorDSP()   // 0.47.0 gli automatici entrano o escono subito
         case "DAC":
             if m == .off { DACPanel.shared.supSet(["dacOn": false]) }
             if m == .fixed || m == .dose { DACPanel.shared.supSet(["dacOn": true]) }
@@ -489,6 +493,7 @@ extension AppController {
                 flash("Supervisore: il limitatore comprime, abbassa LIVELLO di 2-3 dB")
             }
         }
+        autoDspTick(r)   // 0.47.0
         var plan = Supervisor.plan(supScene)
         if demiClean {   // 0.35.0 il Demiurgo non aggiunge sapori: ogni aggiunta deve prima vincere alla cieca.
             plan.tapeOn = false; plan.harmType = 0; plan.colore = 0; plan.attacco = 0; plan.aria = 0; plan.scena = 0
@@ -669,7 +674,7 @@ extension AppController {
         case "Palette": return (0..<6).contains { abs(d.double(forKey: "pal\($0)")) > 0.05 }
         case "Analogico": return ["pulLowBoost", "pulLowAtten", "pulHighBoost", "pulHighAtten"].contains { d.double(forKey: $0) > 0.05 } || abs(d.double(forKey: "baxBass")) > 0.05 || abs(d.double(forKey: "baxTreble")) > 0.05
         case "Filtri": return advAuto && cur.advisor.contains { $0.enabled && ($0.isPass || abs($0.gain) >= 0.05) }
-        case "DSP": return advDSP && !advOwned.isEmpty
+        case "DSP": return advDSP && !advOwned.isEmpty || !autoDspNames.isEmpty
         default: return false
         }
     }
@@ -693,7 +698,8 @@ extension AppController {
         let st = audio.recentStereo(n)
         if supScratch == nil { supScratch = eqc_create(max(8000, audio.sampleRate)) }
         var lag: Int32 = 0
-        let added = eqc_distortion_stereo(supScratch, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag)
+        // 0.47.0 Ambiente, Riverbero e Respiro non sono sporco, ma la misura non li distingue: con i DSP automatici non si giudica
+        let added = !autoDspNames.isEmpty ? -1 : eqc_distortion_stereo(supScratch, audio.dsp, st.inL, st.inR, st.outL, st.outR, Int32(n), &lag)
         var si = [Float](repeating: -160, count: 48), so = [Float](repeating: -160, count: 48)
         let mi = zip(st.inL, st.inR).map { ($0 + $1) * 0.5 }, mo = zip(st.outL, st.outR).map { ($0 + $1) * 0.5 }
         mi.withUnsafeBufferPointer { eqc_spectrum($0.baseAddress, Int32($0.count), audio.sampleRate, &si, 48, 20, 20000) }
@@ -811,7 +817,7 @@ extension AppController {
             else { say("Filtri", 0, list + ".") }
         }
         // DSP
-        if supModuleOn("DSP") { say("DSP", 0, advOwned.sorted().joined(separator: ", ") + ": fra quelle che hai spuntato.") }
+        if supModuleOn("DSP") { say("DSP", 0, Array(Set(advOwned).union(autoDspNames)).sorted().joined(separator: ", ") + ": scelti per questo brano, dose " + AutoDSP.doses[autoDose].lowercased() + ".") }
         if items.isEmpty { items.append((9, "Niente", "il Supervisore non ha acceso niente: il suono è quello che hai regolato tu.")) }
 
         // insieme: suoni aggiunti, equilibrio, dinamica

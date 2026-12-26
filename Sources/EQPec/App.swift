@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.46.2"
+let appVersion = "0.47.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -334,6 +334,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var skyPaused = false      // 0.43.0
     var diaryState = DiaryState()   // 0.44.1
     var dioNow: [String]? = nil     // 0.45.5 i DSP proposti da Dioniso e approvati: valgono finche' resta acceso
+    var autoDspKey = "\u{1}"         // 0.47.0 brano e genere per cui i DSP automatici sono gia' decisi
     var dioExtra = 0.0              // 0.45.3 dB che gli strati di Dioniso aggiungono oltre alla curva, misurati sulla musica
     var dioBase = 0.0               // 0.45.0 il Livello prima di Dioniso
     var lastMusic = ""         // 0.43.1
@@ -1601,6 +1602,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func showAdvisorDSP() {
         let line: String
         if !advDSP { line = "spento: il Consigliere cambia solo i suoi filtri" }
+        else if advOwned.isEmpty && !autoDspNames.isEmpty { line = "scelti da solo: " + autoDspNames.joined(separator: ", ") }   // 0.47.0
         else if advOwned.isEmpty { line = advAuto ? "nessuna funzione DSP serve adesso" : "accendi il Consigliere per farlo lavorare" }
         else { line = (supDSPActive ? "S · accese dal Supervisore: " : "accese dal Consigliere: ") + advOwned.sorted().map { advDSPText($0) }.joined(separator: " · ").replacingOccurrences(of: ".", with: ",") }
         filtersPanel.showAdvisorDSP(on: advDSP, line: line, canRestore: !advOwned.isEmpty, allowed: Set(Self.advMods.map { $0.0 }).subtracting(advExcluded), all: advAll)
@@ -2179,6 +2181,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var want = DACPanel.shared.activeNames()
         if dioDsp(cur.dsp).satOn { want.append("Saturazione") }
         if dioDsp(cur.dsp).airOn { want.append("Aria (DSP)") }
+        for n in autoDspNames where ["Ambiente", "Riverbero", "Bassi+", "Brillantezza"].contains(n) { want.append(n) }   // 0.47.0
         if dioDsp(cur.dsp).warmOn { want.append("Calore") }
         // 0.16.2 funzioni che alzano e abbassano il volume da sole: la misura le conta come differenza, ma non sono distorsione
         let hits: Bool = d.bool(forKey: "timOn") && d.double(forKey: "timAttacco") > 0.05   // 0.41.1 i colpi piu' netti sono volume che si muove
@@ -2483,6 +2486,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dspPanel.irName = cur.dsp.convFile
         dspPanel.refresh()
         var on: [String] = cur.dsp.onNames + (loudOn ? ["Loudness automatico"] : []) + (roomOn ? ["Epidauro (" + RoomPlace.all[roomPlace].name + ")"] : [])   // 0.20.0 si vede anche quello del menu Audio
+        for n in autoDspNames where !dioDspNames.contains(n) { on.append(n + (demiurgo ? " (Demiurgo)" : " (Supervisore)")) }   // 0.47.0
         for n in dioDspNames { on.append(n + " (Dioniso)") }   // 0.45.3
         dspSummary.stringValue = on.isEmpty ? "DSP: tutti spenti" : "DSP (\(on.count)): " + on.joined(separator: ", ")
         dspSummary.toolTip = dspSummary.stringValue
@@ -2649,8 +2653,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         loudAutoOff()
         pushUndo()
         d.set(false, forKey: "roomOn"); if RoomWindow.shared.isOpen { roomFace() }   // 0.38.0 anche Epidauro
+        let auto = !autoDspNames.isEmpty
+        if auto { dioChange { d.set(0, forKey: "autoDspDose") } }   // 0.47.0 anche quelli scelti da soli
         cur.dsp.allOff(); applyParam(); applyDSP(); refreshCurve(); saveState()
-        flash("DSP: tutti spenti")
+        flash(auto ? "DSP: tutti spenti, anche gli automatici (per riaverli: freccina sul Demiurgo)" : "DSP: tutti spenti")
     }
 
     func dspChanged(_ st: DSPSetup, _ end: Bool) {

@@ -145,7 +145,8 @@ extension AppController {
         return DioDSP.all.map { $0.name }.filter { p.contains($0) }
     }
     /// le funzioni tue piu' quelle di Dioniso: solo per il motore, le tue restano come sono
-    func dioDsp(_ s: DSPSetup) -> DSPSetup {
+    func dioDsp(_ s0: DSPSetup) -> DSPSetup {
+        let s = autoDspPut(s0)   // 0.47.0 prima quelli scelti da Demiurgo e Supervisore
         guard dio != nil else { return s }
         var o = s
         let p = dioPicks, g = max(0, min(2, DACPanel.shared.dioGrade - 1))
@@ -171,13 +172,13 @@ extension AppController {
     }
     /// un cambio di Dioniso a volume pari: si misura la musica prima e dopo, tutto compreso.
     /// Armoniche e valvole cambiano col Livello, per questo la misura si ripete al Livello trovato.
-    private func dioChange(_ body: () -> Void) {
+    func dioChange(_ body: () -> Void) {
         let old = cur.level, before: Double = garaLoud(cur), m0 = dioMusic(old)
         body()
         dioExtra = 0
         let plain: Double = garaLoud(cur)
         var lev = old + before - plain
-        if dio != nil, let a = m0 {
+        if dio != nil || !autoDspNames.isEmpty, let a = m0 {
             for _ in 0..<3 {
                 guard let b = dioMusic(lev) else { break }
                 lev = max(-24, min(10, lev + a - b))

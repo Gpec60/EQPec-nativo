@@ -111,7 +111,7 @@ extension AppController {
             a += w; b += w * pow(10, (r[i] + col[i]) / 10)
         }
         guard a > 0, b > 0 else { return 0 }
-        return 10 * log10(b / a) + s.profile.preamp * pa - (s.dsp.xfeedOn ? 1.2 : 0) + (dio != nil ? dioExtra : 0)
+        return 10 * log10(b / a) + s.profile.preamp * pa - (s.dsp.xfeedOn ? 1.2 : 0) + (dio != nil || !autoDspNames.isEmpty ? dioExtra : 0)
     }
     /// bande, cuffia, strati e filtri di «s» in un motore di prova
     func garaSet(_ e: OpaquePointer, _ s: Setup) {
