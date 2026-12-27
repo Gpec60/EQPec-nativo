@@ -179,14 +179,14 @@ final class ConfrontoPage: FlippedView {
         Theme.line.setStroke(); let sep = NSBezierPath(); sep.move(to: NSPoint(x: rx - 10, y: top)); sep.line(to: NSPoint(x: rx - 10, y: bounds.height - 4)); sep.lineWidth = 0.5; sep.stroke()
         head("COSA SERVIREBBE", rx, top)
         var ay = top + 18
-        let labTop: CGFloat = bounds.height - 120
+        let labTop: CGFloat = bounds.height - 128
         for a in v.advice {
             guard ay < labTop - 14 else { break }
             ay += t("•  " + a, NSRect(x: rx, y: ay, width: rw, height: labTop - 6 - ay), 11.5, Theme.text) + 5
         }
         head("CORREZIONE, BRANO PER BRANO", rx, labTop)
         let on = v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma")
-        var ly = labTop + 16 + t(v.labState, NSRect(x: rx, y: labTop + 16, width: rw, height: 32), 11.5, on ? Theme.amber : Theme.dim, .medium)
+        var ly = labTop + 16 + t(v.labState, NSRect(x: rx, y: labTop + 16, width: rw, height: 48), 11.5, on ? Theme.amber : Theme.dim, .medium)
         for l in v.labLog.suffix(2) { ly += t(l, NSRect(x: rx, y: ly, width: rw, height: 14), 10, Theme.dim) }
     }
 }

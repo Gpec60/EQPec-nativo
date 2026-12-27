@@ -1,4 +1,4 @@
-// 0.48.3 correzione del Laboratorio: brano per brano, Tales ascolta 20 secondi e migliora quello che manca
+// 0.48.3 correzione del Laboratorio: brano per brano, Tales ascolta 30 secondi e migliora quello che manca
 // (rispetto al tipico del genere e ai tuoi gusti), tenendo conto di quello che profilo, filtri, bande e DSP fanno gia'.
 // Strato a parte (non tocca i tuoi filtri ne' il Consigliere), volume pari, continua anche a finestra chiusa.
 import AppKit
@@ -24,10 +24,10 @@ extension AppController {
     var labLogLines: [String] { LabMem.log }
     var labStateText: String {
         switch labMode {
-        case 0: return "Spenta. Con Applica, per ogni brano Tales ascolta 20 secondi e migliora quello che manca, a volume pari. Stop la ferma com'è, Annulla torna come prima."
+        case 0: return "Spenta. Premi Applica: ogni brano viene ascoltato 30 secondi e poi migliorato, a volume pari."
         case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Non cambia più da sola."
         default:
-            if LabMem.wait { return "Attiva · sto ascoltando il brano (20 secondi)…" }
+            if LabMem.wait { return "Attiva · sto ascoltando il brano (30 secondi)…" }
             return "Attiva · " + (labChain.isEmpty ? (labWords.isEmpty ? "in attesa di un brano" : labWords) : labWords)
         }
     }
@@ -152,7 +152,7 @@ extension AppController {
         LabMem.key = nowPlaying; LabMem.keyAt = .distantPast; LabMem.wait = true
         labNote("Applica: da adesso miglioro ogni brano, a volume pari")
         diaryEvent("Correzione del Laboratorio: accesa (brano per brano)", who: "Tu")
-        flash("Laboratorio: correzione accesa. Ascolto il brano e la applico entro 20 secondi")
+        flash("Laboratorio: correzione accesa. Ascolto il brano e la applico entro 30 secondi")
         labTick()
     }
     func labStop() {
