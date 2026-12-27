@@ -11,6 +11,9 @@ enum LabMem {
     static var keyAt = Date.distantPast
     static var wait = false
     static var log: [String] = []
+    /// 0.48.9 i passi fatti, per Annulla che torna indietro uno alla volta
+    struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave? }
+    static var hist: [Step] = []
 }
 
 extension AppController {
@@ -142,6 +145,21 @@ extension AppController {
         return (f, words)
     }
 
+    /// 0.48.9 i filtri salvati anche a correzione spenta (labChain da spenta da' vuoto)
+    private var labRaw: [Filter] {
+        guard let x = d.data(forKey: "labFilters"), let f = try? JSONDecoder().decode([Filter].self, from: x) else { return [] }
+        return f
+    }
+    /// 0.48.9 segna com'era prima di un passo, per poterci tornare
+    private func labPush(_ what: String, key: String? = nil) {
+        LabMem.hist.append(LabMem.Step(mode: labMode, f: labRaw, words: labWords, what: what, key: key, prev: key.flatMap { labStored($0) }))
+        if LabMem.hist.count > 100 { LabMem.hist.removeFirst(LabMem.hist.count - 100) }
+    }
+    private func labForget(_ key: String, _ prev: LabSave?) {
+        var m = d.dictionary(forKey: "labStore") as? [String: Data] ?? [:]
+        m[key] = prev.flatMap { try? JSONEncoder().encode($0) }
+        d.set(m, forKey: "labStore")
+    }
     private func labSet(_ f: [Filter], _ words: String) {
         dioChange {   // a volume pari
             d.set(try? JSONEncoder().encode(f), forKey: "labFilters")
@@ -163,6 +181,7 @@ extension AppController {
 
     // ---- i tre tasti ----
     func labApply() {
+        if labMode != 1 { labPush("Applica") }
         d.set(1, forKey: "labMode")
         LabMem.key = nowPlaying; LabMem.keyAt = .distantPast; LabMem.wait = true
         labNote("Applica: da adesso miglioro ogni brano, a volume pari")
@@ -172,18 +191,31 @@ extension AppController {
     }
     func labStop() {
         guard labMode == 1 else { return }
+        labPush("Stop")
         d.set(2, forKey: "labMode"); LabMem.wait = false
         labNote("Stop: la correzione resta com'è" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
         flash("Laboratorio: correzione ferma, non cambia più da sola")
         frontRefresh()
     }
+    /// 0.48.9 un passo indietro a ogni pressione, finche' ce ne sono; alla fine come prima del primo Applica
     func labUndo() {
-        guard labMode != 0 else { return }
-        labSet([], "")
-        d.set(0, forKey: "labMode"); LabMem.wait = false; LabMem.key = "\u{1}"
-        labNote("Annulla: tornato come prima")
-        diaryEvent("Correzione del Laboratorio: annullata, come prima", who: "Tu")
-        flash("Laboratorio: correzione tolta, tornato come prima")
+        guard let s = LabMem.hist.popLast() else {
+            if labMode != 0 {   // passi persi (Tales riaperto): si spegne e basta
+                labSet([], ""); d.set(0, forKey: "labMode"); LabMem.wait = false; LabMem.key = "\u{1}"
+                labNote("Annulla: tornato come prima"); flash("Laboratorio: correzione tolta, tornato come prima")
+            } else { flash("Laboratorio: niente altro da annullare") }
+            return
+        }
+        if let k = s.key { labForget(k, s.prev) }   // il brano non si riprende la correzione tolta
+        d.set(s.mode, forKey: "labMode")
+        labSet(s.f, s.words)
+        LabMem.key = nowPlaying; LabMem.wait = false   // su questo brano non decide di nuovo da sola
+        if s.mode == 0 { LabMem.key = "\u{1}" }
+        let left = LabMem.hist.count
+        let msg = "Annulla: tolto «\(s.what)»" + (left > 0 ? " · ancora \(left) passi indietro" : " · tornato come prima di Applica")
+        labNote(msg)
+        diaryEvent("Correzione del Laboratorio: " + msg, who: "Tu")
+        flash("Laboratorio: " + msg)
     }
     /// ogni 2 s mentre e' attiva, anche a finestra chiusa
     func labTick() {
@@ -204,6 +236,7 @@ extension AppController {
         }
         guard LabMem.wait, let w = labWant() else { return }
         LabMem.wait = false
+        if !w.f.isEmpty { labPush(key.isEmpty ? "correzione" : "correzione di «\(key)»", key: key.isEmpty ? nil : key) }
         labSet(w.f, w.words)
         if !key.isEmpty { labRemember(key, LabSave(f: w.f, words: w.words)) }
         labNote((w.f.isEmpty ? "Niente da cambiare: " : "Applicata: ") + w.words)

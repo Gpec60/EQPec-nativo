@@ -4512,7 +4512,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 b.tag = i; b.bezelStyle = .rounded
                 b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
                              "Ferma la correzione com'è adesso: resta applicata ma non cambia più da sola.",
-                             "Toglie la correzione e torna esattamente come prima."][i]
+                             "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."][i]
                 b.frame = NSRect(x: 400 + CGFloat(i) * 92, y: 446, width: 88, height: 28); vivoPanel.addSubview(b)
             }
             let full = NSButton(title: "Finestra…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded
