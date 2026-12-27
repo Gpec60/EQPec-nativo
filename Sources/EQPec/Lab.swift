@@ -17,7 +17,7 @@ enum LabMem {
 }
 
 extension AppController {
-    /// 0 spenta, 1 attiva (si adatta a ogni brano), 2 ferma
+    /// 0 spenta, 1 solo il brano in ascolto (al brano dopo si spegne), 2 ferma, 3 tutti i brani
     var labMode: Int { d.integer(forKey: "labMode") }
     var labChain: [Filter] {
         guard labMode != 0, let x = d.data(forKey: "labFilters"), let f = try? JSONDecoder().decode([Filter].self, from: x) else { return [] }
@@ -27,11 +27,12 @@ extension AppController {
     var labLogLines: [String] { LabMem.log }
     var labStateText: String {
         switch labMode {
-        case 0: return "Spenta. Premi Applica: ogni brano viene ascoltato 30 secondi e poi migliorato, a volume pari."
-        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Vale solo per questo brano: al prossimo si toglie."
+        case 0: return "Spenta. Premi Applica: il brano in ascolto viene ascoltato 30 secondi e poi migliorato, a volume pari."
+        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Al prossimo brano si toglie."
         default:
-            if LabMem.wait { return "Attiva · sto ascoltando il brano (30 secondi)…" }
-            return "Attiva · " + (labChain.isEmpty ? (labWords.isEmpty ? "in attesa di un brano" : labWords) : labWords)
+            let all = labMode == 3
+            if LabMem.wait { return (all ? "Attiva su tutti i brani" : "Attiva su questo brano") + " · sto ascoltando (30 secondi)…" }
+            return (all ? "Tutti i brani · questo: " : "Su questo brano · ") + (labWords.isEmpty ? "niente da cambiare" : labWords) + (all ? "" : ". Al prossimo si toglie.")
         }
     }
     var labStatusShort: String {
@@ -187,17 +188,20 @@ extension AppController {
     }
 
     // ---- i tre tasti ----
-    func labApply() {
-        if labMode != 1 { labPush("Applica") }
-        d.set(1, forKey: "labMode")
+    /// 0.48.9 attiva: 1 solo il brano in ascolto, 3 tutti i brani da qui in poi
+    var labActive: Bool { labMode == 1 || labMode == 3 }
+    func labApply(all: Bool) {
+        let m = all ? 3 : 1
+        if labMode != m { labPush(all ? "A tutti i brani" : "Applica al brano") }
+        d.set(m, forKey: "labMode")
         LabMem.key = nowPlaying; LabMem.keyAt = .distantPast; LabMem.wait = true
-        labNote("Applica: da adesso miglioro ogni brano, a volume pari")
-        diaryEvent("Correzione del Laboratorio: accesa (brano per brano)", who: "Tu")
-        flash("Laboratorio: correzione accesa. Ascolto il brano e la applico entro 30 secondi")
+        labNote(all ? "A tutti i brani: miglioro questo e ogni brano nuovo, a volume pari" : "Applica: miglioro il brano in ascolto, a volume pari")
+        diaryEvent("Correzione del Laboratorio: accesa " + (all ? "su tutti i brani" : "su questo brano"), who: "Tu")
+        flash("Laboratorio: ascolto questo brano e lo correggo entro 30 secondi")
         labTick()
     }
     func labStop() {
-        guard labMode == 1 else { return }
+        guard labActive else { return }
         labPush("Stop")
         d.set(2, forKey: "labMode"); LabMem.wait = false
         labNote("Stop: la correzione resta solo su questo brano" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
@@ -233,16 +237,23 @@ extension AppController {
             labNote("Brano nuovo dopo Stop: correzione tolta")
             return
         }
-        guard labMode == 1, audio.running, powered else { return }
+        guard labActive, audio.running, powered else { return }
         let key: String = nowPlaying
-        if key != LabMem.key {
+        if key != LabMem.key && labMode == 1 {   // 0.48.9 vale solo per il brano in cui hai premuto Applica: al brano dopo si spegne
+            LabMem.key = key; LabMem.wait = false
+            labSet([], ""); d.set(0, forKey: "labMode")
+            labNote("Brano nuovo: correzione tolta (Applica per correggere anche questo)")
+            frontRefresh()
+            return
+        }
+        if key != LabMem.key {   // 3: tutti i brani, ognuno con la sua (rimessa se gia' decisa)
             LabMem.key = key; LabMem.keyAt = Date()
             if !key.isEmpty, let s = labStored(key) {
                 LabMem.wait = false
                 labSet(s.f, s.words)
                 labNote("«\(key)»: rimessa la sua correzione · " + s.words)
             } else {
-                if !labChain.isEmpty { labSet([], "") }   // il brano prima aveva la sua: qui si riparte da zero
+                if !labRaw.isEmpty { labSet([], "") }
                 LabMem.wait = true
                 labNote(key.isEmpty ? "Audio senza titolo: ascolto…" : "«\(key)»: ascolto 30 secondi…")
             }

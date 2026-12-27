@@ -4507,17 +4507,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         put(spacePanel, 32, 138, 768, 480)
         do {   // 0.48.9 pagina tutta sua: Tales contro Parmenide dal vivo, con i tasti della correzione
             let pg = Confronto.shared.page; pg.frame = NSRect(x: 0, y: 0, width: 768, height: 480); vivoPanel.addSubview(pg)
-            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
+            // 0.48.9 due Applica: solo il brano in ascolto, oppure tutti i brani da qui in poi
+            let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
+                            "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
+                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
+                            "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."]
+            var bx: CGFloat = 398
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(118)), ("A tutti i brani", 3, CGFloat(108)), ("Stop", 1, CGFloat(60)), ("Annulla", 2, CGFloat(78))].enumerated() {
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
-                b.tag = i; b.bezelStyle = .rounded
-                b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
-                             "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
-                             "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."][i]
-                b.frame = NSRect(x: 400 + CGFloat(i) * 92, y: 446, width: 88, height: 28); vivoPanel.addSubview(b)
+                b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
+                b.frame = NSRect(x: bx, y: 446, width: wd, height: 28); vivoPanel.addSubview(b); bx += wd + 2
             }
             let full = NSButton(title: "Finestra…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded
             full.toolTip = "La stessa misura in una finestra a parte, che puoi tenere aperta mentre giri le altre pagine."
-            full.frame = NSRect(x: 676, y: 446, width: 90, height: 28); vivoPanel.addSubview(full)
+            full.frame = NSRect(x: 0, y: 446, width: 100, height: 28); vivoPanel.addSubview(full)
         }
         put(vivoPanel, 32, 138, 768, 480)
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)

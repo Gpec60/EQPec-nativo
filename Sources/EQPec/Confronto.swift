@@ -80,7 +80,7 @@ final class ConfrontoView: FlippedView {
         // 0.48.3 la correzione del Laboratorio: stato e ultime scelte (i tasti sono in fondo)
         let by = bounds.height - 150
         Theme.line.setStroke(); let sep = NSBezierPath(); sep.move(to: NSPoint(x: 20, y: by - 8)); sep.line(to: NSPoint(x: w - 20, y: by - 8)); sep.lineWidth = 0.5; sep.stroke()
-        Theme.draw("CORREZIONE DEL LABORATORIO (brano per brano)", at: NSPoint(x: 20, y: by), size: 11, color: Theme.text, weight: .medium, align: .left)
+        Theme.draw("CORREZIONE DEL LABORATORIO (solo il brano in ascolto)", at: NSPoint(x: 20, y: by), size: 11, color: Theme.text, weight: .medium, align: .left)
         let st = NSAttributedString(string: labState, attributes: [.font: Theme.font(12, .medium), .foregroundColor: labState.hasPrefix("Attiva") || labState.hasPrefix("Ferma") ? Theme.amber : Theme.dim])
         st.draw(with: NSRect(x: 20, y: by + 20, width: w - 360, height: 34), options: [.usesLineFragmentOrigin])
         var ly = by + 58
@@ -202,7 +202,7 @@ final class ConfrontoPage: FlippedView {
             guard ay < labTop - 14 else { break }
             ay += t("•  " + a, NSRect(x: rx, y: ay, width: rw, height: labTop - 6 - ay), 11.5, Theme.text) + 5
         }
-        head("CORREZIONE, BRANO PER BRANO", rx, labTop)
+        head("CORREZIONE DEL BRANO IN ASCOLTO", rx, labTop)
         let on = v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma")
         var ly = labTop + 16 + t(v.labState, NSRect(x: rx, y: labTop + 16, width: rw, height: 48), 11.5, on ? Theme.amber : Theme.dim, .medium)
         for l in v.labLog.suffix(2) { ly += t(l, NSRect(x: rx, y: ly, width: rw, height: 14), 10, Theme.dim) }
@@ -256,13 +256,15 @@ final class Confronto: NSObject, NSWindowDelegate {
             p.appearance = NSAppearance(named: .darkAqua); p.backgroundColor = Theme.bg
             view.autoresizingMask = [.width, .height]
             p.contentView = view
-            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
+            let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
+                            "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
+                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
+                            "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."]
+            var bx: CGFloat = 900 - 390
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Stop", 1, CGFloat(60)), ("Annulla", 2, CGFloat(70))].enumerated() {
                 let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
-                b.tag = i; b.bezelStyle = .rounded
-                b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
-                             "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
-                             "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."][i]
-                b.frame = NSRect(x: 900 - 330 + CGFloat(i) * 104, y: 780 - 150 + 16, width: 96, height: 28)
+                b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
+                b.frame = NSRect(x: bx, y: 780 - 150 + 16, width: wd, height: 28); bx += wd + 4
                 b.autoresizingMask = [.minXMargin, .minYMargin]
                 view.addSubview(b)
             }
@@ -416,7 +418,7 @@ final class Confronto: NSObject, NSWindowDelegate {
                 if n.parts.isEmpty {
                     adv.append(a.labMode != 0 && !a.labChain.isEmpty ? "La correzione del Laboratorio ha già dato a questo brano quello che serviva." : "Per \(n.genre) è al punto giusto: niente da migliorare di sensibile.")
                 } else {
-                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labMode == 1 ? ". La correzione lo fa da sola dopo 30 secondi." : ". Con Applica lo fa Tales."))
+                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labActive ? ". La correzione lo fa dopo 30 secondi di ascolto." : ". Con Applica lo fa Tales su questo brano."))
                 }
                 for t in n.notes { adv.append(t.prefix(1).uppercased() + t.dropFirst() + ".") }
             } else {
@@ -452,9 +454,10 @@ final class Confronto: NSObject, NSWindowDelegate {
     @objc func labButton(_ b: NSButton) {
         guard let a = app else { return }
         switch b.tag {
-        case 0: a.labApply(); startLab()
+        case 0: a.labApply(all: false); startLab()
+        case 3: a.labApply(all: true); startLab()
         case 1: a.labStop()
-        default: a.labUndo(); labTimer?.invalidate(); labTimer = nil
+        default: a.labUndo()   // 0.48.9 il giro resta: Annulla puo' riportare a una correzione attiva
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)
         view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true
