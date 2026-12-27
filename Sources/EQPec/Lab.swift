@@ -1,0 +1,183 @@
+// 0.48.3 correzione del Laboratorio: brano per brano, Tales ascolta 20 secondi e migliora quello che manca
+// (rispetto al tipico del genere e ai tuoi gusti), tenendo conto di quello che profilo, filtri, bande e DSP fanno gia'.
+// Strato a parte (non tocca i tuoi filtri ne' il Consigliere), volume pari, continua anche a finestra chiusa.
+import AppKit
+import EQCore
+
+struct LabSave: Codable { var f: [Filter]; var words: String }
+
+enum LabMem {
+    static var key = "\u{1}"
+    static var keyAt = Date.distantPast
+    static var wait = false
+    static var log: [String] = []
+}
+
+extension AppController {
+    /// 0 spenta, 1 attiva (si adatta a ogni brano), 2 ferma
+    var labMode: Int { d.integer(forKey: "labMode") }
+    var labChain: [Filter] {
+        guard labMode != 0, let x = d.data(forKey: "labFilters"), let f = try? JSONDecoder().decode([Filter].self, from: x) else { return [] }
+        return f
+    }
+    var labWords: String { d.string(forKey: "labWords") ?? "" }
+    var labLogLines: [String] { LabMem.log }
+    var labStateText: String {
+        switch labMode {
+        case 0: return "Spenta. Con Applica, per ogni brano Tales ascolta 20 secondi e migliora quello che manca, a volume pari. Stop la ferma com'è, Annulla torna come prima."
+        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Non cambia più da sola."
+        default:
+            if LabMem.wait { return "Attiva · sto ascoltando il brano (20 secondi)…" }
+            return "Attiva · " + (labChain.isEmpty ? (labWords.isEmpty ? "in attesa di un brano" : labWords) : labWords)
+        }
+    }
+    var labStatusShort: String {
+        switch labMode {
+        case 0: return ""
+        case 2: return " · Laboratorio: fermo"
+        default: return LabMem.wait ? " · Laboratorio: ascolto…" : (labChain.isEmpty ? " · Laboratorio: attivo" : " · Laboratorio: " + labChain.map { String(format: "%@ %+.1f", $0.type == "lowshelf" ? "bassi" : $0.type == "highshelf" ? "alti" : "presenza", $0.gain) }.joined(separator: ", ").replacingOccurrences(of: "-", with: "−"))
+        }
+    }
+    private func labNote(_ t: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        LabMem.log.append(f.string(from: Date()) + "  " + t)
+        if LabMem.log.count > 20 { LabMem.log.removeFirst(LabMem.log.count - 20) }
+        Log.write("Laboratorio: " + t)
+    }
+
+    /// quanto la catena fa gia' (senza lo strato del Laboratorio) a bassi, presenza e alti, rispetto a 1 kHz
+    func labAlready() -> (b: Double, p: Double, a: Double) {
+        var parts: [(Double) -> Double] = []
+        let c = cur
+        if !c.profile.filters.isEmpty && !hpMute && !catalog.entries.contains(where: { $0.n == c.profile.name }) {   // un AutoEQ puro corregge la cuffia: non conta
+            var fl = c.profile.filters.filter { $0.enabled }
+            fl += profExtra
+            parts.append { f in fl.reduce(0.0) { $0 + $1.dbAt(f) } }
+        }
+        parts.append { f in c.advisor.reduce(0.0) { $0 + Confronto.ufDb($1, f) } }
+        parts.append { f in c.filters.reduce(0.0) { $0 + Confronto.ufDb($1, f) } }
+        let bf = Presets.bandFreqs
+        if c.gains.contains(where: { abs($0) >= 0.25 }) {
+            parts.append { f in
+                guard let i = bf.indices.min(by: { abs(log(bf[$0] / f)) < abs(log(bf[$1] / f)) }), i < c.gains.count else { return 0 }
+                return c.gains[i]
+            }
+        }
+        let extra = dioFilters + tirFront
+        parts.append { f in extra.reduce(0.0) { $0 + $1.dbAt(f) } }
+        var fr: [Double] = [1000, 100, 2000, 3000, 4000, 8000, 12000], g = [Double](repeating: 0, count: 7)
+        eqc_group_response(audio.dsp, Int32(EQC_GROUP_DSP), &fr, &g, 7)
+        func at(_ f: Double) -> Double { parts.reduce(0.0) { $0 + $1(f) } }
+        let r = at(1000) + g[0]
+        let b = at(100) + g[1] - r
+        let p = (at(2000) + at(3000) + at(4000) + g[2] + g[3] + g[4]) / 3 - r
+        let a = (at(8000) + at(12000) + g[5] + g[6]) / 2 - r
+        return (b, p, a)
+    }
+
+    /// che cosa migliorare in questo brano: nil finche' non ha ascoltato abbastanza
+    func labWant() -> (f: [Filter], words: String)? {
+        let r = advResult
+        guard r.ready, advisor.heard >= 20, Date().timeIntervalSince(LabMem.keyAt) >= 20 else { return nil }
+        let sc = supScene >= 0 ? supScene : (Advisor.sceneNames.firstIndex(of: r.scene) ?? 0)
+        let genre: String = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, sc))]
+        let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
+        let al = labAlready()
+        let tc = Gusto.curve(Gusto.load(), hp: cur.profile.name, scene: sc)
+        func taste(_ lo: Double, _ hi: Double) -> Double { tc.map { Gusto.group($0, lo, hi) } ?? 0 }
+        func cl(_ v: Double) -> Double { let x = (max(-4, min(4, v)) * 2).rounded() / 2; return abs(x) < 1 ? 0 : x }   // sotto 1 dB non si sente: niente
+        let voice = sc == Advisor.voiceScene
+        var gB = 0.0, gA = 0.0
+        var notes: [String] = []
+        if !voice {
+            var wB = -0.7 * dB + taste(40, 160)
+            if dB < -12 { wB = min(wB, max(0, taste(40, 160))); notes.append("quasi senza strumenti gravi: i bassi non li invento") }
+            gB = cl(wB - al.b)
+            var wA = -0.7 * (dS + dA) / 2 + taste(6000, 16000)
+            if dA < -12 { wA = min(wA, max(0, taste(6000, 16000))); notes.append("quasi senza alti: non li invento (porterebbero su il fruscio)") }
+            gA = cl(wA - al.a)
+        }
+        let gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
+        var f: [Filter] = [], w: [String] = []
+        func why(_ dev: Double, _ already: Double, _ t: Double) -> String {
+            if dev <= -2 { return String(format: "il brano ne ha %.0f dB meno del tipico per %@", -dev, genre) }
+            if dev >= 2 { return String(format: "il brano ne ha %.0f dB più del tipico per %@", dev, genre) }
+            if abs(already) >= 1.5 { return String(format: "la catena li cambia già di %+.1f dB", already).replacingOccurrences(of: "-", with: "−") }
+            return abs(t) >= 0.5 ? "il tuo gusto" : "equilibrio"
+        }
+        if gB != 0 { f.append(Filter(type: "lowshelf", freq: 110, gain: gB, q: 0.7)); w.append(String(format: "Bassi %+.1f dB", gB) + " (" + why(dB, al.b, taste(40, 160)) + ")") }
+        if gP != 0 { f.append(Filter(type: "peaking", freq: 2800, gain: gP, q: 0.9)); w.append(String(format: "Presenza %+.1f dB", gP) + " (" + why(dP, al.p, taste(2000, 4500)) + ")") }
+        if gA != 0 { f.append(Filter(type: "highshelf", freq: 8000, gain: gA, q: 0.7)); w.append(String(format: "Alti %+.1f dB", gA) + " (" + why((dS + dA) / 2, al.a, taste(6000, 16000)) + ")") }
+        var words: String = w.isEmpty ? "per questo brano (\(genre)) niente da migliorare di sensibile: è già equilibrato con quello che fa la catena" : w.joined(separator: " · ")
+        if !notes.isEmpty { words += " · " + notes.joined(separator: ", ") }
+        return (f, words.replacingOccurrences(of: "-", with: "−"))
+    }
+
+    private func labSet(_ f: [Filter], _ words: String) {
+        dioChange {   // a volume pari
+            d.set(try? JSONEncoder().encode(f), forKey: "labFilters")
+            d.set(words, forKey: "labWords")
+        }
+        pkAt0 = 0
+        applySetup(); refreshCurve(); saveState(); frontRefresh()
+    }
+    private func labStored(_ key: String) -> LabSave? {
+        guard let m = d.dictionary(forKey: "labStore") as? [String: Data], let x = m[key] else { return nil }
+        return try? JSONDecoder().decode(LabSave.self, from: x)
+    }
+    private func labRemember(_ key: String, _ s: LabSave) {
+        var m = d.dictionary(forKey: "labStore") as? [String: Data] ?? [:]
+        if m.count > 400 { m = [:] }   // si riparte, senza crescere per sempre
+        m[key] = try? JSONEncoder().encode(s)
+        d.set(m, forKey: "labStore")
+    }
+
+    // ---- i tre tasti ----
+    func labApply() {
+        d.set(1, forKey: "labMode")
+        LabMem.key = nowPlaying; LabMem.keyAt = .distantPast; LabMem.wait = true
+        labNote("Applica: da adesso miglioro ogni brano, a volume pari")
+        diaryEvent("Correzione del Laboratorio: accesa (brano per brano)", who: "Tu")
+        flash("Laboratorio: correzione accesa. Ascolto il brano e la applico entro 20 secondi")
+        labTick()
+    }
+    func labStop() {
+        guard labMode == 1 else { return }
+        d.set(2, forKey: "labMode"); LabMem.wait = false
+        labNote("Stop: la correzione resta com'è" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
+        flash("Laboratorio: correzione ferma, non cambia più da sola")
+        frontRefresh()
+    }
+    func labUndo() {
+        guard labMode != 0 else { return }
+        labSet([], "")
+        d.set(0, forKey: "labMode"); LabMem.wait = false; LabMem.key = "\u{1}"
+        labNote("Annulla: tornato come prima")
+        diaryEvent("Correzione del Laboratorio: annullata, come prima", who: "Tu")
+        flash("Laboratorio: correzione tolta, tornato come prima")
+    }
+    /// ogni 2 s mentre e' attiva, anche a finestra chiusa
+    func labTick() {
+        guard labMode == 1, audio.running, powered else { return }
+        let key: String = nowPlaying
+        if key != LabMem.key {
+            LabMem.key = key; LabMem.keyAt = Date()
+            if !key.isEmpty, let s = labStored(key) {
+                LabMem.wait = false
+                labSet(s.f, s.words)
+                labNote("«\(key)»: rimessa la sua correzione · " + s.words)
+            } else {
+                if !labChain.isEmpty { labSet([], "") }   // il brano prima aveva la sua: qui si riparte da zero
+                LabMem.wait = true
+                labNote(key.isEmpty ? "Audio senza titolo: ascolto…" : "«\(key)»: ascolto 20 secondi…")
+            }
+            return
+        }
+        guard LabMem.wait, let w = labWant() else { return }
+        LabMem.wait = false
+        labSet(w.f, w.words)
+        if !key.isEmpty { labRemember(key, LabSave(f: w.f, words: w.words)) }
+        labNote((w.f.isEmpty ? "Niente da cambiare: " : "Applicata: ") + w.words)
+        if !w.f.isEmpty { diaryEvent("Laboratorio: " + w.words, who: "Laboratorio") }
+    }
+}

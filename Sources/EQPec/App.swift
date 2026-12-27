@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.2"
+let appVersion = "0.48.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -455,7 +455,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volLabel = label("", 11, Theme.dim, align: .right)
     var searchResults: [HeadphoneCatalog.Entry] = []
     let hpLabel = label("", 10)
-    let trebleMenu = NSPopUpButton(frame: .zero, pullsDown: false)   // 0.48.1
+    let toneSliders = (0..<3).map { _ in NSSlider(value: 0, minValue: -6, maxValue: 6, target: nil, action: nil) }   // 0.48.3 bassi, presenza, alti della cuffia
+    let toneValues = (0..<3).map { _ in label("", 11, Theme.ink) }
+    let hpName2 = label("", 12, Theme.ink), volSlider2 = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil), volLabel2 = label("", 11, Theme.ink)
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
 
     // MARK: avvio
@@ -495,6 +497,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         signalSource = sig
         restoreAutoState()
         cleanOnce()   // 0.41.0
+        Confronto.shared.resume(self)   // 0.48.3 la correzione del Laboratorio continua dopo un riavvio
         dspOrphans()  // 0.47.3
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }
@@ -867,6 +870,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         volSlider.isEnabled = true
         volSlider.doubleValue = Double(v)
         volLabel.stringValue = "\(Int((v * 100).rounded()))%"
+        volSlider2.doubleValue = Double(v); volLabel2.stringValue = volLabel.stringValue   // 0.48.3 Odisseo → Cuffia
+        frontPanel.volSlider.doubleValue = Double(v); frontPanel.volText.stringValue = volLabel.stringValue   // 0.48.3 frontale
     }
 
     @objc func volumeMoved(_ s: NSSlider) {
@@ -1259,7 +1264,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if hpMute { who += " SPENTA" } else if pct < 99 { who += " al \(pct)%" }   // 0.36.2 se non lavora per intero si deve vedere
         }
         hpLabel.stringValue = who + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
-        trebleMenu.selectItem(at: Int(-profTreble.rounded())); trebleMenu.isEnabled = !cur.profile.filters.isEmpty
+        toneRefresh()   // 0.48.3
         hpLabel.toolTip = hpLabel.stringValue
         airItem?.state = airHP ? .on : .off
     }
@@ -2339,7 +2344,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if airHP {   // 0.31.0 fra 2,5 e 9,5 kHz ci sono respiri, dita e sala: i tagli della cuffia li' valgono un terzo. Il profilo salvato non cambia
             for i in filters.indices where filters[i].type == "peaking" && filters[i].gain < 0 && filters[i].freq >= 2500 && filters[i].freq <= 9500 { filters[i].gain *= 0.35 }
         }
-        if !filters.isEmpty && profTreble < 0 { filters.append(Filter(type: "highshelf", freq: 4000, gain: profTreble, q: 0.7)) }   // 0.48.1
+        if !filters.isEmpty { filters += profExtra }   // 0.48.3 bassi, presenza e alti della cuffia
         if hpMute { filters = []; pre = 0 }   // solo per confronto, si riaccende alla riapertura
         let t = cur.dsp.slTarget
         if cur.dsp.slOn && !hpMute && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
@@ -2385,7 +2390,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var loud: [Filter] = []
         if loudBass > 0.05 { loud.append(Filter(type: "lowshelf", freq: 100, gain: loudBass, q: 0.7)) }
         if loudTreble > 0.05 { loud.append(Filter(type: "highshelf", freq: 10000, gain: loudTreble, q: 0.7)) }
-        var all = Array((loud + dioFilters + tirFront + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
+        var all = Array((loud + dioFilters + tirFront + labChain + filters + cur.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         pre -= max(0, loudBass) * 0.5   // 0.16.3 solo meta': a volume basso c'e' spazio, e il limitatore ferma i rari picchi
         eqc_set_param(audio.dsp, &all, Int32(all.count), pre)
         if abs(pre - lastPre) > 0.05 { pkAt0 = 0 }   // cuffia diversa: i picchi si rimisurano
@@ -2398,7 +2403,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if !cfp.isEmpty { eqc_response(paramProbe, Presets.bandFreqs, &seen, 31) }
         sliders.phones = cfp.isEmpty ? [] : seen
         if !tirFront.isEmpty || !dioFilters.isEmpty {   // 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
-            cfp = (loud + dioFilters + tirFront + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
+            cfp = (loud + dioFilters + tirFront + labChain + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
             eqc_set_param(paramProbe, &cfp, Int32(cfp.count), 0)
         }
     }
@@ -3916,6 +3921,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
                 + dropText()   // 0.42.1
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
+                + labStatusShort   // 0.48.3
             if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
@@ -4203,7 +4209,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                            dspSummary.stringValue,
                            "Demiurgo: \(demiurgo ? "acceso" : "spento") · Supervisore: \(sup.on ? "acceso" : "spento") · Dioniso: \(dio?.name ?? "spento")",
                            "Filtri del Consigliere: " + (cur.advisor.isEmpty ? "nessuno" : cur.advisor.filter { $0.enabled }.map { $0.summary }.joined(separator: " · ")),
-                           "Cuffia: \(cur.profile.name), alti \(Int(profTreble)) dB",
+                           "Cuffia: \(cur.profile.name), bassi \(profTone[0]) dB, presenza \(profTone[1]) dB, alti \(profTone[2]) dB",
                            "I miei filtri: " + (cur.filters.isEmpty ? "nessuno" : cur.filters.filter { $0.enabled }.map { $0.summary }.joined(separator: " · "))]
         try? t.joined(separator: "\n").write(to: dir.appendingPathComponent(base + " regolazioni.txt"), atomically: true, encoding: .utf8)
         Log.write("campione salvato: \(dir.path)/\(base) (\(String(format: "%.1f", sec)) s)")
@@ -4229,24 +4235,52 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let prof = cur.profile
         guard !prof.filters.isEmpty, !hpMute, !catalog.entries.contains(where: { $0.n == prof.name }) else { return (0, 0, 0) }
         var fl = prof.filters.filter { $0.enabled }
-        if profTreble < 0 { fl.append(Filter(type: "highshelf", freq: 4000, gain: profTreble, q: 0.7)) }
+        fl += profExtra
         func at(_ f: Double) -> Double { fl.reduce(0.0) { $0 + $1.dbAt(f) } }
         let ref = at(1000)
         return ((at(2500) + at(3500)) / 2 - ref, (at(6000) + at(8000)) / 2 - ref, (at(11000) + at(14000)) / 2 - ref)
     }
-    /// 0.48.1 dB tolti agli alti del profilo cuffia in uso (0 .. -4), per profilo
-    var profTreble: Double { max(-4, min(0, (d.dictionary(forKey: "profTreble") as? [String: Double])?[cur.profile.name] ?? 0)) }
-    @objc func trebleChosen(_ p: NSPopUpButton) {
-        let v = -Double(max(0, min(4, p.indexOfSelectedItem)))
-        let name: String = cur.profile.name
-        guard !cur.profile.filters.isEmpty, v != profTreble else { return }
-        dioChange {   // a volume pari
-            var m = d.dictionary(forKey: "profTreble") as? [String: Double] ?? [:]
-            m[name] = v; d.set(m, forKey: "profTreble")
+    /// 0.48.3 bassi, presenza e alti della cuffia (dB, -6..+6), per profilo: si aggiungono al profilo senza cambiarlo
+    var profTone: [Double] {
+        if let v = (d.dictionary(forKey: "profTone") as? [String: [Double]])?[cur.profile.name], v.count == 3 { return v.map { max(-6, min(6, $0)) } }
+        let old = (d.dictionary(forKey: "profTreble") as? [String: Double])?[cur.profile.name] ?? 0   // da 0.48.1
+        return [0, 0, max(-6, min(6, old))]
+    }
+    var profTreble: Double { profTone[2] }
+    var profExtra: [Filter] {
+        let t = profTone
+        var f: [Filter] = []
+        if t[0] != 0 { f.append(Filter(type: "lowshelf", freq: 120, gain: t[0], q: 0.7)) }
+        if t[1] != 0 { f.append(Filter(type: "peaking", freq: 2500, gain: t[1], q: 0.8)) }
+        if t[2] != 0 { f.append(Filter(type: "highshelf", freq: 4000, gain: t[2], q: 0.7)) }
+        return f
+    }
+    func toneRefresh() {
+        let t = profTone, on = !cur.profile.filters.isEmpty
+        for k in 0..<3 {
+            toneSliders[k].doubleValue = t[k]; toneSliders[k].isEnabled = on
+            toneValues[k].stringValue = String(format: "%+.1f dB", t[k]).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
         }
-        applySetup(); refreshCurve(); saveState(); refreshHPLabel()
-        diaryEvent(String(format: "Alti della cuffia %@: %.0f dB", name, v), who: "Tu")
-        flash(v == 0 ? "Alti della cuffia come nel profilo" : String(format: "Alti della cuffia: %.0f dB sopra i 4 kHz, volume pari", v).replacingOccurrences(of: "-", with: "−"))
+        hpName2.stringValue = on ? "Cuffia: " + cur.profile.name : "Nessun profilo cuffia: scegline uno (Cerca cuffia, a destra)"
+    }
+    @objc func toneMoved(_ s: NSSlider) {
+        let k = max(0, min(2, s.tag)), v = (s.doubleValue * 2).rounded() / 2
+        let name: String = cur.profile.name
+        guard !cur.profile.filters.isEmpty, v != profTone[k] else { toneRefresh(); return }
+        dioChange {   // a volume pari
+            var m = d.dictionary(forKey: "profTone") as? [String: [Double]] ?? [:]
+            var t = profTone; t[k] = v; m[name] = t; d.set(m, forKey: "profTone")
+        }
+        applySetup(); refreshCurve(); saveState(); refreshHPLabel(); toneRefresh()
+        let what = ["Bassi", "Presenza", "Alti"][k]
+        diaryEvent(String(format: "%@ della cuffia %@: %+.1f dB", what, name, v), who: "Tu")
+        flash(String(format: "%@ della cuffia: %+.1f dB, volume pari", what, v).replacingOccurrences(of: "-", with: "−"))
+    }
+    @objc func volumeMoved2(_ s: NSSlider) {
+        volSlider.doubleValue = s.doubleValue
+        volumeMoved(volSlider)
+        volLabel2.stringValue = volLabel.stringValue
+        volSlider2.doubleValue = s.doubleValue; frontPanel.volSlider.doubleValue = s.doubleValue; frontPanel.volText.stringValue = volLabel.stringValue
     }
     @objc func showGuida() { Guida.show() }
 
@@ -4448,6 +4482,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             sceneSlider.frame = NSRect(x: 138, y: y - 1, width: 180, height: 20); spacePanel.addSubview(sceneSlider)
             sceneValue.frame = NSRect(x: 324, y: y, width: 40, height: 16); spacePanel.addSubview(sceneValue)
             let h = label("stereo più largo e profondo · 0 = spenta, 1 = appena, 4 = molto", 10, Theme.dim); h.frame = NSRect(x: 76, y: y + 20, width: 400, height: 14); spacePanel.addSubview(h)
+            // 0.48.3 la cuffia a orecchio: bassi, presenza e alti sopra al profilo, volume, e il Laboratorio
+            var yy = y + 52
+            let head = label("", 10, Theme.dim)
+            head.attributedStringValue = NSAttributedString(string: "LA TUA CUFFIA, A ORECCHIO", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
+            head.frame = NSRect(x: 0, y: yy, width: 300, height: 14); spacePanel.addSubview(head)
+            hpName2.frame = NSRect(x: 300, y: yy - 2, width: 460, height: 18); hpName2.lineBreakMode = .byTruncatingTail; spacePanel.addSubview(hpName2)
+            yy += 22
+            let tips = ["Bassi sotto i 120 Hz", "Presenza intorno a 2,5 kHz (voci, attacco degli strumenti)", "Alti sopra i 4 kHz"]
+            for k in 0..<3 {
+                let t = label(["Bassi", "Presenza", "Alti"][k], 12, Theme.ink); t.frame = NSRect(x: 0, y: yy, width: 80, height: 18); spacePanel.addSubview(t)
+                let s = toneSliders[k]; s.tag = k; s.controlSize = .small; s.isContinuous = false; s.numberOfTickMarks = 25; s.allowsTickMarkValuesOnly = true
+                s.target = self; s.action = #selector(toneMoved(_:)); s.toolTip = tips[k] + ": da −6 a +6 dB sopra al profilo cuffia, a volume pari. Si ricorda per ogni profilo."
+                s.frame = NSRect(x: 84, y: yy - 2, width: 220, height: 22); spacePanel.addSubview(s)
+                toneValues[k].frame = NSRect(x: 310, y: yy, width: 70, height: 16); spacePanel.addSubview(toneValues[k])
+                yy += 26
+            }
+            let vt = label("Volume", 12, Theme.ink); vt.frame = NSRect(x: 400, y: y + 74, width: 60, height: 18); spacePanel.addSubview(vt)
+            volSlider2.controlSize = .small; volSlider2.isContinuous = true; volSlider2.target = self; volSlider2.action = #selector(volumeMoved2(_:))
+            volSlider2.frame = NSRect(x: 464, y: y + 72, width: 200, height: 22); spacePanel.addSubview(volSlider2)
+            volLabel2.frame = NSRect(x: 670, y: y + 74, width: 50, height: 16); spacePanel.addSubview(volLabel2)
+            let b1 = NSButton(title: "Tales contro Parmenide…", target: self, action: #selector(confrontoOpen)); b1.bezelStyle = .rounded; b1.controlSize = .small
+            b1.frame = NSRect(x: 400, y: y + 104, width: 180, height: 24); spacePanel.addSubview(b1)
+            let b2 = NSButton(title: "Registra campione", target: self, action: #selector(recordSample)); b2.bezelStyle = .rounded; b2.controlSize = .small
+            b2.frame = NSRect(x: 584, y: y + 104, width: 150, height: 24); spacePanel.addSubview(b2)
+            toneRefresh()
         }
         put(spacePanel, 32, 138, 768, 480)
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
@@ -4594,13 +4653,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             put(b, 826 + CGFloat(i) * 124, 606, 122, 24)
         }
         hpLabel.lineBreakMode = .byTruncatingTail
-        put(hpLabel, 832, 629, 160, 14)
-        // 0.48.1 alti della cuffia: quanto il profilo puo' alzare gli alti, a orecchio (si ricorda per ogni profilo)
-        trebleMenu.controlSize = .small; trebleMenu.font = Theme.font(10, .regular)
-        trebleMenu.addItems(withTitles: ["Alti cuffia 0", "Alti cuffia −1", "Alti cuffia −2", "Alti cuffia −3", "Alti cuffia −4"])
-        trebleMenu.target = self; trebleMenu.action = #selector(trebleChosen(_:))
-        trebleMenu.toolTip = "Abbassa gli alti del profilo cuffia (sopra i 4 kHz) senza cambiare il profilo salvato. Il volume resta pari."
-        put(trebleMenu, 992, 625, 82, 20)
+        put(hpLabel, 832, 629, 240, 14)   // 0.48.3 di nuovo intera: bassi, presenza e alti della cuffia sono in Odisseo → Cuffia
 
         buildColore(in: root, W, H)
         buildDacPage(in: root, W, H)

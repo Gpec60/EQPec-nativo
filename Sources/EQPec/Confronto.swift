@@ -13,6 +13,7 @@ final class ConfrontoView: FlippedView {
     var rows: [Row] = []
     var advice: [String] = []
     var note = ""
+    var labState = "", labLog: [String] = []   // 0.48.3
     static let zoneNames = ["Bassi", "Corpo", "Medi", "Presenza", "Attacco", "Alti", "Aria"]
     static let zoneEdges: [(Double, Double)] = [(60, 150), (150, 400), (400, 1200), (1200, 3000), (3000, 6000), (6000, 11000), (11000, 18000)]
     static let zoneCenters: [Double] = [100, 250, 700, 2000, 4000, 8000, 14000]
@@ -75,14 +76,36 @@ final class ConfrontoView: FlippedView {
             s.draw(with: NSRect(x: 20, y: yy, width: w - 40, height: rr.height + 2), options: [.usesLineFragmentOrigin])
             yy += rr.height + 6
         }
+        // 0.48.3 la correzione del Laboratorio: stato e ultime scelte (i tasti sono in fondo)
+        let by = bounds.height - 150
+        Theme.line.setStroke(); let sep = NSBezierPath(); sep.move(to: NSPoint(x: 20, y: by - 8)); sep.line(to: NSPoint(x: w - 20, y: by - 8)); sep.lineWidth = 0.5; sep.stroke()
+        Theme.draw("CORREZIONE DEL LABORATORIO (brano per brano)", at: NSPoint(x: 20, y: by), size: 11, color: Theme.text, weight: .medium, align: .left)
+        let st = NSAttributedString(string: labState, attributes: [.font: Theme.font(12, .medium), .foregroundColor: labState.hasPrefix("Attiva") || labState.hasPrefix("Ferma") ? Theme.amber : Theme.dim])
+        st.draw(with: NSRect(x: 20, y: by + 20, width: w - 360, height: 34), options: [.usesLineFragmentOrigin])
+        var ly = by + 58
+        for l in labLog.suffix(4) { Theme.draw(l, at: NSPoint(x: 20, y: ly), size: 10, color: Theme.dim, align: .left); ly += 14 }
     }
 }
 
 final class Confronto: NSObject, NSWindowDelegate {
     static let shared = Confronto()
+    /// guadagno (dB) di un filtro dei tuoi o del Consigliere alla frequenza f
+    static func ufDb(_ u: UserFilter, _ f: Double) -> Double {
+        guard u.enabled else { return 0 }
+        switch u.type {
+        case 0: return Filter(type: "peaking", freq: u.freq, gain: u.gain, q: u.q).dbAt(f)
+        case 1, 2:
+            let A = pow(10, u.gain / 40), s = max(0.1, min(1, u.slope))
+            let q = 1 / sqrt(max(0.01, (A + 1 / A) * (1 / s - 1) + 2))
+            return Filter(type: u.type == 1 ? "lowshelf" : "highshelf", freq: u.freq, gain: u.gain, q: q).dbAt(f)
+        case 3: let nn = Double(max(6, u.order)) / 6; return -10 * log10(1 + pow(u.freq / f, 2 * nn))
+        case 4: let nn = Double(max(6, u.order)) / 6; return -10 * log10(1 + pow(f / u.freq, 2 * nn))
+        default: return 0
+        }
+    }
     weak var app: AppController?
     private var win: NSPanel?
-    private let view = ConfrontoView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
+    private let view = ConfrontoView(frame: NSRect(x: 0, y: 0, width: 900, height: 780))
     private var timer: Timer?
     private var pIn: [Double] = [], pOut: [Double] = [], key = ""
     private static let n = 16384
@@ -91,12 +114,22 @@ final class Confronto: NSObject, NSWindowDelegate {
     func show(_ a: AppController) {
         app = a
         if win == nil {
-            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             p.title = "Tales contro Parmenide · dal vivo"
             p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false; p.delegate = self
             p.appearance = NSAppearance(named: .darkAqua); p.backgroundColor = Theme.bg
             view.autoresizingMask = [.width, .height]
             p.contentView = view
+            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
+                let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
+                b.tag = i; b.bezelStyle = .rounded
+                b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
+                             "Ferma la correzione com'è adesso: resta applicata ma non cambia più da sola.",
+                             "Toglie la correzione e torna esattamente come prima."][i]
+                b.frame = NSRect(x: 900 - 330 + CGFloat(i) * 104, y: 780 - 150 + 16, width: 96, height: 28)
+                b.autoresizingMask = [.minXMargin, .minYMargin]
+                view.addSubview(b)
+            }
             p.center()
             win = p
         }
@@ -193,19 +226,7 @@ final class Confronto: NSObject, NSWindowDelegate {
 
     /// chi aggiunge e cosa servirebbe
     private func fill(_ a: AppController, _ zs: [Double]?) {
-        func uf(_ u: UserFilter, _ f: Double) -> Double {
-            guard u.enabled else { return 0 }
-            switch u.type {
-            case 0: return Filter(type: "peaking", freq: u.freq, gain: u.gain, q: u.q).dbAt(f)
-            case 1, 2:
-                let A = pow(10, u.gain / 40), s = max(0.1, min(1, u.slope))
-                let q = 1 / sqrt(max(0.01, (A + 1 / A) * (1 / s - 1) + 2))
-                return Filter(type: u.type == 1 ? "lowshelf" : "highshelf", freq: u.freq, gain: u.gain, q: q).dbAt(f)
-            case 3: let nn = Double(max(6, u.order)) / 6; return -10 * log10(1 + pow(u.freq / f, 2 * nn))
-            case 4: let nn = Double(max(6, u.order)) / 6; return -10 * log10(1 + pow(f / u.freq, 2 * nn))
-            default: return 0
-            }
-        }
+        func uf(_ u: UserFilter, _ f: Double) -> Double { Confronto.ufDb(u, f) }
         func row(_ name: String, _ g: (Double) -> Double) -> ConfrontoView.Row? {
             let ref = g(1000)
             let v = ConfrontoView.zoneCenters.map { g($0) - ref }
@@ -215,7 +236,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         let cur = a.cur
         if !cur.profile.filters.isEmpty && !a.hpMute {
             var fl = cur.profile.filters.filter { $0.enabled }
-            if a.profTreble < 0 { fl.append(Filter(type: "highshelf", freq: 4000, gain: a.profTreble, q: 0.7)) }
+            fl += a.profExtra
             if let r = row("Profilo cuffia «\(cur.profile.name)»", { f in fl.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
         }
         if let r = row("Filtri del Consigliere", { f in cur.advisor.reduce(0.0) { $0 + uf($1, f) } }) { rows.append(r) }
@@ -224,6 +245,8 @@ final class Confronto: NSObject, NSWindowDelegate {
         if cur.gains.contains(where: { abs($0) >= 0.25 }), let r = row("Bande (Ipazia)", { f in
             guard let i = bf.indices.min(by: { abs(log(bf[$0] / f)) < abs(log(bf[$1] / f)) }), i < cur.gains.count else { return 0 }
             return cur.gains[i] }) { rows.append(r) }
+        let lab = a.labChain
+        if let r = row("Correzione del Laboratorio", { f in lab.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
         let extra = a.dioFilters + a.tirFront
         if let r = row(a.dio != nil ? "Dioniso «\(a.dio?.name ?? "")»" : "Tiranno", { f in extra.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
         var fr = ConfrontoView.zoneCenters + [1000], gout = [Double](repeating: 0, count: fr.count)
@@ -251,7 +274,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         if let z = zs {
             if let v = view.volDb, abs(v) >= 1 { adv.append(String(format: "Volume %+.1f dB rispetto all'originale: il confronto con Parmenide non è alla pari.", v).replacingOccurrences(of: "-", with: "−")) }
             let hi = max(z[5], z[6]), pres = max(z[3], z[4])
-            if hi > tol { adv.append(String(format: "Alti +%.1f dB: per %@ sono tanti, alla lunga stancano.", hi, genre) + who(z[5] >= z[6] ? 5 : 6, true) + (a.profTreble > -4 && !cur.profile.filters.isEmpty ? " Prova «Alti cuffia» un gradino più giù." : "")) }
+            if hi > tol { adv.append(String(format: "Alti +%.1f dB: per %@ sono tanti, alla lunga stancano.", hi, genre) + who(z[5] >= z[6] ? 5 : 6, true) + (a.profTreble > -6 && !cur.profile.filters.isEmpty ? " Prova a scendere con gli Alti della cuffia (Odisseo → Cuffia)." : "")) }
             if pres > tol + 1 { adv.append(String(format: "Presenza +%.1f dB: voci e strumenti molto in avanti, possono diventare duri.", pres) + who(z[3] >= z[4] ? 3 : 4, true)) }
             if z[0] < -tol { adv.append(String(format: "Bassi %.1f dB: manca corpo rispetto all'originale.", z[0]).replacingOccurrences(of: "-", with: "−") + who(0, false)) }
             if z[0] > tol + 1 { adv.append(String(format: "Bassi +%.1f dB: pieni, attento che non coprano i medi.", z[0]) + who(0, true)) }
@@ -269,6 +292,29 @@ final class Confronto: NSObject, NSWindowDelegate {
             adv.append("Fai suonare un brano con Tales acceso: la misura parte da sola.")
         }
         view.advice = adv
+        view.labState = a.labStateText
+        view.labLog = a.labLogLines
+    }
+
+    // ---- 0.48.3 correzione del Laboratorio ----
+    private var labTimer: Timer?
+    func resume(_ a: AppController) {
+        app = a
+        if a.labMode != 0 { startLab() }
+    }
+    private func startLab() {
+        labTimer?.invalidate()
+        labTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.app?.labTick() }
+    }
+    @objc func labButton(_ b: NSButton) {
+        guard let a = app else { return }
+        switch b.tag {
+        case 0: a.labApply(); startLab()
+        case 1: a.labStop()
+        default: a.labUndo(); labTimer?.invalidate(); labTimer = nil
+        }
+        fill(a, view.zones.isEmpty ? nil : view.zones)
+        view.needsDisplay = true
     }
 }
 

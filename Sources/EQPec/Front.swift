@@ -750,6 +750,7 @@ final class FrontPanel: FlippedView {
     let kDisc = PlayKey(.disc, tip: "Dal primo brano del disco"), kPrev = PlayKey(.prev, tip: "Brano precedente")
     let kPlay = PlayKey(.play, tip: "Play e pausa"), kNext = PlayKey(.next, tip: "Brano successivo")
     var version = ""
+    let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil), volName = label("VOLUME", 10, Theme.dim), volText = label("", 11, Theme.ink)   // 0.48.3
     private var back: NSImage?
     private let mL = NSRect(x: 60, y: 108, width: 482, height: 212), mR = NSRect(x: 558, y: 108, width: 482, height: 212), cv = NSRect(x: 60, y: 338, width: 980, height: 96)
 
@@ -761,6 +762,12 @@ final class FrontPanel: FlippedView {
         scrL.frame = mL; scrR.frame = mR; addSubview(scrL); addSubview(scrR)
         for (k, x) in zip(knobs, [CGFloat(132), 272, 828, 968]) { put(k, x - 66, 470, 132, 150) }
         put(dial, 450, 446, 200, 192)
+        // 0.48.3 Volume orizzontale anche nel frontale, sotto la curva a sinistra (lo stesso cursore della pagina Equalizzatore)
+        volName.attributedStringValue = NSAttributedString(string: "VOLUME", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Front.ivory])
+        put(volName, 66, 444, 64, 14)
+        volSlider.controlSize = .small; volSlider.isContinuous = true
+        put(volSlider, 132, 441, 230, 20)
+        put(volText, 368, 444, 50, 14)
         outText.right = true; outText.bigColor = Front.amber
         outText.smallColor = Front.amber; put(outText, 304, 528, 140, 44); put(genre, 656, 528, 108, 44)
         diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
@@ -802,6 +809,7 @@ extension AppController {
         f.version = appVersion
         f.frame = NSRect(x: 0, y: 0, width: W, height: H)
         f.build()
+        f.volSlider.target = self; f.volSlider.action = #selector(volumeMoved2(_:))   // 0.48.3
         f.kDisc.onClick = { [weak self] in self?.musicAlbumStart() }
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
         f.line.onClick = { [weak self] in if let s = self { s.outputMenu(from: s.frontPanel.line) } }   // 0.43.2
