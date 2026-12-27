@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.47.4"
+let appVersion = "0.48.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -4135,6 +4135,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let labItem = NSMenuItem(); main.addItem(labItem)   // 0.43.0 le cose nuove stanno qui, non in Audio
         let lab = NSMenu(title: "Laboratorio")
         lab.addItem(withTitle: "Universo: ascolta i buchi neri…", action: #selector(skyOpen), keyEquivalent: "").target = self
+        lab.addItem(.separator())
+        let rec = NSMenuItem(title: "Registra campione (gli ultimi 20 secondi)", action: #selector(recordSample), keyEquivalent: "r")
+        rec.keyEquivalentModifierMask = [.command, .option]; rec.target = self; lab.addItem(rec)   // 0.48.0
         labItem.submenu = lab
         let helpItem = NSMenuItem(); main.addItem(helpItem)
         let hm = NSMenu(title: "Guida")
@@ -4164,6 +4167,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         startAudio()
         Log.write("ponte scelto: \(audio.bridgeName)")
         flash("Ponte: \(audio.bridgeName)")
+    }
+    /// 0.48.0 salva sulla Scrivania gli ultimi 20 s: entrata (il brano dal Mac, come Parmenide) e uscita (Tales verso il DAC), piu' un foglio con le regolazioni
+    @objc func recordSample() {
+        guard audio.running else { flash("Campione: fai partire la musica con Tales acceso"); return }
+        let f = DateFormatter(); f.dateFormat = "dd-MM HH.mm.ss"
+        let stamp: String = f.string(from: Date())
+        let desk = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
+        let dir = desk.appendingPathComponent("Campioni Tales", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let base: String = "Tales " + stamp
+        let inU = dir.appendingPathComponent(base + " entrata.wav"), outU = dir.appendingPathComponent(base + " uscita.wav")
+        let got = audio.saveSample(seconds: 20, inURL: inU, outURL: outU)
+        guard got > 0 else { flash("Campione non riuscito: ascolta almeno qualche secondo e riprova"); return }
+        let sec: Double = Double(got) / max(8000, audio.sampleRate)
+        var t: [String] = ["Campione di Tales \(appVersion), \(stamp)",
+                           "Brano: \(nowPlaying)",
+                           String(format: "Durata: %.1f s, %.0f Hz", sec, audio.sampleRate),
+                           "Entrata: il brano come lo manda il Mac (come Parmenide). Uscita: Tales verso \(audio.output?.name ?? "il DAC").",
+                           "Stato: " + (powered ? (bypass ? "Parmenide acceso (uscita = entrata)" : "Tales acceso") : "spento"),
+                           "Livello \(cur.level) dB, volume \(Int((vol.shown * 100).rounded()))%",
+                           dspSummary.stringValue,
+                           "Demiurgo: \(demiurgo ? "acceso" : "spento") · Supervisore: \(sup.on ? "acceso" : "spento") · Dioniso: \(dio?.name ?? "spento")",
+                           "Filtri del Consigliere: " + (cur.advisor.isEmpty ? "nessuno" : cur.advisor.filter { $0.enabled }.map { $0.summary }.joined(separator: " · ")),
+                           "I miei filtri: " + (cur.filters.isEmpty ? "nessuno" : cur.filters.filter { $0.enabled }.map { $0.summary }.joined(separator: " · "))]
+        try? t.joined(separator: "\n").write(to: dir.appendingPathComponent(base + " regolazioni.txt"), atomically: true, encoding: .utf8)
+        Log.write("campione salvato: \(dir.path)/\(base) (\(String(format: "%.1f", sec)) s)")
+        NSWorkspace.shared.activateFileViewerSelecting([inU, outU])
+        flash(String(format: "Campione salvato sulla Scrivania, cartella «Campioni Tales» (%.0f s)", sec))
     }
     @objc func showGuida() { Guida.show() }
 

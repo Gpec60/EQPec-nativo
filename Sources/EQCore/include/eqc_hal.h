@@ -41,6 +41,8 @@ void eqc_hal_copy_bitcheck(eqc_hal *h, float *inL, float *inR, float *outL, floa
 unsigned long eqc_hal_jumps(eqc_hal *h, int out);
 // ultimi n fotogrammi d'ingresso grezzo, stereo interlacciato (max ~6 s); ritorna quanti
 int eqc_hal_copy_capture(eqc_hal *h, float *dst, int n);
+/// 0.48.0 gli ultimi n fotogrammi d'ingresso e d'uscita verso il DAC, stereo interlacciati; torna quanti ne ha copiati
+int eqc_hal_copy_sample(eqc_hal *h, float *in, float *out, int n);
 // tempo massimo di elaborazione di un giro (ms) dall'ultima lettura
 float eqc_hal_take_max_ms(eqc_hal *h);
 // 1 se l'uscita (stream out_first) esiste nell'aggregato

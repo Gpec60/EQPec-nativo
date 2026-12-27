@@ -209,6 +209,27 @@ final class AudioEngine {
         b.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: $0.baseAddress, count: got * 2)) }
         return (try? d.write(to: url)) != nil
     }
+    /// 0.48.0 gli ultimi secondi d'ingresso (il brano come lo manda il Mac) e d'uscita (Tales verso il DAC), stessi istanti
+    func saveSample(seconds: Double, inURL: URL, outURL: URL) -> Int {
+        guard let h = hal else { return 0 }
+        let rate = max(8000, sampleRate)
+        let n = Int(seconds * rate)
+        var a = [Float](repeating: 0, count: 2 * n), b = [Float](repeating: 0, count: 2 * n)
+        let got = Int(eqc_hal_copy_sample(h, &a, &b, Int32(n)))
+        guard got > Int(rate) else { return 0 }
+        func wav(_ s: [Float], _ url: URL) -> Bool {
+            var d = Data()
+            func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+            func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+            let bytes = UInt32(got * 2 * 4), r = UInt32(rate)
+            d.append("RIFF".data(using: .ascii)!); u32(36 + bytes); d.append("WAVE".data(using: .ascii)!)
+            d.append("fmt ".data(using: .ascii)!); u32(16); u16(3); u16(2); u32(r); u32(r * 8); u16(8); u16(32)
+            d.append("data".data(using: .ascii)!); u32(bytes)
+            s.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: $0.baseAddress, count: got * 2)) }
+            return (try? d.write(to: url)) != nil
+        }
+        return wav(a, inURL) && wav(b, outURL) ? got : 0
+    }
     func setTestTone(_ on: Bool) { if let h = hal { eqc_hal_set_test_tone(h, on ? 1 : 0) } }
 
     /// Ritardo stimato (ms), diviso in "nostro" (ponte + 2 buffer + anticipo del limitatore) e "dell'uscita"
