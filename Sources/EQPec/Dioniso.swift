@@ -135,6 +135,8 @@ extension AppController {
         if sc != Advisor.voiceScene && r.ready {
             if (r.dev["bass"] ?? 0) > 3 && l.contains("Bassi+") { l.removeAll { $0 == "Bassi+" }; why += ", i bassi ci sono già" }
             if (r.dev["air"] ?? 0) < -3 { l.append("Aria"); why += ", gli alti sono un po' spenti" }
+            let tp = profileTaste()   // 0.48.2 il profilo cuffia li alza gia': niente Aria e Brillantezza in piu'
+            if tp.a >= 2 || tp.s >= 2, l.contains(where: { $0 == "Brillantezza" || $0 == "Aria" }) { l.removeAll { $0 == "Brillantezza" || $0 == "Aria" }; why += String(format: ", il profilo cuffia alza già gli alti di %.0f dB", max(tp.a, tp.s)) }
         }
         return (DioDSP.all.map { $0.name }.filter { l.contains($0) }, why)
     }

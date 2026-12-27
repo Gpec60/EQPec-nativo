@@ -286,6 +286,7 @@ struct eqc_engine {
     unsigned rng; double dErr[2][3];
     double headroom;   // dB, <= 0
     eqc_dac dacSet; eqdac::Dac dac;   // 0.14.0
+    float drPad[2][eqdac::kPad] = {}; int drW = 0;   // 0.48.2 il diretto (Parmenide) ritarda come il DAC
     eqc_timbre timSet; eqtim::Timbre tim;
     eqc_analog anaSet; eqana::Analog ana;   // 0.15.0
     std::atomic<int> bypassMatched{0};
@@ -700,7 +701,7 @@ void eqc_destroy(eqc_engine *e) {
 void eqc_housekeeping(eqc_engine *e) { if (auto *q = e->roomOld.exchange(nullptr, std::memory_order_acq_rel)) { delete q->k; delete q; } e->dac.collect(); e->tim.collect(); e->ana.collect(); delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel); }
 double eqc_graphic_freq(eqc_engine *e, int b) { return (b >= 0 && b < EQC_BANDS) ? e->bf[b] : 0; }
 int eqc_extra_latency(eqc_engine *e) {
-    int n = 0;
+    int n = e->dac.sticky.load(std::memory_order_relaxed) ? eqdac::kFix : 0;   // 0.48.2 dalla prima accensione il DAC virtuale ritarda sempre uguale
     if (e->dsp.lin_on) n += eqlin::taps_for(e->fs) / 2 + eqconv::B;
     if (e->dsp.align_on) n += kAlT / 2 + (int)std::lround(std::fabs(std::fmax(-2000, std::fmin(2000, e->dsp.align_us))) * e->fs / 2e6);
     return n;
@@ -1543,6 +1544,13 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             e->dac.tick(ys, e->fs);   // 0.14.0 DAC virtuale
             e->dcapOut[w] = (float)(0.5 * (ys[0] + ys[1]));
             e->dcapW.store(e->dcapW.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        }
+        {   // 0.48.2 il diretto segue il ritardo fisso del DAC: passare a Parmenide non sposta il tempo
+            const int w = e->drW;
+            for (int ch = 0; ch < 2; ch++) e->drPad[ch][w] = std::isfinite(dr[ch]) ? (float)dr[ch] : 0.f;
+            const double sf = e->dac.sticky.load(std::memory_order_relaxed) ? e->dac.sf : 0.0;
+            if (sf > 0) for (int ch = 0; ch < 2; ch++) dr[ch] += (e->drPad[ch][(w - eqdac::kFix) & (eqdac::kPad - 1)] - dr[ch]) * sf;
+            e->drW = (w + 1) & (eqdac::kPad - 1);
         }
         for (int ch = 0; ch < 2; ch++) e->lmPk = std::fmax(e->lmPk, std::fabs(dr[ch]));
         if (!p.bypass && e->mix >= 1) {

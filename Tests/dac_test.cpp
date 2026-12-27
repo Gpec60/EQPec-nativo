@@ -21,7 +21,8 @@ static double run(double fs, int filter, int listen, double amount, int conv, do
     auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < n; i += 512) { int m = n - i < 512 ? n - i : 512; eqc_process(e, &l[i], &r[i], &ol[i], &orr[i], m); }
     if (load) *load = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / 2.0;
-    const int P = ((filter == 0 ? 80 : filter == 1 ? 256 : 1024) + 80) / 2;
+    const int P = 600;   // 0.48.2 (eqdac::kFix) ritardo sempre uguale (era quello del filtro)
+    (void)filter;
     double se = 0, ss = 0;
     for (int i = n / 2; i < n; i++) { double a = l[i - P], er = ol[i] - a; se += er * er; ss += a * a; if (!std::isfinite(ol[i])) return 999; }
     eqc_destroy(e);
@@ -47,7 +48,7 @@ static double run24(double fs) {
     eqc_set_limiter(e, EQC_LIM_OFF, 0);
     eqc_dac d = {1, 0, 2, 2, 0, 1, 2, 0, 24};
     eqc_set_dac(e, &d);
-    const int n = (int)fs * 2, P = (1024 + 80) / 2;
+    const int n = (int)fs * 2, P = 600;   // 0.48.2 ritardo fisso
     std::vector<float> l(n), r(n), ol(n), orr(n);
     for (int i = 0; i < n; i++) l[i] = r[i] = (float)(0.5 * std::sin(2 * M_PI * 997.0 * i / fs));
     for (int i = 0; i < n; i += 441) eqc_process(e, &l[i], &r[i], &ol[i], &orr[i], std::min(441, n - i));
@@ -91,7 +92,7 @@ int main() {
         const int n = 88200; std::vector<float> l(n), r(n), ol(n), orr(n);
         for (int i = 0; i < n; i++) l[i] = r[i] = (float)(0.99 * 1.41421356 * std::sin(M_PI / 2 * i + M_PI / 4) / 1.41421356 * 1.0);
         for (int i = 0; i < n; i += 441) eqc_process(e, &l[i], &r[i], &ol[i], &orr[i], 441);
-        const int D = (1024 + 80) / 2; double se = 0, ss = 0;
+        const int D = 600; double se = 0, ss = 0;   // 0.48.2 ritardo fisso
         for (int i = n / 2; i < n; i++) { double er = ol[i] - l[i - D]; se += er * er; ss += (double)l[i - D] * l[i - D]; }
         eqc_destroy(e);
         check(10 * std::log10(se / ss) < -60, "picchi fra i campioni non tagliati", 10 * std::log10(se / ss));
@@ -109,7 +110,7 @@ int main() {
         auto err = [](int shape, double amp) {
             eqc_engine *e = eqc_create(44100); eqc_set_limiter(e, EQC_LIM_OFF, 0);
             eqc_dac d = {1, 0, 1, 2, 0, 1, shape, 0, 16, 0, 0, 0}; eqc_set_dac(e, &d);
-            const int n = 88200, D = (256 + 80) / 2; std::vector<float> l(n), r(n), ol(n), orr(n);
+            const int n = 88200, D = 600; /* 0.48.2 ritardo fisso */ std::vector<float> l(n), r(n), ol(n), orr(n);
             for (int i = 0; i < n; i++) l[i] = r[i] = (float)(amp * std::sin(2 * M_PI * 997.0 * i / 44100));
             for (int i = 0; i < n; i += 441) eqc_process(e, &l[i], &r[i], &ol[i], &orr[i], 441);
             double se = 0, ss = 0, pk = 0; for (int i = n / 2; i < n; i++) { double er = ol[i] - l[i - D]; se += er * er; ss += (double)l[i - D] * l[i - D]; pk = std::max(pk, std::fabs((double)ol[i])); }

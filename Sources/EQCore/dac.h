@@ -22,7 +22,9 @@ const int kMaxOsr = 16;
 const double kHr = 0.70794578;        // -3 dB di margine interno (come i DAC con headroom digitale)
 const int kM2 = 24;                   // secondo passo: 24 campioni a x2 (12 d'ingresso)
 const int kRingUp = 2048;             // > kMaxP + 1
-const int kRingDn = 2048;             // > 80 * kMaxOsr + 1 (decimatore breve)
+const int kRingDn = 2048;
+const int kFix = 600;                 // 0.48.2 ritardo sempre uguale (campioni d'ingresso): >= il ritardo del filtro piu' lungo
+const int kPad = 1024;                // anello del ritardo fisso (potenza di 2, > kFix)             // > 80 * kMaxOsr + 1 (decimatore breve)
 
 struct Cfg {
     int on, listen, osr, P, Pd, D, filter, shape, dither, conv, bits, sh, half, stage;
@@ -331,6 +333,10 @@ struct Dac {
     Cfg *cur = nullptr, *held = nullptr;   // held: gia' preso dal thread audio, entra a dissolvenza finita
     std::atomic<Cfg *> pending{nullptr}, retired{nullptr};
     State st;
+    // 0.48.2 dalla prima accensione in poi il DAC, acceso o spento e con qualunque filtro, ritarda sempre di kFix:
+    // niente piu' salti di tempo quando il Supervisore lo accende o lo spegne. Prima di allora non ritarda niente.
+    float padIn[2][kPad] = {}, padY[2][kPad] = {}; int pw = 0;
+    std::atomic<bool> sticky{false}; double sf = 0;   // sf: passaggio dolce (20 ms) al ritardo fisso, una volta sola
     Dac() { st.clear(); }
     ~Dac() { delete cur; delete held; delete pending.load(); delete retired.load(); }
     // thread interfaccia
@@ -357,7 +363,13 @@ struct Dac {
                 retired.store(cur, std::memory_order_release); cur = held; held = nullptr;
             }
         }
-        if (!cur || !cur->on) return;
+        double ind[2] = {padIn[0][(pw - kFix) & (kPad - 1)], padIn[1][(pw - kFix) & (kPad - 1)]};
+        for (int ch = 0; ch < 2; ch++) padIn[ch][pw] = std::isfinite(xs[ch]) ? (float)xs[ch] : 0.f;
+        const bool on = cur && cur->on;
+        if (on && !sticky.load(std::memory_order_relaxed)) sticky.store(true, std::memory_order_relaxed);
+        if (!sticky.load(std::memory_order_relaxed)) { pw = (pw + 1) & (kPad - 1); return; }
+        if (sf < 1) { sf = std::min(1.0, sf + step); for (int ch = 0; ch < 2; ch++) ind[ch] = xs[ch] + (ind[ch] - xs[ch]) * sf; }
+        if (!on) { xs[0] = ind[0]; xs[1] = ind[1]; pw = (pw + 1) & (kPad - 1); return; }
         const Cfg &c = *cur;
         const int P = c.P, osr = c.osr, Nd = c.Pd * osr, D = c.D;
         (void)P;
@@ -446,8 +458,11 @@ struct Dac {
             const double diff = std::max(-0.25, std::min(0.25, (out - direct) * 31.6227766));   // +30 dB, mai oltre -12 dBFS
             double y = st.wDac * out + st.wDir * direct + st.wDif * diff;
             y = std::max(-1.0, std::min(1.0, y));
-            xs[ch] = in + (y - in) * st.fade;
+            padY[ch][pw] = (float)y;
+            const double yd = padY[ch][(pw - std::max(0, kFix - D)) & (kPad - 1)];   // y e' gia' indietro di D: si arriva a kFix
+            xs[ch] = ind[ch] + (yd - ind[ch]) * st.fade;
         }
+        pw = (pw + 1) & (kPad - 1);
         st.mi = (st.mi + 2) & 63;
         st.ui = (uw + 1) & (kRingUp - 1);
         st.li = (lw + 1) & (kRingUp - 1);

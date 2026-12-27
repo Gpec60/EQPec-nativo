@@ -62,6 +62,8 @@ extension AppController {
         if b > 3 { l.removeAll { $0 == "Bassi+" || $0 == "Calore" }; why += ", i bassi ci sono già" }
         if b < -12 { l.removeAll { $0 == "Bassi+" }; why += ", quasi senza strumenti gravi" }
         if a > 3 || s > 3 { l.removeAll { $0 == "Brillantezza" || $0 == "Aria" }; why += ", gli alti sono già vivi" }
+        let tp = profileTaste()   // 0.48.2 il tuo profilo cuffia li alza gia': non si somma
+        if tp.a >= 2 || tp.s >= 2, l.contains(where: { $0 == "Brillantezza" || $0 == "Aria" }) { l.removeAll { $0 == "Brillantezza" || $0 == "Aria" }; why += String(format: ", il profilo cuffia alza già gli alti di %.0f dB", max(tp.a, tp.s)) }
         return (l.filter { autoAllowed($0) }, why)
     }
     /// dal Supervisore ogni 5 secondi: decide una volta per brano, dopo 20 secondi di musica sentita; intanto resta com'era

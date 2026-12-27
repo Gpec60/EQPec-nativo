@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.1"
+let appVersion = "0.48.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1203,14 +1203,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         dionisoSet(0)   // 0.45.0
         garaEnd(restore: true)
         if slotOf < 0 { slotOf = active }
-        if quiet { slotSwap(k) } else { slotModes(k) }   // 0.36.4 A e B ricordano anche Demiurgo, Tiranno e Supervisore
+        if quiet { slotSwap(k, keepHP: false) } else { slotModes(k) }   // 0.36.4 A e B ricordano anche Demiurgo, Tiranno e Supervisore
         refreshPower()
         if !quiet { flash(k == 0 ? "A" : "B") }   // 0.16.0 nel test alla cieca non si dice
     }
-    func slotSwap(_ k: Int) {
+    func slotSwap(_ k: Int, keepHP: Bool = true) {
         slots[active] = cur
         active = k
         cur = slots[k]
+        if keepHP { _ = keepHeadphone("A/B") }   // 0.48.2 la cuffia scelta da te resta (non nel test alla cieca)
         applySetup(); saveState()
     }
     @objc func selectA() { selectSlot(0) }
@@ -1375,6 +1376,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let pp = paramProbe { var po = [0.0]; eqc_group_response(pp, Int32(EQC_GROUP_EQ), &f, &po, 1); sum -= po[0] }
         c.bassChainDb = sum
         c.hasProfile = !cur.profile.filters.isEmpty
+        let tp = profileTaste(); c.tasteP = tp.p; c.tasteA = tp.a   // 0.48.2
         c.elecOn = cur.dsp.elecOn; c.elecAmount = cur.dsp.elecAmount; c.spkOn = cur.dsp.spkOn; c.dessOn = cur.dsp.dessOn
         c.voiceMode = advVoice
         c.all = advAll; c.macVolume = macVolume; c.crestDb = advCrest; c.limWorkDb = advLimWork
@@ -3281,10 +3283,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let had = cur
         cur = st
         hpMute = false
+        let hpNote = keepHeadphone("il preset")   // 0.48.2
         demiTidy(had)   // 0.40.4 dal preset si prendono curva e cuffia: le funzioni salvate dentro si riaccendevano sotto al Demiurgo
         let note = advisorAfterNewSetup(name: st.name, reset: false)
         applySetup(); saveState()
-        flash("Preset: \(st.name)" + note)
+        flash("Preset: \(st.name)" + note + hpNote)
     }
 
     @objc func importPreset() {
@@ -3471,7 +3474,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         cur.profile = p
         cur.gains = [Double](repeating: 0, count: 31)
         cur.points = EQPoint.defaults
-        applySetup(); saveState()
+        applySetup(); saveState(); rememberHeadphone()   // 0.48.2
         flash("Profilo cuffia salvato: \(name) · bande e punti di nuovo piatti, stesso suono")
     }
     @objc func saveMyHeadphone() {
@@ -3502,7 +3505,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let p = MyHeadphones.load(n) else { flash("Profilo «\(n)» vuoto o illeggibile"); return }
         pushUndo()
         cur.profile = p
-        applySetup(); saveState()
+        applySetup(); saveState(); rememberHeadphone()   // 0.48.2
         flash("Profilo cuffia: \(n) (mio)")
         DispatchQueue.main.async { self.checkOverlap() }
     }
@@ -3578,7 +3581,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } catch { flash("Non riesco a salvare."); return }
         pushUndo()
         cur.profile = named
-        applySetup(); saveState()
+        applySetup(); saveState(); rememberHeadphone()   // 0.48.2
         Log.write("importato profilo cuffia \(n): \(what), volume \(prof.preamp) dB")
         flash("Profilo cuffia «\(n)»: \(what) · volume \(Self.dbText(prof.preamp))")
     }
@@ -3591,7 +3594,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         cur.profile = HeadphoneCatalog.standard
         cur.name = ""
         hpMute = false; parNow()
-        applySetup(); saveState()
+        applySetup(); saveState(); rememberHeadphone()   // 0.48.2
         flash("Profilo standard (generico): non è una misura delle tue cuffie")
     }
 
@@ -3606,7 +3609,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self.cur.profile = p
             self.cur.name = ""
             self.hpMute = false; self.parNow()
-            self.applySetup(); self.saveState()
+            self.applySetup(); self.saveState(); self.rememberHeadphone()   // 0.48.2
             self.flash("Profilo cuffia: \(e.n)")
             DispatchQueue.main.async { self.checkOverlap() }
         }
@@ -3968,8 +3971,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pushUndo()
         let had = cur
         cur = st
+        let hpNote = keepHeadphone("setup dell'uscita")   // 0.48.2
         demiTidy(had)   // 0.41.0
-        let note = advisorAfterNewSetup(name: st.name, reset: false)
+        let note = advisorAfterNewSetup(name: st.name, reset: false) + hpNote
         let name = audio.output?.displayName ?? "uscita"
         Log.write("memoria uscita: \(name) -> setup «\(st.name)»")
         DispatchQueue.main.async { [weak self] in
@@ -4146,6 +4150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         lab.addItem(.separator())
         let rec = NSMenuItem(title: "Registra campione (gli ultimi 20 secondi)", action: #selector(recordSample), keyEquivalent: "r")
         rec.keyEquivalentModifierMask = [.command, .option]; rec.target = self; lab.addItem(rec)   // 0.48.0
+        lab.addItem(withTitle: "Tales contro Parmenide, dal vivo…", action: #selector(confrontoOpen), keyEquivalent: "").target = self   // 0.48.2
         labItem.submenu = lab
         let helpItem = NSMenuItem(); main.addItem(helpItem)
         let hm = NSMenu(title: "Guida")
@@ -4204,6 +4209,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         Log.write("campione salvato: \(dir.path)/\(base) (\(String(format: "%.1f", sec)) s)")
         NSWorkspace.shared.activateFileViewerSelecting([inU, outU])
         flash(String(format: "Campione salvato sulla Scrivania, cartella «Campioni Tales» (%.0f s)", sec))
+    }
+    /// 0.48.2 la cuffia scelta a mano si ricorda per l'uscita: setup dell'uscita, A/B e preset non la cambiano piu'
+    func rememberHeadphone() {
+        guard let uid = audio.output?.uid, let data = try? JSONEncoder().encode(cur.profile) else { return }
+        d.set(data, forKey: "hpFor_" + uid)
+    }
+    func keepHeadphone(_ why: String) -> String {
+        guard let uid = audio.output?.uid, let data = d.data(forKey: "hpFor_" + uid),
+              let p = try? JSONDecoder().decode(Profile.self, from: data), p != cur.profile else { return "" }
+        let was: String = cur.profile.name
+        cur.profile = p
+        Log.write("cuffia: tengo «\(p.name)» scelta da te (\(why) aveva «\(was)»)")
+        return " · cuffia: tengo la tua «\(p.name)»"
+    }
+    /// 0.48.2 quanto il profilo cuffia alza gia' presenza, sibilanti e alti rispetto a 1 kHz. Conta solo per i tuoi profili:
+    /// un AutoEQ puro corregge la cuffia (e' giusto non contarlo), un profilo tuo contiene anche un gusto ("ricca", gara).
+    func profileTaste() -> (p: Double, s: Double, a: Double) {
+        let prof = cur.profile
+        guard !prof.filters.isEmpty, !hpMute, !catalog.entries.contains(where: { $0.n == prof.name }) else { return (0, 0, 0) }
+        var fl = prof.filters.filter { $0.enabled }
+        if profTreble < 0 { fl.append(Filter(type: "highshelf", freq: 4000, gain: profTreble, q: 0.7)) }
+        func at(_ f: Double) -> Double { fl.reduce(0.0) { $0 + $1.dbAt(f) } }
+        let ref = at(1000)
+        return ((at(2500) + at(3500)) / 2 - ref, (at(6000) + at(8000)) / 2 - ref, (at(11000) + at(14000)) / 2 - ref)
     }
     /// 0.48.1 dB tolti agli alti del profilo cuffia in uso (0 .. -4), per profilo
     var profTreble: Double { max(-4, min(0, (d.dictionary(forKey: "profTreble") as? [String: Double])?[cur.profile.name] ?? 0)) }

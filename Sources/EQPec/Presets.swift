@@ -9,6 +9,25 @@ struct Filter: Codable, Equatable {
     var q: Double
     var enabled: Bool = true
 
+    /// 0.48.2 guadagno (dB) di questo filtro alla frequenza f (formule RBJ, a 48 kHz)
+    func dbAt(_ f: Double) -> Double {
+        guard enabled, gain != 0 else { return 0 }
+        let fs = 48000.0, A = pow(10, gain / 40), w0 = 2 * Double.pi * min(freq, fs * 0.45) / fs, cw = cos(w0)
+        let al = sin(w0) / (2 * max(0.1, q)), sa = 2 * sqrt(A) * al
+        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
+        if type == "lowshelf" {
+            b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa)
+            a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa
+        } else if type == "highshelf" {
+            b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa)
+            a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa
+        } else {
+            b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A
+        }
+        let w = 2 * Double.pi * f / fs, c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w)
+        let nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2)
+        return 10 * log10(max(1e-20, (nr * nr + ni * ni) / max(1e-20, dr * dr + di * di)))
+    }
     var c: eqc_filter {
         let t: Int32 = type == "lowshelf" ? Int32(EQC_LOWSHELF.rawValue) : type == "highshelf" ? Int32(EQC_HIGHSHELF.rawValue) : Int32(EQC_PEAK.rawValue)
         return eqc_filter(type: t, freq: freq, gain: gain, q: q, enabled: enabled ? 1 : 0)

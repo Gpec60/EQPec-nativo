@@ -121,6 +121,7 @@ final class Advisor {
         var genreNote = ""        // perche' il genere manca (permesso, brano senza genere, nessun brano)
         var bassChainDb = 0.0     // quanto alzano gia' i bassi (70 Hz) bande, profilo, DSP e impianto
         var hasProfile = false
+        var tasteP = 0.0, tasteA = 0.0   // 0.48.2 quanto il tuo profilo cuffia alza gia' presenza e alti (rispetto a 1 kHz): non si aggiunge sopra
         var elecOn = false, elecAmount = 1.0, spkOn = false, dessOn = false
         var voiceMode = false     // 0.13.4 interruttore «Voce»: con il parlato, chiarezza
         // 0.13.6 «Tutto il DSP»
@@ -349,7 +350,11 @@ final class Advisor {
         if sc != 9 {
             let cp = corr(dP, 2, 0.8)   // 0.16.2 medi-alti nei due sensi: toglie la durezza, oppure apre i medi velati
             if cp < 0 { t[2].freq = 3000; t[2].gain = max(-12, t[2].gain + cp); t[2].q = cp <= -2 ? 1.8 : 1.4; notes.append("medi-alti aggressivi") }
-            else if cp > 0 { t[2].freq = 2500; t[2].gain = min(12, t[2].gain + cp); t[2].q = 0.9; notes.append("medi velati") }
+            else if cp > 0 {
+                let cpb = max(0, ((cp - max(0, c.tasteP)) * 2).rounded() / 2)   // 0.48.2 quello che il profilo cuffia alza gia' non si rialza
+                if cpb > 0 { t[2].freq = 2500; t[2].gain = min(12, t[2].gain + cpb); t[2].q = 0.9; notes.append("medi velati") }
+                else { notes.append(String(format: "medi velati, ma il profilo cuffia alza già la presenza di %.0f dB", c.tasteP)) }
+            }
         }
         let cs = min(0, corr(dS, 2.5, 0.8))     // sibilanti: taglio stretto se forti
         if cs < 0 { t[4].gain = max(-12, cs); t[4].q = cs <= -2 ? 3.0 : 2.0; t[4].freq = cs <= -2 ? 7500 : 7000; notes.append("sibilanti") }
@@ -360,6 +365,10 @@ final class Advisor {
                 ca = min(4, ca)
                 if dA < -9 { ca = (ca * max(0, min(1, (dA + 15) / 6)) * 2).rounded() / 2 }
                 if dA < -12 { notes.append("quasi senza alti: non li invento") }
+                if c.tasteA > 0.5 {   // 0.48.2 il profilo cuffia li ha gia' alzati: non si somma
+                    ca = max(0, ((ca - c.tasteA) * 2).rounded() / 2)
+                    notes.append(String(format: "alti già alzati di %.0f dB dal profilo cuffia", c.tasteA))
+                }
             }
             // alti: un tocco d'aria se spenti, poco meno se molto brillanti
             if ca != 0 { t[3].gain = max(-12, min(12, t[3].gain + ca)); notes.append(ca > 0 ? "alti spenti" : "alti molto brillanti") }
@@ -380,14 +389,14 @@ final class Advisor {
         if cs < 0 { r.dsp["De-esser"] = cs <= -2 ? 0.4 : 0.25 }
         let cp0 = min(0, corr(dP, 2, 0.6))
         if sc != 9 && cp0 < 0 { r.dsp["EQ dinamico"] = cp0 <= -2 ? 4 : 3 }
-        if ![7, 9].contains(sc), dA > -12, corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
+        if ![7, 9].contains(sc), dA > -12, c.tasteA < 2, corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
         if [0, 1, 2, 3, 4, 5, 10].contains(sc), cb > 0 { r.dsp["Bassi+"] = cb >= 1.5 ? 0.35 : 0.25 }
         if [6, 8].contains(sc), (min(0, corr(dP, 2, 0.6)) < 0 || corr(dA, 3, 0.5) < 0) { r.dsp["Calore"] = 2 }
         if c.all {   // 0.13.6 Tutto il DSP: solo quando i filtri non bastano o la situazione lo chiede, sempre poco
-            if ![9].contains(sc), dP <= -3 { r.dsp["Presenza"] = dP <= -5 ? 1.5 : 1 }                       // medi-alti lontani
+            if ![9].contains(sc), dP <= -3, c.tasteP < 2 { r.dsp["Presenza"] = dP <= -5 ? 1.5 : 1 }                       // medi-alti lontani
             // scaffale dei bassi gia' al massimo (i Bassi accesi contano gia' nella misura: restano finche' i bassi non sono sopra il tipico)
             if c.owned.contains("Bassi") ? cb >= 0 : (t[1].gain >= 3 && cb >= 2) { r.dsp["Bassi"] = 1.5 }
-            if t[3].gain >= 3, dA <= -6 { r.dsp["Acuti"] = 1 }                                               // scaffale degli alti gia' al massimo
+            if t[3].gain >= 3, dA <= -6, c.tasteA < 2 { r.dsp["Acuti"] = 1 }                                               // scaffale degli alti gia' al massimo
             if c.macVolume < 0.35 && sc != Self.voiceScene { r.dsp["Loudness"] = 0.3 }                      // volume basso: l'orecchio perde bassi e alti
             if [6, 7, 8].contains(sc) && r.confident && dP <= 2 && dS <= 2.5 { r.dsp["Respiro"] = 0.3 }      // jazz, classica, acustica: un po' d'aria e spazio
             if [1, 3, 4, 5].contains(sc) && c.crestDb < 9 { r.dsp["Punch"] = 0.2 }                         // brano molto compresso: attacchi un filo piu' netti
