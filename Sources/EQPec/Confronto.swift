@@ -135,10 +135,10 @@ final class ConfrontoPage: FlippedView {
         guard let v = big else { return }
         let w = bounds.width
         head("TALES CONTRO PARMENIDE · DAL VIVO", 0, 2)
-        if !v.title.isEmpty { _ = t(v.title + (v.sub.isEmpty ? "" : " · " + v.sub), NSRect(x: 300, y: 0, width: w - 420, height: 16), 11, Theme.dim) }
-        if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 1), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
+        if !v.title.isEmpty { _ = t(v.title + (v.sub.isEmpty ? "" : " · " + v.sub), NSRect(x: 300, y: 0, width: w - 440, height: 16), 11, Theme.dim) }
+        if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 9), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
         // grafico
-        let g = NSRect(x: 34, y: 24, width: w - 40, height: 130)
+        let g = NSRect(x: 34, y: 32, width: w - 40, height: 124)
         Theme.panel.setFill(); NSBezierPath(rect: g).fill()
         func x(_ f: Double) -> CGFloat { g.minX + CGFloat(log10(f / 30) / log10(18000.0 / 30)) * g.width }
         func y(_ db: Double) -> CGFloat { g.midY - CGFloat(max(-12, min(12, db)) / 12) * g.height / 2 }
@@ -167,7 +167,8 @@ final class ConfrontoPage: FlippedView {
         var yy = top + 34
         for row in v.rows {
             let short = row.name.replacingOccurrences(of: "Correzione del Laboratorio", with: "Correzione").components(separatedBy: " (").first ?? row.name
-            _ = t(short, NSRect(x: 0, y: yy, width: c0 - 6, height: 15), 11, Theme.text)
+            let nm = short.components(separatedBy: " «").first ?? short
+            Theme.draw(nm, at: NSPoint(x: 0, y: yy), size: 11, color: Theme.text, align: .left)
             for (i, z) in row.v.enumerated() where i < ConfrontoView.zoneNames.count {
                 Theme.draw(abs(z) < 0.25 ? "·" : String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: yy), size: 10, color: z > 1 ? Theme.amber : z < -1 ? Theme.accent : Theme.dim)
             }
@@ -394,7 +395,7 @@ final class Confronto: NSObject, NSWindowDelegate {
                 if n.parts.isEmpty {
                     adv.append(a.labMode != 0 && !a.labChain.isEmpty ? "La correzione del Laboratorio ha già dato a questo brano quello che serviva." : "Per \(n.genre) è al punto giusto: niente da migliorare di sensibile.")
                 } else {
-                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labMode == 1 ? ". La correzione ci arriva da sola al prossimo brano." : ". Con Applica lo fa Tales."))
+                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labMode == 1 ? ". La correzione lo fa da sola dopo 30 secondi." : ". Con Applica lo fa Tales."))
                 }
                 for t in n.notes { adv.append(t.prefix(1).uppercased() + t.dropFirst() + ".") }
             } else {

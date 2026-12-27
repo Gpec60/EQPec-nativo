@@ -99,7 +99,14 @@ extension AppController {
             if dA < -12 { wA = min(wA, max(0, taste(6000, 16000))); notes.append("quasi senza alti: non li invento (porterebbero su il fruscio)") }
             gA = cl(wA - al.a)
         }
-        let gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
+        var gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
+        // 0.48.9 la correzione ha gia' deciso per questo brano: sulle sue bande non si torna indietro, e non si contraddice
+        if includeLab && labDecidedHere {
+            let lg = labGains
+            if lg[0] != 0 { gB = 0; notes.removeAll { $0.hasPrefix("quasi senza strumenti gravi") } }
+            if lg[1] != 0 { gP = 0 }
+            if lg[2] != 0 { gA = 0; notes.removeAll { $0.hasPrefix("quasi senza alti") } }
+        }
         func why(_ dev: Double, _ already: Double, _ t: Double) -> String {
             if dev <= -12 { return "il brano ne ha pochissimi di suo" }   // 0.48.8 numeri enormi non dicono niente
             if dev >= 12 { return "il brano ne ha moltissimi di suo" }
@@ -113,6 +120,14 @@ extension AppController {
         if gP != 0 { parts.append(String(format: "Presenza %+.1f dB", gP) + " (" + why(dP, al.p, taste(2000, 4500)) + ")") }
         if gA != 0 { parts.append(String(format: "Alti %+.1f dB", gA) + " (" + why((dS + dA) / 2, al.a, taste(6000, 16000)) + ")") }
         return ([gB, gP, gA], parts.map { $0.replacingOccurrences(of: "-", with: "−") }, notes, genre)
+    }
+    /// 0.48.9 la correzione ha gia' scelto per il brano che suona adesso
+    var labDecidedHere: Bool { labMode != 0 && !LabMem.wait && LabMem.key == nowPlaying && !labChain.isEmpty }
+    /// 0.48.9 i tre guadagni della correzione: bassi, presenza, alti
+    var labGains: [Double] {
+        var g = [0.0, 0.0, 0.0]
+        for f in labChain { switch f.type { case "lowshelf": g[0] += f.gain; case "peaking": g[1] += f.gain; case "highshelf": g[2] += f.gain; default: break } }
+        return g
     }
     /// che cosa migliorare in questo brano: nil finche' non ha ascoltato abbastanza
     func labWant() -> (f: [Filter], words: String)? {
