@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.4"
+let appVersion = "0.48.5"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -4202,7 +4202,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let got = audio.saveSample(seconds: 20, inURL: inU, outURL: outU)
         guard got > 0 else { flash("Campione non riuscito: ascolta almeno qualche secondo e riprova"); return }
         let sec: Double = Double(got) / max(8000, audio.sampleRate)
-        var t: [String] = ["Campione di Tales \(appVersion), \(stamp)",
+        let t: [String] = ["Campione di Tales \(appVersion), \(stamp)",
                            "Brano: \(nowPlaying)",
                            String(format: "Durata: %.1f s, %.0f Hz", sec, audio.sampleRate),
                            "Entrata: il brano come lo manda il Mac (come Parmenide). Uscita: Tales verso \(audio.output?.name ?? "il DAC").",

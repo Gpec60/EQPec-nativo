@@ -83,8 +83,8 @@ extension AppController {
         let genre: String = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, sc))]
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
         let al = labAlready()
-        let tc = Gusto.curve(Gusto.load(), hp: cur.profile.name, scene: sc)
-        func taste(_ lo: Double, _ hi: Double) -> Double { tc.map { Gusto.group($0, lo, hi) } ?? 0 }
+        let tc = Taste.curve(Taste.load(), hp: cur.profile.name, scene: sc)
+        func taste(_ lo: Double, _ hi: Double) -> Double { tc.map { Taste.group($0, lo, hi) } ?? 0 }
         func cl(_ v: Double) -> Double { let x = (max(-4, min(4, v)) * 2).rounded() / 2; return abs(x) < 1 ? 0 : x }   // sotto 1 dB non si sente: niente
         let voice = sc == Advisor.voiceScene
         var gB = 0.0, gA = 0.0
