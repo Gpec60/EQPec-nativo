@@ -260,7 +260,7 @@ final class Confronto: NSObject, NSWindowDelegate {
                 let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
                 b.tag = i; b.bezelStyle = .rounded
                 b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
-                             "Ferma la correzione com'è adesso: resta applicata ma non cambia più da sola.",
+                             "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
                              "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."][i]
                 b.frame = NSRect(x: 900 - 330 + CGFloat(i) * 104, y: 780 - 150 + 16, width: 96, height: 28)
                 b.autoresizingMask = [.minXMargin, .minYMargin]

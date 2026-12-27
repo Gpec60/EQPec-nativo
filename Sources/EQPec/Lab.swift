@@ -28,7 +28,7 @@ extension AppController {
     var labStateText: String {
         switch labMode {
         case 0: return "Spenta. Premi Applica: ogni brano viene ascoltato 30 secondi e poi migliorato, a volume pari."
-        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Non cambia più da sola."
+        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Vale solo per questo brano: al prossimo si toglie."
         default:
             if LabMem.wait { return "Attiva · sto ascoltando il brano (30 secondi)…" }
             return "Attiva · " + (labChain.isEmpty ? (labWords.isEmpty ? "in attesa di un brano" : labWords) : labWords)
@@ -197,8 +197,8 @@ extension AppController {
         guard labMode == 1 else { return }
         labPush("Stop")
         d.set(2, forKey: "labMode"); LabMem.wait = false
-        labNote("Stop: la correzione resta com'è" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
-        flash("Laboratorio: correzione ferma, non cambia più da sola")
+        labNote("Stop: la correzione resta solo su questo brano" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
+        flash("Laboratorio: correzione ferma. Resta su questo brano, al prossimo si toglie")
         frontRefresh()
     }
     /// 0.48.9 un passo indietro a ogni pressione, finche' ce ne sono; alla fine come prima del primo Applica
@@ -223,6 +223,13 @@ extension AppController {
     }
     /// ogni 2 s mentre e' attiva, anche a finestra chiusa
     func labTick() {
+        // 0.48.9 dopo Stop la correzione vale solo per il brano in cui l'hai fermata: al brano dopo si toglie
+        if labMode == 2, audio.running, powered, !labRaw.isEmpty, nowPlaying != LabMem.key {
+            LabMem.key = nowPlaying
+            labSet([], "")
+            labNote("Brano nuovo dopo Stop: correzione tolta")
+            return
+        }
         guard labMode == 1, audio.running, powered else { return }
         let key: String = nowPlaying
         if key != LabMem.key {
