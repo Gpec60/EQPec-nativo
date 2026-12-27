@@ -14,6 +14,7 @@ final class ConfrontoView: FlippedView {
     var advice: [String] = []
     var note = ""
     var labState = "", labLog: [String] = []   // 0.48.3
+    var specIn: [(f: Double, db: Double)] = [], specOut: [(f: Double, db: Double)] = []   // 0.48.9 i due suoni veri, a volume pari
     static let zoneNames = ["Bassi", "Corpo", "Medi", "Presenza", "Attacco", "Alti", "Aria"]
     static let zoneEdges: [(Double, Double)] = [(60, 150), (150, 400), (400, 1200), (1200, 3000), (3000, 6000), (6000, 11000), (11000, 18000)]
     static let zoneCenters: [Double] = [100, 250, 700, 2000, 4000, 8000, 14000]
@@ -138,20 +139,36 @@ final class ConfrontoPage: FlippedView {
         if !v.title.isEmpty { _ = t(v.title + (v.sub.isEmpty ? "" : " · " + v.sub), NSRect(x: 300, y: 0, width: w - 440, height: 16), 11, Theme.dim) }
         if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 9), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
         // grafico
-        let g = NSRect(x: 34, y: 32, width: w - 40, height: 124)
+        let g = NSRect(x: 34, y: 32, width: w - 62, height: 124)
         Theme.panel.setFill(); NSBezierPath(rect: g).fill()
         func x(_ f: Double) -> CGFloat { g.minX + CGFloat(log10(f / 30) / log10(18000.0 / 30)) * g.width }
         func y(_ db: Double) -> CGFloat { g.midY - CGFloat(max(-12, min(12, db)) / 12) * g.height / 2 }
         Theme.line.setStroke()
-        for db in [-12.0, -6, 0, 6, 12] {
-            let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 ? 1.2 : 0.4; p.stroke()
-            Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db) - 6), size: 9, align: .left)
+        let two = v.specIn.count > 1 && v.specOut.count > 1   // 0.48.9 i due suoni veri: scala a sinistra; la differenza: scala a destra
+        for (k, db) in [-12.0, -6, 0, 6, 12].enumerated() {
+            let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 && !two ? 1.2 : 0.4; p.stroke()
+            let left = two ? (k == 4 ? "0" : String(format: "%.0f", -12.0 * Double(4 - k))) : String(format: "%+.0f", db)
+            Theme.draw(left.replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db)), size: 9, color: two ? Theme.dim : Theme.dim, align: .left)
+            if two { Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.maxX + 2, y: y(db)), size: 9, color: Theme.amber, align: .left) }
         }
         for f in [100.0, 1000, 10000] { let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = 0.4; p.stroke() }
+        // 0.48.9 i due suoni veri (grigio Parmenide, azzurro Tales a volume pari) e, sottile, la differenza (scala a destra)
+        if two {
+            func ys(_ db: Double) -> CGFloat { g.minY + CGFloat(min(1, max(0, -db / 48))) * g.height }   // 0 in alto, −48 dB in basso
+            for (spec, col, lw) in [(v.specIn, Theme.dim, CGFloat(2.4)), (v.specOut, Theme.accent, CGFloat(1.8))] {
+                let p = NSBezierPath()
+                for (i, c) in spec.enumerated() { let pt = NSPoint(x: x(c.f), y: ys(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
+                col.setStroke(); p.lineWidth = lw; p.stroke()
+            }
+        }
         if v.curve.count > 1 {
             let p = NSBezierPath()
             for (i, c) in v.curve.enumerated() { let pt = NSPoint(x: x(c.f), y: y(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
-            Theme.accent.setStroke(); p.lineWidth = 2; p.stroke()
+            (two ? Theme.amber : Theme.accent).setStroke(); p.lineWidth = two ? 1.2 : 2; p.stroke()
+        }
+        if two {
+            Theme.draw("grigio: Parmenide · azzurro: Tales a volume pari (dB, scala a sinistra)", at: NSPoint(x: g.minX + 6, y: g.maxY - 10), size: 10, color: Theme.dim, align: .left)
+            Theme.draw("arancio: differenza (scala a destra)", at: NSPoint(x: g.maxX - 6, y: g.maxY - 10), size: 10, color: Theme.amber, align: .right)
         }
         if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 8), size: 13, color: Theme.text) }
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
@@ -306,8 +323,8 @@ final class Confronto: NSObject, NSWindowDelegate {
         view.sub = r.ready ? "Genere: \(r.scene)" + (r.why.isEmpty ? "" : " · " + r.why) : "Genere: sto ascoltando…"
         let song: String = a.nowPlaying
         if song != key { key = song; pIn = []; pOut = [] }   // brano nuovo: si riparte
-        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
-        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
+        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; view.specIn = []; view.specOut = []; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
+        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; view.specIn = []; view.specOut = []; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
         view.note = ""
         let st = a.audio.recentStereo(Self.n)
         let pi = power(st.inL, st.inR), po = power(st.outL, st.outR)
@@ -331,6 +348,10 @@ final class Confronto: NSObject, NSWindowDelegate {
         var cv: [(f: Double, db: Double)] = []
         for (i, c) in Self.centers.enumerated() where pIn[i] > tin * 1e-7 { cv.append((c, 10 * log10(max(1e-30, pOut[i]) / max(1e-30, pIn[i])) - vol)) }
         view.curve = cv
+        // 0.48.9 i due spettri, in terzi d'ottava, rispetto al punto piu' forte dell'originale; Tales a volume pari
+        let top = 10 * log10(max(1e-30, pIn.max() ?? 1e-30))
+        view.specIn = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pIn[$0.offset])) - top) }
+        view.specOut = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pOut[$0.offset])) - vol - top) }
         var zs: [Double] = []
         for e in ConfrontoView.zoneEdges {
             var si = 0.0, so = 0.0
