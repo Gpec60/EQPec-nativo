@@ -4512,10 +4512,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                             "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
                             "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
                             "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."]
-            var bx: CGFloat = 398
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(118)), ("A tutti i brani", 3, CGFloat(108)), ("Stop", 1, CGFloat(60)), ("Annulla", 2, CGFloat(78))].enumerated() {
+            var bx: CGFloat = 392
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(136)), ("A tutti i brani", 3, CGFloat(120)), ("Stop", 1, CGFloat(50)), ("Annulla", 2, CGFloat(64))].enumerated() {
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
-                b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
+                b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]; b.font = Theme.font(12, .regular)   // 0.48.9 «Applica al brano» intero
                 b.frame = NSRect(x: bx, y: 446, width: wd, height: 28); vivoPanel.addSubview(b); bx += wd + 2
             }
             let full = NSButton(title: "Finestra…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded
