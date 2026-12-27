@@ -751,6 +751,7 @@ final class FrontPanel: FlippedView {
     let kPlay = PlayKey(.play, tip: "Play e pausa"), kNext = PlayKey(.next, tip: "Brano successivo")
     var version = ""
     let volSlider = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil), volName = label("VOLUME", 10, Theme.dim), volText = label("", 11, Theme.ink)   // 0.48.3
+    let labName = label("", 10, Theme.dim), labText = label("", 11, Theme.ink)   // 0.48.3 a destra, simmetrico al Volume: cosa fa il Laboratorio
     private var back: NSImage?
     private let mL = NSRect(x: 60, y: 108, width: 482, height: 212), mR = NSRect(x: 558, y: 108, width: 482, height: 212), cv = NSRect(x: 60, y: 338, width: 980, height: 96)
 
@@ -768,6 +769,10 @@ final class FrontPanel: FlippedView {
         volSlider.controlSize = .small; volSlider.isContinuous = true
         put(volSlider, 132, 441, 230, 20)
         put(volText, 368, 444, 50, 14)
+        // a specchio del Volume (66..418 ↔ 682..1034): lo stato della correzione del Laboratorio; clic = apre la finestra
+        labName.attributedStringValue = NSAttributedString(string: "LABORATORIO", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Front.ivory])
+        labName.alignment = .right; put(labName, 934, 444, 100, 14)
+        labText.alignment = .right; labText.lineBreakMode = .byTruncatingTail; put(labText, 682, 444, 248, 14)
         outText.right = true; outText.bigColor = Front.amber
         outText.smallColor = Front.amber; put(outText, 304, 528, 140, 44); put(genre, 656, 528, 108, 44)
         diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
@@ -810,6 +815,10 @@ extension AppController {
         f.frame = NSRect(x: 0, y: 0, width: W, height: H)
         f.build()
         f.volSlider.target = self; f.volSlider.action = #selector(volumeMoved2(_:))   // 0.48.3
+        for v in [f.labName, f.labText] {
+            v.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(confrontoOpen)))
+            v.toolTip = "Correzione del Laboratorio: clic per aprire Tales contro Parmenide"
+        }
         f.kDisc.onClick = { [weak self] in self?.musicAlbumStart() }
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
         f.line.onClick = { [weak self] in if let s = self { s.outputMenu(from: s.frontPanel.line) } }   // 0.43.2

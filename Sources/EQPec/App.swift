@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.3"
+let appVersion = "0.48.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3922,6 +3922,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 + dropText()   // 0.42.1
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
                 + labStatusShort   // 0.48.3
+            let lt: String = labMode == 0 ? "spento · clic per aprire" : String(labStatusShort.dropFirst(" · Laboratorio: ".count))
+            if frontPanel.labText.stringValue != lt { frontPanel.labText.stringValue = lt; frontPanel.labText.textColor = labMode == 0 ? Theme.dim : Front.amber }
             if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
         }
         _ = outPk
