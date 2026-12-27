@@ -258,10 +258,11 @@ final class Confronto: NSObject, NSWindowDelegate {
             p.contentView = view
             let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
                             "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
-                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
-                            "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."]
-            var bx: CGFloat = 900 - 390
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Stop", 1, CGFloat(60)), ("Annulla", 2, CGFloat(70))].enumerated() {
+                            "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
+                            "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
+                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola."]
+            var bx: CGFloat = 900 - 464
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(60)), ("Annulla", 2, CGFloat(70)), ("Stop", 1, CGFloat(56))].enumerated() {
                 let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
                 b.frame = NSRect(x: bx, y: 780 - 150 + 16, width: wd, height: 28); bx += wd + 4
@@ -457,6 +458,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         case 0: a.labApply(all: false); startLab()
         case 3: a.labApply(all: true); startLab()
         case 1: a.labStop()
+        case 4: a.labSkip()
         default: a.labUndo()   // 0.48.9 il giro resta: Annulla puo' riportare a una correzione attiva
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)

@@ -4510,10 +4510,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             // 0.48.9 due Applica: solo il brano in ascolto, oppure tutti i brani da qui in poi
             let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
                             "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
-                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola.",
-                            "Un passo indietro a ogni pressione (correzione di un brano, Stop, Applica), fino a com'era prima del primo Applica."]
+                            "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
+                            "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
+                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola."]
             var bx: CGFloat = 392
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(136)), ("A tutti i brani", 3, CGFloat(120)), ("Stop", 1, CGFloat(50)), ("Annulla", 2, CGFloat(64))].enumerated() {
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(134)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(52)), ("Annulla", 2, CGFloat(64)), ("Stop", 1, CGFloat(60))].enumerated() {
+                if tag == 1 { bx = 106 }   // Stop a sinistra, accanto a Finestra
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]; b.font = Theme.font(12, .regular)   // 0.48.9 «Applica al brano» intero
                 b.frame = NSRect(x: bx, y: 446, width: wd, height: 28); vivoPanel.addSubview(b); bx += wd + 2

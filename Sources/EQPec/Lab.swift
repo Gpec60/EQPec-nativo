@@ -12,7 +12,7 @@ enum LabMem {
     static var wait = false
     static var log: [String] = []
     /// 0.48.9 i passi fatti, per Annulla che torna indietro uno alla volta
-    struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave? }
+    struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave?; var damp: [Double]? = nil; var wait = false }
     static var hist: [Step] = []
 }
 
@@ -104,14 +104,15 @@ extension AppController {
         // e dove il disco ne ha troppo non alza. Taglia solo se e' il disco ad averne troppo, alza solo se gli manca.
         func side(_ p: Double, _ v: Double) -> Double { p > 0 ? max(0, v) : p < 0 ? min(0, v) : max(0, v) }
         if !voice {
-            gB = cl(side(push(dB), push(dB) + taste(40, 160) - al.b))
-            gA = cl(side(push(dT), push(dT) + taste(6000, 16000) - al.a))
+            let dm = labDamp   // 0.48.9 quanto hai saltato per zona: meno correzione dove dici spesso di no
+            gB = cl(side(push(dB), push(dB) + taste(40, 160) - al.b) * dm[0])
+            gA = cl(side(push(dT), push(dT) + taste(6000, 16000) - al.a) * dm[2])
             if dB < -8 { notes.append("pochi gravi di suo: carattere del disco, non li alzo") }
             if dB > 8 { notes.append("molti gravi di suo: carattere del disco") }
             if dT < -8 { notes.append("alti scuri di suo: carattere del disco, non li alzo") }
             if dT > 8 { notes.append("alti chiari di suo: carattere del disco") }
         }
-        var gP = cl(side(push(dP), push(dP) + taste(2000, 4500) - al.p))
+        var gP = cl(side(push(dP), push(dP) + taste(2000, 4500) - al.p) * labDamp[1])
         // 0.48.9 la correzione ha gia' deciso per questo brano: sulle sue bande non si torna indietro, e non si contraddice
         if includeLab && labDecidedHere {
             let lg = labGains
@@ -133,6 +134,11 @@ extension AppController {
     /// 0.48.9 la correzione ha gia' scelto per il brano che suona adesso
     var labDecidedHere: Bool { labMode != 0 && !LabMem.wait && LabMem.key == nowPlaying && !labChain.isEmpty }
     /// 0.48.9 i tre guadagni della correzione: bassi, presenza, alti
+    /// 0.48.9 per bassi, presenza, alti: 1 = normale; ogni Salta su quella zona la riduce di un quarto (non sotto 0,25)
+    var labDamp: [Double] {
+        let v = d.array(forKey: "labDamp") as? [Double] ?? []
+        return v.count == 3 ? v.map { max(0.25, min(1, $0)) } : [1, 1, 1]
+    }
     var labGains: [Double] {
         var g = [0.0, 0.0, 0.0]
         for f in labChain { switch f.type { case "lowshelf": g[0] += f.gain; case "peaking": g[1] += f.gain; case "highshelf": g[2] += f.gain; default: break } }
@@ -208,6 +214,27 @@ extension AppController {
         flash("Laboratorio: correzione ferma. Resta su questo brano, al prossimo si toglie")
         frontRefresh()
     }
+    /// 0.48.9 Salta: questo suggerimento no. Il brano resta com'era senza correzione (anche se non era ancora decisa),
+    /// non se la riprende, e con «A tutti i brani» si va avanti col prossimo. Dove dici di no, la correzione impara a fare meno.
+    func labSkip() {
+        guard labActive || labMode == 2 else { flash("Laboratorio: niente da saltare"); return }
+        let key = nowPlaying
+        let g = labGains
+        var st = LabMem.Step(mode: labMode, f: labRaw, words: labWords, what: "Salta", key: key.isEmpty ? nil : key, prev: key.isEmpty ? nil : labStored(key))
+        st.damp = labDamp; st.wait = LabMem.wait
+        LabMem.hist.append(st)
+        if g.contains(where: { $0 != 0 }) {
+            var dm = labDamp
+            for i in 0..<3 where g[i] != 0 { dm[i] = max(0.25, dm[i] * 0.75) }
+            d.set(dm, forKey: "labDamp")
+        }
+        labSet([], "")
+        if !key.isEmpty { labRemember(key, LabSave(f: [], words: "saltata da te")) }
+        LabMem.key = key; LabMem.wait = false
+        let what = g.contains(where: { $0 != 0 }) ? "saltata" : (st.wait ? "non la faccio su questo brano" : "niente da saltare, ma ne tengo conto")
+        let msg = "Salta: " + what + (labMode == 3 ? " · continuo con il prossimo brano" : "")
+        labNote(msg); diaryEvent("Correzione del Laboratorio: " + msg, who: "Tu"); flash("Laboratorio: " + msg)
+    }
     /// 0.48.9 un passo indietro a ogni pressione, finche' ce ne sono; alla fine come prima del primo Applica
     func labUndo() {
         guard let s = LabMem.hist.popLast() else {
@@ -218,9 +245,11 @@ extension AppController {
             return
         }
         if let k = s.key { labForget(k, s.prev) }   // il brano non si riprende la correzione tolta
+        if let dm = s.damp { d.set(dm, forKey: "labDamp") }   // Salta annullato: anche il «no» imparato torna com'era
         d.set(s.mode, forKey: "labMode")
         labSet(s.f, s.words)
-        LabMem.key = nowPlaying; LabMem.wait = false   // su questo brano non decide di nuovo da sola
+        LabMem.key = nowPlaying; LabMem.wait = s.wait   // su questo brano non decide di nuovo da sola (tranne un Salta fatto mentre ascoltava)
+        if s.wait { LabMem.keyAt = .distantPast }
         if s.mode == 0 { LabMem.key = "\u{1}" }
         let left = LabMem.hist.count
         let msg = "Annulla: tolto «\(s.what)»" + (left > 0 ? " · ancora \(left) passi indietro" : " · tornato come prima di Applica")
