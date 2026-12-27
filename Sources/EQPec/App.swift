@@ -498,7 +498,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         signalSource = sig
         restoreAutoState()
         cleanOnce()   // 0.41.0
-        Confronto.shared.resume(self)   // 0.48.3 la correzione del Laboratorio continua dopo un riavvio
+        Confronto.shared.resume(self)   // 0.48.9 all'avvio la correzione del Laboratorio parte spenta
         dspOrphans()  // 0.47.3
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.fastTick() }

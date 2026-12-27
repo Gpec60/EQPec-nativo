@@ -441,7 +441,9 @@ final class Confronto: NSObject, NSWindowDelegate {
     private var labTimer: Timer?
     func resume(_ a: AppController) {
         app = a
-        if a.labMode != 0 { startLab() }
+        // 0.48.9 a ogni avvio la correzione parte spenta: si accende solo quando premi Applica (le scelte per brano restano salvate)
+        if a.labMode != 0 { a.d.set(0, forKey: "labMode"); a.d.removeObject(forKey: "labFilters"); a.d.set("", forKey: "labWords"); a.applySetup() }
+        startLab()
     }
     private func startLab() {
         labTimer?.invalidate()

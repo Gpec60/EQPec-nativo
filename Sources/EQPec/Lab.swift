@@ -99,15 +99,18 @@ extension AppController {
         let voice = sc == Advisor.voiceScene
         var gB = 0.0, gA = 0.0
         var notes: [String] = []
+        // 0.48.9 non si combatte con gli altri: dove il disco va bene non taglia quello che Consigliere, bande o profilo aggiungono,
+        // e dove il disco ne ha troppo non alza. Taglia solo se e' il disco ad averne troppo, alza solo se gli manca.
+        func side(_ p: Double, _ v: Double) -> Double { p > 0 ? max(0, v) : p < 0 ? min(0, v) : max(0, v) }
         if !voice {
-            gB = cl(push(dB) + taste(40, 160) - al.b)
-            gA = cl(push(dT) + taste(6000, 16000) - al.a)
+            gB = cl(side(push(dB), push(dB) + taste(40, 160) - al.b))
+            gA = cl(side(push(dT), push(dT) + taste(6000, 16000) - al.a))
             if dB < -8 { notes.append("pochi gravi di suo: carattere del disco, non li alzo") }
             if dB > 8 { notes.append("molti gravi di suo: carattere del disco") }
             if dT < -8 { notes.append("alti scuri di suo: carattere del disco, non li alzo") }
             if dT > 8 { notes.append("alti chiari di suo: carattere del disco") }
         }
-        var gP = cl(push(dP) + taste(2000, 4500) - al.p)
+        var gP = cl(side(push(dP), push(dP) + taste(2000, 4500) - al.p))
         // 0.48.9 la correzione ha gia' deciso per questo brano: sulle sue bande non si torna indietro, e non si contraddice
         if includeLab && labDecidedHere {
             let lg = labGains
@@ -116,7 +119,7 @@ extension AppController {
             if lg[2] != 0 { gA = 0; notes.removeAll { $0.hasPrefix("alti scuri") } }
         }
         func why(_ dev: Double, _ already: Double, _ t: Double) -> String {   // 0.48.9 corto: non deve finire troncato
-            if abs(dev) > 2 && abs(dev) <= 8 { return dev < 0 ? "meno del tipico" : "più del tipico" }
+            if abs(dev) > 2 && abs(dev) <= 8 { return dev < 0 ? "il disco ne ha meno del tipico" : "il disco ne ha più del tipico" }
             if abs(already) >= 1.5 { return "per la catena" }
             return abs(t) >= 0.5 ? "tuo gusto" : "equilibrio"
         }
@@ -172,7 +175,7 @@ extension AppController {
         applySetup(); refreshCurve(); saveState(); frontRefresh()
     }
     private func labStored(_ key: String) -> LabSave? {
-        if d.integer(forKey: "labStoreVer") != 2 { d.removeObject(forKey: "labStore"); d.set(2, forKey: "labStoreVer") }   // 0.48.9 formula nuova: le scelte vecchie (fino a 4 dB) si rifanno
+        if d.integer(forKey: "labStoreVer") != 3 { d.removeObject(forKey: "labStore"); d.set(3, forKey: "labStoreVer") }   // 0.48.9 formula nuova: le scelte vecchie (fino a 4 dB) si rifanno
         guard let m = d.dictionary(forKey: "labStore") as? [String: Data], let x = m[key] else { return nil }
         return try? JSONDecoder().decode(LabSave.self, from: x)
     }
