@@ -116,7 +116,8 @@ extension AppController {
     }
     /// che cosa migliorare in questo brano: nil finche' non ha ascoltato abbastanza
     func labWant() -> (f: [Filter], words: String)? {
-        guard advisor.heard >= 30, Date().timeIntervalSince(LabMem.keyAt) >= 30,   // 0.48.9 dopo il Consigliere (20 s): decide per ultimo, una volta sola let n = labNeed(includeLab: false) else { return nil }
+        // 0.48.9 dopo il Consigliere (20 s): decide per ultimo, una volta sola
+        guard advisor.heard >= 30, Date().timeIntervalSince(LabMem.keyAt) >= 30, let n = labNeed(includeLab: false) else { return nil }
         var f: [Filter] = []
         if n.g[0] != 0 { f.append(Filter(type: "lowshelf", freq: 110, gain: n.g[0], q: 0.7)) }
         if n.g[1] != 0 { f.append(Filter(type: "peaking", freq: 2800, gain: n.g[1], q: 0.9)) }
