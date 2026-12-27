@@ -85,43 +85,45 @@ extension AppController {
         guard r.ready else { return nil }
         let sc = supScene >= 0 ? supScene : (Advisor.sceneNames.firstIndex(of: r.scene) ?? 0)
         let genre: String = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, sc))]
-        guard sc != 0 else { return ([0, 0, 0], [], ["genere non riconosciuto (video, audio misto…): non ho un tipico con cui confrontare, quindi non cambio niente"], genre) }   // 0.48.8
-        let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
+        guard sc != 0 else { return ([0, 0, 0], [], ["genere non riconosciuto (video, audio misto): non cambio niente"], genre) }   // 0.48.8
+        // 0.48.9 il tipico del Consigliere e' piu' brillante dei dischi veri: misurati sui tuoi campioni (stesso metodo),
+        // gli alti reali stanno ~10 dB sotto, presenza e bassi ~4 dB sotto. Il Laboratorio ne tiene conto.
+        let dB = (r.dev["bass"] ?? 0) + 4, dP = (r.dev["pres"] ?? 0) + 4
+        let dT = ((r.dev["sib"] ?? 0) + (r.dev["air"] ?? 0)) / 2 + 9
         let al = labAlready(includeLab: includeLab)
         let tc = Taste.curve(Taste.load(), hp: cur.profile.name, scene: sc)
         func taste(_ lo: Double, _ hi: Double) -> Double { tc.map { Taste.group($0, lo, hi) } ?? 0 }
-        func cl(_ v: Double) -> Double { let x = (max(-4, min(4, v)) * 2).rounded() / 2; return abs(x) < 1 ? 0 : x }   // sotto 1 dB non si sente: niente
+        func cl(_ v: Double) -> Double { let x = (max(-3, min(3, v)) * 2).rounded() / 2; return abs(x) < 1 ? 0 : x }   // al massimo 3 dB; sotto 1 dB non si sente
+        // fuori dalla zona morta di 2 dB, meta' della differenza; oltre 8 dB e' il carattere del disco: non si insegue
+        func push(_ dev: Double) -> Double { abs(dev) > 8 || abs(dev) <= 2 ? 0 : -0.5 * (dev - (dev > 0 ? 2 : -2)) }
         let voice = sc == Advisor.voiceScene
         var gB = 0.0, gA = 0.0
         var notes: [String] = []
         if !voice {
-            var wB = -0.7 * dB + taste(40, 160)
-            if dB < -12 { wB = min(wB, max(0, taste(40, 160))); notes.append("quasi senza strumenti gravi: i bassi non li invento") }
-            gB = cl(wB - al.b)
-            var wA = -0.7 * (dS + dA) / 2 + taste(6000, 16000)
-            if dA < -12 { wA = min(wA, max(0, taste(6000, 16000))); notes.append("quasi senza alti: non li invento (porterebbero su il fruscio)") }
-            gA = cl(wA - al.a)
+            gB = cl(push(dB) + taste(40, 160) - al.b)
+            gA = cl(push(dT) + taste(6000, 16000) - al.a)
+            if dB < -8 { notes.append("pochi gravi di suo: carattere del disco, non li alzo") }
+            if dB > 8 { notes.append("molti gravi di suo: carattere del disco") }
+            if dT < -8 { notes.append("alti scuri di suo: carattere del disco, non li alzo") }
+            if dT > 8 { notes.append("alti chiari di suo: carattere del disco") }
         }
-        var gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
+        var gP = cl(push(dP) + taste(2000, 4500) - al.p)
         // 0.48.9 la correzione ha gia' deciso per questo brano: sulle sue bande non si torna indietro, e non si contraddice
         if includeLab && labDecidedHere {
             let lg = labGains
-            if lg[0] != 0 { gB = 0; notes.removeAll { $0.hasPrefix("quasi senza strumenti gravi") } }
+            if lg[0] != 0 { gB = 0; notes.removeAll { $0.hasPrefix("pochi gravi") } }
             if lg[1] != 0 { gP = 0 }
-            if lg[2] != 0 { gA = 0; notes.removeAll { $0.hasPrefix("quasi senza alti") } }
+            if lg[2] != 0 { gA = 0; notes.removeAll { $0.hasPrefix("alti scuri") } }
         }
-        func why(_ dev: Double, _ already: Double, _ t: Double) -> String {
-            if dev <= -12 { return "il brano ne ha pochissimi di suo" }   // 0.48.8 numeri enormi non dicono niente
-            if dev >= 12 { return "il brano ne ha moltissimi di suo" }
-            if dev <= -2 { return String(format: "il brano ne ha %.0f dB meno del tipico per %@", -dev, genre) }
-            if dev >= 2 { return String(format: "il brano ne ha %.0f dB più del tipico per %@", dev, genre) }
-            if abs(already) >= 1.5 { return String(format: "la catena li cambia già di %+.1f dB", already).replacingOccurrences(of: "-", with: "−") }
-            return abs(t) >= 0.5 ? "il tuo gusto" : "equilibrio"
+        func why(_ dev: Double, _ already: Double, _ t: Double) -> String {   // 0.48.9 corto: non deve finire troncato
+            if abs(dev) > 2 && abs(dev) <= 8 { return dev < 0 ? "meno del tipico" : "più del tipico" }
+            if abs(already) >= 1.5 { return "per la catena" }
+            return abs(t) >= 0.5 ? "tuo gusto" : "equilibrio"
         }
         var parts: [String] = []
         if gB != 0 { parts.append(String(format: "Bassi %+.1f dB", gB) + " (" + why(dB, al.b, taste(40, 160)) + ")") }
         if gP != 0 { parts.append(String(format: "Presenza %+.1f dB", gP) + " (" + why(dP, al.p, taste(2000, 4500)) + ")") }
-        if gA != 0 { parts.append(String(format: "Alti %+.1f dB", gA) + " (" + why((dS + dA) / 2, al.a, taste(6000, 16000)) + ")") }
+        if gA != 0 { parts.append(String(format: "Alti %+.1f dB", gA) + " (" + why(dT, al.a, taste(6000, 16000)) + ")") }
         return ([gB, gP, gA], parts.map { $0.replacingOccurrences(of: "-", with: "−") }, notes, genre)
     }
     /// 0.48.9 la correzione ha gia' scelto per il brano che suona adesso
@@ -140,8 +142,9 @@ extension AppController {
         if n.g[0] != 0 { f.append(Filter(type: "lowshelf", freq: 110, gain: n.g[0], q: 0.7)) }
         if n.g[1] != 0 { f.append(Filter(type: "peaking", freq: 2800, gain: n.g[1], q: 0.9)) }
         if n.g[2] != 0 { f.append(Filter(type: "highshelf", freq: 8000, gain: n.g[2], q: 0.7)) }
-        var words: String = n.parts.isEmpty ? "per questo brano (\(n.genre)) niente da migliorare di sensibile: è già equilibrato con quello che fa la catena" : n.parts.joined(separator: " · ")
-        if !n.notes.isEmpty { words += " · " + n.notes.joined(separator: ", ") }
+        // 0.48.9 corto: si legge intero nello stato; le note sul carattere del disco vanno nel registro
+        let words: String = n.parts.isEmpty ? "niente da cambiare (\(n.genre))" : n.parts.joined(separator: " · ")
+        for t in n.notes { labNote(t) }
         return (f, words)
     }
 
@@ -169,6 +172,7 @@ extension AppController {
         applySetup(); refreshCurve(); saveState(); frontRefresh()
     }
     private func labStored(_ key: String) -> LabSave? {
+        if d.integer(forKey: "labStoreVer") != 2 { d.removeObject(forKey: "labStore"); d.set(2, forKey: "labStoreVer") }   // 0.48.9 formula nuova: le scelte vecchie (fino a 4 dB) si rifanno
         guard let m = d.dictionary(forKey: "labStore") as? [String: Data], let x = m[key] else { return nil }
         return try? JSONDecoder().decode(LabSave.self, from: x)
     }

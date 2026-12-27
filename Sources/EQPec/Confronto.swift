@@ -406,7 +406,6 @@ final class Confronto: NSObject, NSWindowDelegate {
             if hi > 6 { adv.append(String(format: "Attento: gli alti sono +%.1f dB sopra l'originale, alla lunga stancano.", hi) + who(z[5] >= z[6] ? 5 : 6, true)) }
             if pres > 6 { adv.append(String(format: "Attento: la presenza è +%.1f dB sopra l'originale, può diventare dura.", pres) + who(z[3] >= z[4] ? 3 : 4, true)) }
             if z[0] > 7 { adv.append(String(format: "Attento: i bassi sono +%.1f dB sopra l'originale.", z[0]) + who(0, true)) }
-            if r.ready, (r.dev["air"] ?? 0) < -8 { adv.append(String(format: "Il disco ha alti scuri di suo (%.0f dB sotto il tipico per %@): è come è stato registrato.", r.dev["air"] ?? 0, genre).replacingOccurrences(of: "-", with: "−")) }
             let room = names.contains("Ambiente") || names.contains("Riverbero")
             if room && [1, 2, 3, 4, 5].contains(sc) { adv.append("Ambiente o Riverbero su \(genre): di solito la sala c'è già nel mix, si può togliere.") }
         } else {
