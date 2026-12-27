@@ -472,9 +472,9 @@ enum Antichi {
     }
     /// pagine dentro i tasti
     static let pages: [String: String] = ["Bande": "Ipazia", "Filtri": "Socrate", "Distorsione": "Pirrone", "Prima/dopo": "Protagora",
-        "DSP": "Pirro", "Cuffia": "Alcmeone", "Casse": "Annibale", "Solo bande": "Leonida", "Pultec": "Alessandro", "Audio Mac": "Temistocle"]
+        "DSP": "Pirro", "Cuffia": "Alcmeone", "Dal vivo": "Eraclito", "Casse": "Annibale", "Solo bande": "Leonida", "Pultec": "Alessandro", "Audio Mac": "Temistocle"]
     static let pageTips: [String: String] = ["Bande": "Ipazia, Alessandria: studiò le curve.", "Filtri": "Socrate, Atene: fa domande, poi corregge.", "Distorsione": "Pirrone, Elide: dubita di tutto.",
-        "Prima/dopo": "Protagora, Abdera: su ogni cosa due discorsi opposti.", "DSP": "Pirro, re dell'Epiro: vince, ma a caro prezzo. Da usare poco.", "Cuffia": "Alcmeone, Crotone: medico, studiò i sensi.",
+        "Prima/dopo": "Protagora, Abdera: su ogni cosa due discorsi opposti.", "DSP": "Pirro, re dell'Epiro: vince, ma a caro prezzo. Da usare poco.", "Cuffia": "Alcmeone, Crotone: medico, studiò i sensi.", "Dal vivo": "Eraclito, Efeso: tutto scorre, si misura mentre suona.",
         "Casse": "Annibale, Cartagine: fece passare gli elefanti sulle Alpi.", "Solo bande": "Leonida, Sparta: pochi contro tutti.", "Pultec": "Alessandro, Macedonia: taglia il nodo e conquista.",
         "Audio Mac": "Temistocle, Atene: fece costruire il porto."]
     static func page(_ p: String) -> String { on ? (pages[p].map { $0 + " · " + p } ?? p) : p }

@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.8"
+let appVersion = "0.48.9"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -235,6 +235,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var scr = ScreenData(), scrTrack = "\u{1}", scrDistAt = Date.distantPast, scrHarmKey = ""   // 0.25.0 schermi
     var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0, scrFast = 0, scrLim = 0.0, scrSilent = 0   // scrSilent: mezzi secondi di silenzio in ingresso
     var posClock = 0.0, posAt = Date.distantPast   // 0.25.0 il tempo del brano scorre da solo fra una lettura e l'altra
+    let vivoPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.48.9 pagina Dal vivo
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
     var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
     let colorPanel = ColorPanel(frame: NSRect(x: 0, y: 0, width: 768, height: 480))
@@ -2402,7 +2403,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var seen = [Double](repeating: 0, count: 31)   // 0.35.3 puntini grigi sui cursori
         if !cfp.isEmpty { eqc_response(paramProbe, Presets.bandFreqs, &seen, 31) }
         sliders.phones = cfp.isEmpty ? [] : seen
-        if !tirFront.isEmpty || !dioFilters.isEmpty {   // 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
+        if !tirFront.isEmpty || !dioFilters.isEmpty || !labChain.isEmpty {   // 0.48.9 anche la correzione del Laboratorio · 0.36.3 anche nella sonda, dopo i puntini: il Consigliere non deve toglierlo credendolo un difetto del disco
             cfp = (loud + dioFilters + tirFront + labChain + filters).prefix(Int(EQC_MAX_PARAM)).map { $0.c }
             eqc_set_param(paramProbe, &cfp, Int32(cfp.count), 0)
         }
@@ -2760,7 +2761,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func showTab(_ k: Int) {
         if k != 6 { abxDacEnd(); garaEnd(restore: true) }   // 0.34.0
         curTab = k; syncTabs(k)
-        Confronto.shared.miniShown(k == 9, self)   // 0.48.7 la misura dal vivo di Odisseo → Cuffia lavora solo quando si vede
+        Confronto.shared.miniShown(k == 13, self)   // 0.48.9 la misura dal vivo lavora solo quando la sua pagina si vede
         for v in bandViews { v.isHidden = k != 0 }
         if k == 0 {
             for v in sliderOnly { v.isHidden = bandMode != 0 }
@@ -2769,7 +2770,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
-        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 8 || k == 11; colorePage.isHidden = k != 11; dacPage.isHidden = k != 8; pultecPanel.isHidden = k != 12; colorPanel.isHidden = true; spacePanel.isHidden = k != 9; sysPanel.isHidden = k != 10
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 8 || k == 11; colorePage.isHidden = k != 11; dacPage.isHidden = k != 8; pultecPanel.isHidden = k != 12; colorPanel.isHidden = true; spacePanel.isHidden = k != 9; vivoPanel.isHidden = k != 13; sysPanel.isHidden = k != 10
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -4501,22 +4502,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 toneValues[k].frame = NSRect(x: 310, y: yy, width: 70, height: 16); spacePanel.addSubview(toneValues[k])
                 yy += 26
             }
-            // 0.48.7 a destra, la misura dal vivo con i tre tasti della correzione (il volume e' gia' di lato)
-            // 0.48.8 parte subito sotto il gruppo Spazio (colonna destra), cosi' c'e' posto per i consigli interi
-            let rightEnd: CGFloat = spacePanel.subviews.filter { $0.frame.minX >= 380 }.map { $0.frame.maxY }.max() ?? (y - 20)
-            let mx: CGFloat = 420, mw: CGFloat = 768 - mx - 2, my: CGFloat = min(y + 40, rightEnd + 16)
-            let mh: CGFloat = max(170, min(230, 480 - my - 30))
-            let m = Confronto.shared.mini; m.frame = NSRect(x: mx, y: my, width: mw, height: mh); spacePanel.addSubview(m)
-            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
-                let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
-                b.tag = i; b.bezelStyle = .rounded; b.controlSize = .small
-                b.frame = NSRect(x: mx + CGFloat(i) * 86, y: my + mh + 2, width: 82, height: 24); spacePanel.addSubview(b)
-            }
-            let full = NSButton(title: "Apri grande…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded; full.controlSize = .small
-            full.frame = NSRect(x: mx + mw - 100, y: my + mh + 2, width: 100, height: 24); spacePanel.addSubview(full)
             toneRefresh()
         }
         put(spacePanel, 32, 138, 768, 480)
+        do {   // 0.48.9 pagina tutta sua: Tales contro Parmenide dal vivo, con i tasti della correzione
+            let pg = Confronto.shared.page; pg.frame = NSRect(x: 0, y: 0, width: 768, height: 480); vivoPanel.addSubview(pg)
+            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
+                let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
+                b.tag = i; b.bezelStyle = .rounded
+                b.toolTip = ["Migliora il suono di ogni brano partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Continua anche a finestra chiusa.",
+                             "Ferma la correzione com'è adesso: resta applicata ma non cambia più da sola.",
+                             "Toglie la correzione e torna esattamente come prima."][i]
+                b.frame = NSRect(x: 400 + CGFloat(i) * 92, y: 446, width: 88, height: 28); vivoPanel.addSubview(b)
+            }
+            let full = NSButton(title: "Finestra…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded
+            full.toolTip = "La stessa misura in una finestra a parte, che puoi tenere aperta mentre giri le altre pagine."
+            full.frame = NSRect(x: 676, y: 446, width: 90, height: 28); vivoPanel.addSubview(full)
+        }
+        put(vivoPanel, 32, 138, 768, 480)
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
         colorPanel.onOpen = { [weak self] t in guard let self = self else { return }; DACPanel.shared.open(tab: t, beside: self.window) }
         dspScroll.documentView = dspPanel

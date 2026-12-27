@@ -119,6 +119,78 @@ final class ConfrontoMini: FlippedView {
     }
 }
 
+/// 0.48.9 la misura dal vivo a pagina intera in Odisseo: grafico in alto, sotto a sinistra chi aggiunge, a destra cosa servirebbe e la correzione
+final class ConfrontoPage: FlippedView {
+    weak var big: ConfrontoView?
+    private func t(_ s: String, _ r: NSRect, _ size: CGFloat, _ c: NSColor, _ w: NSFont.Weight = .regular) -> CGFloat {
+        let a = NSAttributedString(string: s, attributes: [.font: Theme.font(size, w), .foregroundColor: c])
+        let h = a.boundingRect(with: NSSize(width: r.width, height: 400), options: [.usesLineFragmentOrigin]).height
+        a.draw(with: NSRect(x: r.minX, y: r.minY, width: r.width, height: min(h + 2, r.height)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        return min(h + 2, r.height)
+    }
+    private func head(_ s: String, _ x: CGFloat, _ y: CGFloat) {
+        NSAttributedString(string: s, attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim]).draw(at: NSPoint(x: x, y: y))
+    }
+    override func draw(_ r: NSRect) {
+        guard let v = big else { return }
+        let w = bounds.width
+        head("TALES CONTRO PARMENIDE · DAL VIVO", 0, 2)
+        if !v.title.isEmpty { _ = t(v.title + (v.sub.isEmpty ? "" : " · " + v.sub), NSRect(x: 300, y: 0, width: w - 420, height: 16), 11, Theme.dim) }
+        if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 1), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
+        // grafico
+        let g = NSRect(x: 34, y: 24, width: w - 40, height: 130)
+        Theme.panel.setFill(); NSBezierPath(rect: g).fill()
+        func x(_ f: Double) -> CGFloat { g.minX + CGFloat(log10(f / 30) / log10(18000.0 / 30)) * g.width }
+        func y(_ db: Double) -> CGFloat { g.midY - CGFloat(max(-12, min(12, db)) / 12) * g.height / 2 }
+        Theme.line.setStroke()
+        for db in [-12.0, -6, 0, 6, 12] {
+            let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 ? 1.2 : 0.4; p.stroke()
+            Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db) - 6), size: 9, align: .left)
+        }
+        for f in [100.0, 1000, 10000] { let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = 0.4; p.stroke() }
+        if v.curve.count > 1 {
+            let p = NSBezierPath()
+            for (i, c) in v.curve.enumerated() { let pt = NSPoint(x: x(c.f), y: y(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
+            Theme.accent.setStroke(); p.lineWidth = 2; p.stroke()
+        }
+        if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 8), size: 13, color: Theme.text) }
+        for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
+            let cx = (x(e.0) + x(e.1)) / 2, z = v.zones[i]
+            Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 3), size: 10, color: Theme.dim)
+            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 16), size: 12, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
+        }
+        // sotto a sinistra: chi aggiunge
+        let top: CGFloat = g.maxY + 42, lw: CGFloat = 380
+        head("CHI AGGIUNGE (dB rispetto a 1 kHz)", 0, top)
+        let c0: CGFloat = 132, cw = (lw - c0) / CGFloat(ConfrontoView.zoneNames.count)
+        for (i, n) in ConfrontoView.zoneNames.enumerated() { Theme.draw(String(n.prefix(4)), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: top + 18), size: 9, color: Theme.dim) }
+        var yy = top + 34
+        for row in v.rows {
+            let short = row.name.replacingOccurrences(of: "Correzione del Laboratorio", with: "Correzione").components(separatedBy: " (").first ?? row.name
+            _ = t(short, NSRect(x: 0, y: yy, width: c0 - 6, height: 15), 11, Theme.text)
+            for (i, z) in row.v.enumerated() where i < ConfrontoView.zoneNames.count {
+                Theme.draw(abs(z) < 0.25 ? "·" : String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: yy), size: 10, color: z > 1 ? Theme.amber : z < -1 ? Theme.accent : Theme.dim)
+            }
+            yy += 17
+            if yy > bounds.height - 16 { break }
+        }
+        // sotto a destra: cosa servirebbe e la correzione
+        let rx: CGFloat = 400, rw = w - rx
+        Theme.line.setStroke(); let sep = NSBezierPath(); sep.move(to: NSPoint(x: rx - 10, y: top)); sep.line(to: NSPoint(x: rx - 10, y: bounds.height - 4)); sep.lineWidth = 0.5; sep.stroke()
+        head("COSA SERVIREBBE", rx, top)
+        var ay = top + 18
+        let labTop: CGFloat = bounds.height - 120
+        for a in v.advice {
+            guard ay < labTop - 14 else { break }
+            ay += t("•  " + a, NSRect(x: rx, y: ay, width: rw, height: labTop - 6 - ay), 11.5, Theme.text) + 5
+        }
+        head("CORREZIONE, BRANO PER BRANO", rx, labTop)
+        let on = v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma")
+        var ly = labTop + 16 + t(v.labState, NSRect(x: rx, y: labTop + 16, width: rw, height: 32), 11.5, on ? Theme.amber : Theme.dim, .medium)
+        for l in v.labLog.suffix(2) { ly += t(l, NSRect(x: rx, y: ly, width: rw, height: 14), 10, Theme.dim) }
+    }
+}
+
 final class Confronto: NSObject, NSWindowDelegate {
     static let shared = Confronto()
     /// guadagno (dB) di un filtro dei tuoi o del Consigliere alla frequenza f
@@ -139,11 +211,12 @@ final class Confronto: NSObject, NSWindowDelegate {
     private var win: NSPanel?
     private let view = ConfrontoView(frame: NSRect(x: 0, y: 0, width: 900, height: 780))
     private var timer: Timer?
-    let mini = ConfrontoMini(frame: .zero)   // 0.48.7 in Odisseo → Cuffia
+    let mini = ConfrontoMini(frame: .zero)   // 0.48.7 (non piu' usata in pagina)
+    let page = ConfrontoPage(frame: .zero)   // 0.48.9 pagina Odisseo → Dal vivo
     var miniOn = false
     /// la pagina Odisseo → Cuffia si apre o si chiude: misura anche senza la finestra grande
     func miniShown(_ on: Bool, _ a: AppController) {
-        app = a; miniOn = on; mini.big = view
+        app = a; miniOn = on; mini.big = view; page.big = view
         if on { ensureTimer(); tick() } else if !(win?.isVisible ?? false) { timer?.invalidate(); timer = nil }
     }
     private func ensureTimer() {
@@ -178,7 +251,7 @@ final class Confronto: NSObject, NSWindowDelegate {
             p.center()
             win = p
         }
-        mini.big = view
+        mini.big = view; page.big = view
         tick()
         ensureTimer()
         win?.makeKeyAndOrderFront(nil)
@@ -232,8 +305,8 @@ final class Confronto: NSObject, NSWindowDelegate {
         view.sub = r.ready ? "Genere: \(r.scene)" + (r.why.isEmpty ? "" : " · " + r.why) : "Genere: sto ascoltando…"
         let song: String = a.nowPlaying
         if song != key { key = song; pIn = []; pOut = [] }   // brano nuovo: si riparte
-        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
-        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
+        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
+        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
         view.note = ""
         let st = a.audio.recentStereo(Self.n)
         let pi = power(st.inL, st.inR), po = power(st.outL, st.outR)
@@ -250,7 +323,7 @@ final class Confronto: NSObject, NSWindowDelegate {
             if pIn.count != bi.count { pIn = bi; pOut = bo }
             else { for i in 0..<bi.count { pIn[i] += (bi[i] - pIn[i]) * 0.12; pOut[i] += (bo[i] - pOut[i]) * 0.12 } }
         }
-        guard !pIn.isEmpty else { view.note = "In attesa di musica…"; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
+        guard !pIn.isEmpty else { view.note = "In attesa di musica…"; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
         let tin = pIn.reduce(0, +), tout = pOut.reduce(0, +)
         let vol = 10 * log10(max(1e-30, tout) / max(1e-30, tin))
         view.volDb = vol
@@ -265,7 +338,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         }
         view.zones = zs
         fill(a, zs)
-        view.needsDisplay = true; mini.needsDisplay = true
+        view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true
     }
 
     /// chi aggiunge e cosa servirebbe
@@ -361,7 +434,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         default: a.labUndo(); labTimer?.invalidate(); labTimer = nil
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)
-        view.needsDisplay = true; mini.needsDisplay = true
+        view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true
     }
 }
 
