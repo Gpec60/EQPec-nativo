@@ -82,6 +82,7 @@ extension AppController {
         guard r.ready else { return nil }
         let sc = supScene >= 0 ? supScene : (Advisor.sceneNames.firstIndex(of: r.scene) ?? 0)
         let genre: String = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, sc))]
+        guard sc != 0 else { return ([0, 0, 0], [], ["genere non riconosciuto (video, audio misto…): non ho un tipico con cui confrontare, quindi non cambio niente"], genre) }   // 0.48.8
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
         let al = labAlready(includeLab: includeLab)
         let tc = Taste.curve(Taste.load(), hp: cur.profile.name, scene: sc)
@@ -100,6 +101,8 @@ extension AppController {
         }
         let gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
         func why(_ dev: Double, _ already: Double, _ t: Double) -> String {
+            if dev <= -12 { return "il brano ne ha pochissimi di suo" }   // 0.48.8 numeri enormi non dicono niente
+            if dev >= 12 { return "il brano ne ha moltissimi di suo" }
             if dev <= -2 { return String(format: "il brano ne ha %.0f dB meno del tipico per %@", -dev, genre) }
             if dev >= 2 { return String(format: "il brano ne ha %.0f dB più del tipico per %@", dev, genre) }
             if abs(already) >= 1.5 { return String(format: "la catena li cambia già di %+.1f dB", already).replacingOccurrences(of: "-", with: "−") }

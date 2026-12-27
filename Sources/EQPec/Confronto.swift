@@ -113,9 +113,9 @@ final class ConfrontoMini: FlippedView {
         }
         let first = v.advice.first ?? ""
         let s = NSAttributedString(string: first, attributes: [.font: Theme.font(11, .regular), .foregroundColor: Theme.text])
-        s.draw(with: NSRect(x: 8, y: g.maxY + 30, width: bounds.width - 16, height: 30), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        s.draw(with: NSRect(x: 8, y: g.maxY + 30, width: bounds.width - 16, height: max(30, bounds.height - g.maxY - 64)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         let l = NSAttributedString(string: "Correzione: " + v.labState, attributes: [.font: Theme.font(10, .medium), .foregroundColor: v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma") ? Theme.amber : Theme.dim])
-        l.draw(with: NSRect(x: 8, y: g.maxY + 60, width: bounds.width - 16, height: 26), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        l.draw(with: NSRect(x: 8, y: bounds.height - 30, width: bounds.width - 16, height: 28), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 

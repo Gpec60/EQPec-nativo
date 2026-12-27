@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.7"
+let appVersion = "0.48.8"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -4484,7 +4484,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             sceneSlider.target = self; sceneSlider.action = #selector(sceneSlid(_:))
             sceneSlider.frame = NSRect(x: 138, y: y - 1, width: 180, height: 20); spacePanel.addSubview(sceneSlider)
             sceneValue.frame = NSRect(x: 324, y: y, width: 40, height: 16); spacePanel.addSubview(sceneValue)
-            let h = label("stereo più largo e profondo · 0 = spenta, 1 = appena, 4 = molto", 10, Theme.dim); h.frame = NSRect(x: 76, y: y + 20, width: 400, height: 14); spacePanel.addSubview(h)
+            let h = label("stereo più largo e profondo · 0 = spenta, 1 = appena, 4 = molto", 10, Theme.dim); h.frame = NSRect(x: 76, y: y + 20, width: 330, height: 14); spacePanel.addSubview(h)
             // 0.48.3 la cuffia a orecchio: bassi, presenza e alti sopra al profilo, volume, e il Laboratorio
             var yy = y + 52
             let head = label("", 10, Theme.dim)
@@ -4502,8 +4502,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 yy += 26
             }
             // 0.48.7 a destra, la misura dal vivo con i tre tasti della correzione (il volume e' gia' di lato)
-            let mx: CGFloat = 396, mw: CGFloat = 768 - mx - 2, my: CGFloat = y + 40
-            let mh: CGFloat = max(150, min(190, 480 - my - 30))
+            // 0.48.8 parte subito sotto il gruppo Spazio (colonna destra), cosi' c'e' posto per i consigli interi
+            let rightEnd: CGFloat = spacePanel.subviews.filter { $0.frame.minX >= 380 }.map { $0.frame.maxY }.max() ?? (y - 20)
+            let mx: CGFloat = 420, mw: CGFloat = 768 - mx - 2, my: CGFloat = min(y + 40, rightEnd + 16)
+            let mh: CGFloat = max(170, min(230, 480 - my - 30))
             let m = Confronto.shared.mini; m.frame = NSRect(x: mx, y: my, width: mw, height: mh); spacePanel.addSubview(m)
             for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
