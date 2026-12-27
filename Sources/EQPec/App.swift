@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.6"
+let appVersion = "0.48.7"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2760,6 +2760,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func showTab(_ k: Int) {
         if k != 6 { abxDacEnd(); garaEnd(restore: true) }   // 0.34.0
         curTab = k; syncTabs(k)
+        Confronto.shared.miniShown(k == 9, self)   // 0.48.7 la misura dal vivo di Odisseo → Cuffia lavora solo quando si vede
         for v in bandViews { v.isHidden = k != 0 }
         if k == 0 {
             for v in sliderOnly { v.isHidden = bandMode != 0 }
@@ -4488,9 +4489,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var yy = y + 52
             let head = label("", 10, Theme.dim)
             head.attributedStringValue = NSAttributedString(string: "LA TUA CUFFIA, A ORECCHIO", attributes: [.kern: 3.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim])
-            head.frame = NSRect(x: 0, y: yy, width: 300, height: 14); spacePanel.addSubview(head)
-            hpName2.frame = NSRect(x: 300, y: yy - 2, width: 460, height: 18); hpName2.lineBreakMode = .byTruncatingTail; spacePanel.addSubview(hpName2)
-            yy += 22
+            head.frame = NSRect(x: 0, y: yy, width: 380, height: 14); spacePanel.addSubview(head)
+            hpName2.frame = NSRect(x: 0, y: yy + 16, width: 380, height: 18); hpName2.lineBreakMode = .byTruncatingTail; spacePanel.addSubview(hpName2)   // 0.48.7 sotto il titolo: a destra c'e' la misura
+            yy += 40
             let tips = ["Bassi sotto i 120 Hz", "Presenza intorno a 2,5 kHz (voci, attacco degli strumenti)", "Alti sopra i 4 kHz"]
             for k in 0..<3 {
                 let t = label(["Bassi", "Presenza", "Alti"][k], 12, Theme.ink); t.frame = NSRect(x: 0, y: yy, width: 80, height: 18); spacePanel.addSubview(t)
@@ -4500,14 +4501,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 toneValues[k].frame = NSRect(x: 310, y: yy, width: 70, height: 16); spacePanel.addSubview(toneValues[k])
                 yy += 26
             }
-            let vt = label("Volume", 12, Theme.ink); vt.frame = NSRect(x: 400, y: y + 74, width: 60, height: 18); spacePanel.addSubview(vt)
-            volSlider2.controlSize = .small; volSlider2.isContinuous = true; volSlider2.target = self; volSlider2.action = #selector(volumeMoved2(_:))
-            volSlider2.frame = NSRect(x: 464, y: y + 72, width: 200, height: 22); spacePanel.addSubview(volSlider2)
-            volLabel2.frame = NSRect(x: 670, y: y + 74, width: 50, height: 16); spacePanel.addSubview(volLabel2)
-            let b1 = NSButton(title: "Tales contro Parmenide…", target: self, action: #selector(confrontoOpen)); b1.bezelStyle = .rounded; b1.controlSize = .small
-            b1.frame = NSRect(x: 400, y: y + 104, width: 180, height: 24); spacePanel.addSubview(b1)
-            let b2 = NSButton(title: "Registra campione", target: self, action: #selector(recordSample)); b2.bezelStyle = .rounded; b2.controlSize = .small
-            b2.frame = NSRect(x: 584, y: y + 104, width: 150, height: 24); spacePanel.addSubview(b2)
+            // 0.48.7 a destra, la misura dal vivo con i tre tasti della correzione (il volume e' gia' di lato)
+            let mx: CGFloat = 396, mw: CGFloat = 768 - mx - 2, my: CGFloat = y + 40
+            let mh: CGFloat = max(150, min(190, 480 - my - 30))
+            let m = Confronto.shared.mini; m.frame = NSRect(x: mx, y: my, width: mw, height: mh); spacePanel.addSubview(m)
+            for (i, t) in ["Applica", "Stop", "Annulla"].enumerated() {
+                let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
+                b.tag = i; b.bezelStyle = .rounded; b.controlSize = .small
+                b.frame = NSRect(x: mx + CGFloat(i) * 86, y: my + mh + 2, width: 82, height: 24); spacePanel.addSubview(b)
+            }
+            let full = NSButton(title: "Apri grande…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded; full.controlSize = .small
+            full.frame = NSRect(x: mx + mw - 100, y: my + mh + 2, width: 100, height: 24); spacePanel.addSubview(full)
             toneRefresh()
         }
         put(spacePanel, 32, 138, 768, 480)

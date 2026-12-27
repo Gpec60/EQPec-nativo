@@ -46,7 +46,7 @@ extension AppController {
     }
 
     /// quanto la catena fa gia' (senza lo strato del Laboratorio) a bassi, presenza e alti, rispetto a 1 kHz
-    func labAlready() -> (b: Double, p: Double, a: Double) {
+    func labAlready(includeLab: Bool = false) -> (b: Double, p: Double, a: Double) {
         var parts: [(Double) -> Double] = []
         let c = cur
         if !c.profile.filters.isEmpty && !hpMute && !catalog.entries.contains(where: { $0.n == c.profile.name }) {   // un AutoEQ puro corregge la cuffia: non conta
@@ -63,7 +63,7 @@ extension AppController {
                 return c.gains[i]
             }
         }
-        let extra = dioFilters + tirFront
+        let extra = dioFilters + tirFront + (includeLab ? labChain : [])
         parts.append { f in extra.reduce(0.0) { $0 + $1.dbAt(f) } }
         var fr: [Double] = [1000, 100, 2000, 3000, 4000, 8000, 12000], g = [Double](repeating: 0, count: 7)
         eqc_group_response(audio.dsp, Int32(EQC_GROUP_DSP), &fr, &g, 7)
@@ -75,14 +75,15 @@ extension AppController {
         return (b, p, a)
     }
 
-    /// che cosa migliorare in questo brano: nil finche' non ha ascoltato abbastanza
-    func labWant() -> (f: [Filter], words: String)? {
+    /// 0.48.7 che cosa servirebbe a questo brano (bassi, presenza, alti in dB) rispetto al tipico del genere e ai tuoi gusti,
+    /// contando quello che la catena fa gia'. Lo usano sia la correzione (senza il suo strato) sia i consigli della finestra (con lo strato).
+    func labNeed(includeLab: Bool) -> (g: [Double], parts: [String], notes: [String], genre: String)? {
         let r = advResult
-        guard r.ready, advisor.heard >= 20, Date().timeIntervalSince(LabMem.keyAt) >= 20 else { return nil }
+        guard r.ready else { return nil }
         let sc = supScene >= 0 ? supScene : (Advisor.sceneNames.firstIndex(of: r.scene) ?? 0)
         let genre: String = Advisor.sceneNames[max(0, min(Advisor.sceneNames.count - 1, sc))]
         let dB = r.dev["bass"] ?? 0, dP = r.dev["pres"] ?? 0, dS = r.dev["sib"] ?? 0, dA = r.dev["air"] ?? 0
-        let al = labAlready()
+        let al = labAlready(includeLab: includeLab)
         let tc = Taste.curve(Taste.load(), hp: cur.profile.name, scene: sc)
         func taste(_ lo: Double, _ hi: Double) -> Double { tc.map { Taste.group($0, lo, hi) } ?? 0 }
         func cl(_ v: Double) -> Double { let x = (max(-4, min(4, v)) * 2).rounded() / 2; return abs(x) < 1 ? 0 : x }   // sotto 1 dB non si sente: niente
@@ -98,19 +99,28 @@ extension AppController {
             gA = cl(wA - al.a)
         }
         let gP = cl(-0.7 * dP + taste(2000, 4500) - al.p)
-        var f: [Filter] = [], w: [String] = []
         func why(_ dev: Double, _ already: Double, _ t: Double) -> String {
             if dev <= -2 { return String(format: "il brano ne ha %.0f dB meno del tipico per %@", -dev, genre) }
             if dev >= 2 { return String(format: "il brano ne ha %.0f dB più del tipico per %@", dev, genre) }
             if abs(already) >= 1.5 { return String(format: "la catena li cambia già di %+.1f dB", already).replacingOccurrences(of: "-", with: "−") }
             return abs(t) >= 0.5 ? "il tuo gusto" : "equilibrio"
         }
-        if gB != 0 { f.append(Filter(type: "lowshelf", freq: 110, gain: gB, q: 0.7)); w.append(String(format: "Bassi %+.1f dB", gB) + " (" + why(dB, al.b, taste(40, 160)) + ")") }
-        if gP != 0 { f.append(Filter(type: "peaking", freq: 2800, gain: gP, q: 0.9)); w.append(String(format: "Presenza %+.1f dB", gP) + " (" + why(dP, al.p, taste(2000, 4500)) + ")") }
-        if gA != 0 { f.append(Filter(type: "highshelf", freq: 8000, gain: gA, q: 0.7)); w.append(String(format: "Alti %+.1f dB", gA) + " (" + why((dS + dA) / 2, al.a, taste(6000, 16000)) + ")") }
-        var words: String = w.isEmpty ? "per questo brano (\(genre)) niente da migliorare di sensibile: è già equilibrato con quello che fa la catena" : w.joined(separator: " · ")
-        if !notes.isEmpty { words += " · " + notes.joined(separator: ", ") }
-        return (f, words.replacingOccurrences(of: "-", with: "−"))
+        var parts: [String] = []
+        if gB != 0 { parts.append(String(format: "Bassi %+.1f dB", gB) + " (" + why(dB, al.b, taste(40, 160)) + ")") }
+        if gP != 0 { parts.append(String(format: "Presenza %+.1f dB", gP) + " (" + why(dP, al.p, taste(2000, 4500)) + ")") }
+        if gA != 0 { parts.append(String(format: "Alti %+.1f dB", gA) + " (" + why((dS + dA) / 2, al.a, taste(6000, 16000)) + ")") }
+        return ([gB, gP, gA], parts.map { $0.replacingOccurrences(of: "-", with: "−") }, notes, genre)
+    }
+    /// che cosa migliorare in questo brano: nil finche' non ha ascoltato abbastanza
+    func labWant() -> (f: [Filter], words: String)? {
+        guard advisor.heard >= 20, Date().timeIntervalSince(LabMem.keyAt) >= 20, let n = labNeed(includeLab: false) else { return nil }
+        var f: [Filter] = []
+        if n.g[0] != 0 { f.append(Filter(type: "lowshelf", freq: 110, gain: n.g[0], q: 0.7)) }
+        if n.g[1] != 0 { f.append(Filter(type: "peaking", freq: 2800, gain: n.g[1], q: 0.9)) }
+        if n.g[2] != 0 { f.append(Filter(type: "highshelf", freq: 8000, gain: n.g[2], q: 0.7)) }
+        var words: String = n.parts.isEmpty ? "per questo brano (\(n.genre)) niente da migliorare di sensibile: è già equilibrato con quello che fa la catena" : n.parts.joined(separator: " · ")
+        if !n.notes.isEmpty { words += " · " + n.notes.joined(separator: ", ") }
+        return (f, words)
     }
 
     private func labSet(_ f: [Filter], _ words: String) {

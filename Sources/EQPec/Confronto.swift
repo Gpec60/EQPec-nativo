@@ -87,6 +87,38 @@ final class ConfrontoView: FlippedView {
     }
 }
 
+/// 0.48.7 la stessa misura dal vivo, in piccolo, nella pagina Odisseo → Cuffia: grafico, numeri, consiglio e correzione
+final class ConfrontoMini: FlippedView {
+    weak var big: ConfrontoView?
+    override func draw(_ r: NSRect) {
+        Theme.panel.setFill(); bounds.fill()
+        guard let v = big else { return }
+        Theme.draw("TALES CONTRO PARMENIDE · DAL VIVO", at: NSPoint(x: 8, y: 6), size: 10, color: Theme.dim, align: .left)
+        if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: bounds.width - 8, y: 6), size: 10, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
+        let g = NSRect(x: 30, y: 24, width: bounds.width - 40, height: 70)
+        func x(_ f: Double) -> CGFloat { g.minX + CGFloat(log10(f / 30) / log10(18000.0 / 30)) * g.width }
+        func y(_ db: Double) -> CGFloat { g.midY - CGFloat(max(-12, min(12, db)) / 12) * g.height / 2 }
+        Theme.line.setStroke()
+        for db in [-6.0, 0, 6] { let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 ? 1 : 0.4; p.stroke()
+            Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 24, y: y(db) - 6), size: 9, align: .left) }
+        if v.curve.count > 1 {
+            let p = NSBezierPath()
+            for (i, c) in v.curve.enumerated() { let pt = NSPoint(x: x(c.f), y: y(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
+            Theme.accent.setStroke(); p.lineWidth = 1.6; p.stroke()
+        } else if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 7), size: 11, color: Theme.text) }
+        for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
+            let cx = (x(e.0) + x(e.1)) / 2, z = v.zones[i]
+            Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 2), size: 9)
+            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 13), size: 10, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
+        }
+        let first = v.advice.first ?? ""
+        let s = NSAttributedString(string: first, attributes: [.font: Theme.font(11, .regular), .foregroundColor: Theme.text])
+        s.draw(with: NSRect(x: 8, y: g.maxY + 30, width: bounds.width - 16, height: 30), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let l = NSAttributedString(string: "Correzione: " + v.labState, attributes: [.font: Theme.font(10, .medium), .foregroundColor: v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma") ? Theme.amber : Theme.dim])
+        l.draw(with: NSRect(x: 8, y: g.maxY + 60, width: bounds.width - 16, height: 26), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
 final class Confronto: NSObject, NSWindowDelegate {
     static let shared = Confronto()
     /// guadagno (dB) di un filtro dei tuoi o del Consigliere alla frequenza f
@@ -107,6 +139,19 @@ final class Confronto: NSObject, NSWindowDelegate {
     private var win: NSPanel?
     private let view = ConfrontoView(frame: NSRect(x: 0, y: 0, width: 900, height: 780))
     private var timer: Timer?
+    let mini = ConfrontoMini(frame: .zero)   // 0.48.7 in Odisseo → Cuffia
+    var miniOn = false
+    /// la pagina Odisseo → Cuffia si apre o si chiude: misura anche senza la finestra grande
+    func miniShown(_ on: Bool, _ a: AppController) {
+        app = a; miniOn = on; mini.big = view
+        if on { ensureTimer(); tick() } else if !(win?.isVisible ?? false) { timer?.invalidate(); timer = nil }
+    }
+    private func ensureTimer() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+    }
+    /// i tre tasti anche dalla pagina Odisseo
+    @objc func labButtonMini(_ b: NSButton) { labButton(b) }
     private var pIn: [Double] = [], pOut: [Double] = [], key = ""
     private static let n = 16384
     private static let centers: [Double] = (0..<28).map { 31.5 * pow(2, Double($0) / 3) }   // terzi d'ottava, 31,5 Hz .. 16 kHz
@@ -133,13 +178,12 @@ final class Confronto: NSObject, NSWindowDelegate {
             p.center()
             win = p
         }
-        pIn = []; pOut = []
+        mini.big = view
         tick()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        ensureTimer()
         win?.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ n: Notification) { timer?.invalidate(); timer = nil }
+    func windowWillClose(_ n: Notification) { if !miniOn { timer?.invalidate(); timer = nil } }
 
     // FFT radice 2 (ricorsione evitata): potenza per bin con finestra di Hann
     private var tw: [Double] = [], hann: [Double] = []
@@ -188,8 +232,8 @@ final class Confronto: NSObject, NSWindowDelegate {
         view.sub = r.ready ? "Genere: \(r.scene)" + (r.why.isEmpty ? "" : " · " + r.why) : "Genere: sto ascoltando…"
         let song: String = a.nowPlaying
         if song != key { key = song; pIn = []; pOut = [] }   // brano nuovo: si riparte
-        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; return }
-        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; return }
+        guard a.audio.running, a.powered else { view.note = "Tales non sta suonando"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
+        if a.bypass { view.note = "Parmenide acceso: l'uscita è l'originale"; view.curve = []; view.zones = []; view.volDb = nil; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
         view.note = ""
         let st = a.audio.recentStereo(Self.n)
         let pi = power(st.inL, st.inR), po = power(st.outL, st.outR)
@@ -206,7 +250,7 @@ final class Confronto: NSObject, NSWindowDelegate {
             if pIn.count != bi.count { pIn = bi; pOut = bo }
             else { for i in 0..<bi.count { pIn[i] += (bi[i] - pIn[i]) * 0.12; pOut[i] += (bo[i] - pOut[i]) * 0.12 } }
         }
-        guard !pIn.isEmpty else { view.note = "In attesa di musica…"; fill(a, nil); view.needsDisplay = true; return }
+        guard !pIn.isEmpty else { view.note = "In attesa di musica…"; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; return }
         let tin = pIn.reduce(0, +), tout = pOut.reduce(0, +)
         let vol = 10 * log10(max(1e-30, tout) / max(1e-30, tin))
         view.volDb = vol
@@ -221,7 +265,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         }
         view.zones = zs
         fill(a, zs)
-        view.needsDisplay = true
+        view.needsDisplay = true; mini.needsDisplay = true
     }
 
     /// chi aggiunge e cosa servirebbe
@@ -264,30 +308,33 @@ final class Confronto: NSObject, NSWindowDelegate {
         let r = a.advResult
         let sc = Advisor.sceneNames.firstIndex(of: r.scene) ?? 0
         let genre: String = r.ready ? r.scene : "questa musica"
-        let neutral = [6, 7, 8, 9].contains(sc)
-        let tol = neutral ? 2.0 : 3.0
         func who(_ z: Int, _ up: Bool) -> String {
             let best = rows.max(by: { (up ? $0.v[z] : -$0.v[z]) < (up ? $1.v[z] : -$1.v[z]) })
             guard let b = best, up ? b.v[z] > 0.8 : b.v[z] < -0.8 else { return "" }
             return " Il più forte: " + b.name + String(format: " (%+.1f dB).", b.v[z]).replacingOccurrences(of: "-", with: "−")
         }
+        // 0.48.7 i consigli guardano quello che servirebbe al brano (lo stesso calcolo della correzione), non la distanza dall'originale:
+        // migliorare non vuol dire tornare a Parmenide. Dall'originale si avvisa solo quando ci si allontana molto.
         if let z = zs {
-            if let v = view.volDb, abs(v) >= 1 { adv.append(String(format: "Volume %+.1f dB rispetto all'originale: il confronto con Parmenide non è alla pari.", v).replacingOccurrences(of: "-", with: "−")) }
-            let hi = max(z[5], z[6]), pres = max(z[3], z[4])
-            if hi > tol { adv.append(String(format: "Alti +%.1f dB: per %@ sono tanti, alla lunga stancano.", hi, genre) + who(z[5] >= z[6] ? 5 : 6, true) + (a.profTreble > -6 && !cur.profile.filters.isEmpty ? " Prova a scendere con gli Alti della cuffia (Odisseo → Cuffia)." : "")) }
-            if pres > tol + 1 { adv.append(String(format: "Presenza +%.1f dB: voci e strumenti molto in avanti, possono diventare duri.", pres) + who(z[3] >= z[4] ? 3 : 4, true)) }
-            if z[0] < -tol { adv.append(String(format: "Bassi %.1f dB: manca corpo rispetto all'originale.", z[0]).replacingOccurrences(of: "-", with: "−") + who(0, false)) }
-            if z[0] > tol + 1 { adv.append(String(format: "Bassi +%.1f dB: pieni, attento che non coprano i medi.", z[0]) + who(0, true)) }
-            if z[2] < -tol { adv.append(String(format: "Medi %.1f dB: il suono si svuota al centro (voci e strumenti più lontani).", z[2]).replacingOccurrences(of: "-", with: "−")) }
-            if r.ready {
-                let dA = r.dev["air"] ?? 0, dB = r.dev["bass"] ?? 0
-                if dA < -8 { adv.append(String(format: "Il disco ha alti scuri di suo (%.0f dB sotto il tipico per %@): è come è stato registrato, alzarli molto porta su anche il fruscio.", dA, genre).replacingOccurrences(of: "-", with: "−")) }
-                if dB < -8 { adv.append(String(format: "Il disco ha pochi bassi di suo (%.0f dB sotto il tipico): non c'è niente da inventare lì.", dB).replacingOccurrences(of: "-", with: "−")) }
+            if let v = view.volDb, abs(v) >= 1.5 { adv.append(String(format: "Volume %+.1f dB rispetto all'originale: il confronto con Parmenide non è alla pari.", v).replacingOccurrences(of: "-", with: "−")) }
+            if let n = a.labNeed(includeLab: true) {
+                if n.parts.isEmpty {
+                    adv.append(a.labMode != 0 && !a.labChain.isEmpty ? "La correzione del Laboratorio ha già dato a questo brano quello che serviva." : "Per \(n.genre) è al punto giusto: niente da migliorare di sensibile.")
+                } else {
+                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labMode == 1 ? ". La correzione ci arriva da sola al prossimo brano." : ". Con Applica lo fa Tales."))
+                }
+                for t in n.notes { adv.append(t.prefix(1).uppercased() + t.dropFirst() + ".") }
+            } else {
+                adv.append("Sto ascoltando il brano: tra poco ti dico cosa servirebbe.")
             }
+            let names: [String] = a.dioDspNames + a.autoDspNames
+            let hi = max(z[5], z[6]), pres = max(z[3], z[4])
+            if hi > 6 { adv.append(String(format: "Attento: gli alti sono +%.1f dB sopra l'originale, alla lunga stancano.", hi) + who(z[5] >= z[6] ? 5 : 6, true)) }
+            if pres > 6 { adv.append(String(format: "Attento: la presenza è +%.1f dB sopra l'originale, può diventare dura.", pres) + who(z[3] >= z[4] ? 3 : 4, true)) }
+            if z[0] > 7 { adv.append(String(format: "Attento: i bassi sono +%.1f dB sopra l'originale.", z[0]) + who(0, true)) }
+            if r.ready, (r.dev["air"] ?? 0) < -8 { adv.append(String(format: "Il disco ha alti scuri di suo (%.0f dB sotto il tipico per %@): è come è stato registrato.", r.dev["air"] ?? 0, genre).replacingOccurrences(of: "-", with: "−")) }
             let room = names.contains("Ambiente") || names.contains("Riverbero")
             if room && [1, 2, 3, 4, 5].contains(sc) { adv.append("Ambiente o Riverbero su \(genre): di solito la sala c'è già nel mix, si può togliere.") }
-            if room && neutral && sc != 9 { adv.append("Sala aggiunta su \(genre): se ti allontana gli strumenti, scegli dose «Poca» (freccina sul Demiurgo).") }
-            if adv.isEmpty { adv.append("Equilibrio vicino all'originale (entro \(Int(tol)) dB): per \(genre) va bene così.") }
         } else {
             adv.append("Fai suonare un brano con Tales acceso: la misura parte da sola.")
         }
@@ -314,7 +361,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         default: a.labUndo(); labTimer?.invalidate(); labTimer = nil
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)
-        view.needsDisplay = true
+        view.needsDisplay = true; mini.needsDisplay = true
     }
 }
 
