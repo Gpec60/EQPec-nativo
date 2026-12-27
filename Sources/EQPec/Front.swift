@@ -763,16 +763,7 @@ final class FrontPanel: FlippedView {
         scrL.frame = mL; scrR.frame = mR; addSubview(scrL); addSubview(scrR)
         for (k, x) in zip(knobs, [CGFloat(132), 272, 828, 968]) { put(k, x - 66, 470, 132, 150) }
         put(dial, 450, 446, 200, 192)
-        // 0.48.3 Volume orizzontale anche nel frontale, sotto la curva a sinistra (lo stesso cursore della pagina Equalizzatore)
-        volName.attributedStringValue = NSAttributedString(string: "VOLUME", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Front.ivory])
-        put(volName, 66, 444, 64, 14)
-        volSlider.controlSize = .small; volSlider.isContinuous = true
-        put(volSlider, 132, 441, 230, 20)
-        put(volText, 368, 444, 50, 14)
-        // a specchio del Volume (66..418 ↔ 682..1034): lo stato della correzione del Laboratorio; clic = apre la finestra
-        labName.attributedStringValue = NSAttributedString(string: "LABORATORIO", attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Front.ivory])
-        labName.alignment = .right; put(labName, 934, 444, 100, 14)
-        labText.alignment = .right; labText.lineBreakMode = .byTruncatingTail; put(labText, 682, 444, 248, 14)
+        // 0.48.6 niente Volume e niente Laboratorio nel frontale (non piacevano): il Volume e' nella pagina Equalizzatore e in Odisseo → Cuffia
         outText.right = true; outText.bigColor = Front.amber
         outText.smallColor = Front.amber; put(outText, 304, 528, 140, 44); put(genre, 656, 528, 108, 44)
         diary.center = true; diary.small = "Diario"; diary.smallColor = Front.blue; put(diary, 652, 576, 44, 20)
@@ -814,11 +805,6 @@ extension AppController {
         f.version = appVersion
         f.frame = NSRect(x: 0, y: 0, width: W, height: H)
         f.build()
-        f.volSlider.target = self; f.volSlider.action = #selector(volumeMoved2(_:))   // 0.48.3
-        for v in [f.labName, f.labText] {
-            v.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(confrontoOpen)))
-            v.toolTip = "Correzione del Laboratorio: clic per aprire Tales contro Parmenide"
-        }
         f.kDisc.onClick = { [weak self] in self?.musicAlbumStart() }
         f.kPrev.onClick = { [weak self] in self?.musicPrev() }
         f.line.onClick = { [weak self] in if let s = self { s.outputMenu(from: s.frontPanel.line) } }   // 0.43.2
