@@ -123,6 +123,7 @@ extension AppController {
             if airy && f.type == "peaking" && f.gain < 0 && f.freq >= 2500 && f.freq <= 9500 { f.gain *= 0.35 }   // 0.41.0 come in applyParam
             return f
         }
+        if !prof.isEmpty && profTreble < 0 && !hpMute { prof.append(Filter(type: "highshelf", freq: 4000, gain: profTreble, q: 0.7)) }   // 0.48.1
         prof += dioFilters + tirFront
         var c = Array((prof + s.points.filter { !$0.isFlat }.map { $0.filter }).prefix(Int(EQC_MAX_PARAM))).map { $0.c }
         eqc_set_param(e, &c, Int32(c.count), 0)

@@ -75,7 +75,9 @@ extension AppController {
     }
     func autoDspSet(_ list: [String], _ why: String) {
         guard Set(list) != Set(autoDspNames) else { return }
+        let l0 = cur.level
         dioChange { d.set(list, forKey: "autoDspNow") }   // a volume pari
+        Log.write(String(format: "DSP automatici %@: Livello %.2f -> %.2f dB (compensa %.2f)", list.joined(separator: ","), l0, cur.level, -dioExtra))   // 0.48.1
         autoDspApply()
         let t: String = "DSP scelti da solo: " + (list.isEmpty ? "nessuno" : list.joined(separator: ", ")) + " (" + why + ")"
         sup.log(t); diaryEvent(t, who: demiurgo ? "Demiurgo" : "Supervisore")

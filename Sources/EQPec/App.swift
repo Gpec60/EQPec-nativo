@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.48.0"
+let appVersion = "0.48.1"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -455,6 +455,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volLabel = label("", 11, Theme.dim, align: .right)
     var searchResults: [HeadphoneCatalog.Entry] = []
     let hpLabel = label("", 10)
+    let trebleMenu = NSPopUpButton(frame: .zero, pullsDown: false)   // 0.48.1
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
 
     // MARK: avvio
@@ -1257,6 +1258,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if hpMute { who += " SPENTA" } else if pct < 99 { who += " al \(pct)%" }   // 0.36.2 se non lavora per intero si deve vedere
         }
         hpLabel.stringValue = who + " · \(catalog.entries.count) AutoEQ + \(mine.count) tuoi"
+        trebleMenu.selectItem(at: Int(-profTreble.rounded())); trebleMenu.isEnabled = !cur.profile.filters.isEmpty
         hpLabel.toolTip = hpLabel.stringValue
         airItem?.state = airHP ? .on : .off
     }
@@ -2245,6 +2247,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var anaNoRaiseUntil = Date.distantPast
     var statusShownAt = Date.distantPast
     var anaQuietSec = 0.0
+    var parLogKey = ""   // 0.48.1
     func anaAutoLevel() {
         let hard = UInt(eqc_hard_clips(audio.dsp)), newHard = hard &- lastHardAna
         lastHardAna = hard
@@ -2262,6 +2265,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 cur.level = min(10, cur.level + 0.25)
                 eqc_set_level(audio.dsp, cur.level); dial.value = cur.level; dial.turned(1); frontPanel.dial.turned(1); saveState()
                 return
+            }
+            if behind < -1 && room < 0.25 && nowPlaying != parLogKey {   // 0.48.1 piu' piano dell'originale ma senza spazio per i picchi: si scrive, una volta per brano
+                parLogKey = nowPlaying
+                Log.write(String(format: "volume %.1f dB sotto l'originale: non alzo, i picchi del brano arriverebbero al limitatore (spazio %.1f dB)", behind, room))
             }
             if behind > 0.3 && cur.level > -12 {   // 0.35.1 anche in giu': mai piu' forte dell'originale, o il confronto non vale
                 cur.level = max(-12, cur.level - 0.25)
@@ -2330,6 +2337,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if airHP {   // 0.31.0 fra 2,5 e 9,5 kHz ci sono respiri, dita e sala: i tagli della cuffia li' valgono un terzo. Il profilo salvato non cambia
             for i in filters.indices where filters[i].type == "peaking" && filters[i].gain < 0 && filters[i].freq >= 2500 && filters[i].freq <= 9500 { filters[i].gain *= 0.35 }
         }
+        if !filters.isEmpty && profTreble < 0 { filters.append(Filter(type: "highshelf", freq: 4000, gain: profTreble, q: 0.7)) }   // 0.48.1
         if hpMute { filters = []; pre = 0 }   // solo per confronto, si riaccende alla riapertura
         let t = cur.dsp.slTarget
         if cur.dsp.slOn && !hpMute && t >= 0 && t < DSPData.highEnd.count && !cur.profile.filters.isEmpty {
@@ -4190,11 +4198,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                            dspSummary.stringValue,
                            "Demiurgo: \(demiurgo ? "acceso" : "spento") · Supervisore: \(sup.on ? "acceso" : "spento") · Dioniso: \(dio?.name ?? "spento")",
                            "Filtri del Consigliere: " + (cur.advisor.isEmpty ? "nessuno" : cur.advisor.filter { $0.enabled }.map { $0.summary }.joined(separator: " · ")),
+                           "Cuffia: \(cur.profile.name), alti \(Int(profTreble)) dB",
                            "I miei filtri: " + (cur.filters.isEmpty ? "nessuno" : cur.filters.filter { $0.enabled }.map { $0.summary }.joined(separator: " · "))]
         try? t.joined(separator: "\n").write(to: dir.appendingPathComponent(base + " regolazioni.txt"), atomically: true, encoding: .utf8)
         Log.write("campione salvato: \(dir.path)/\(base) (\(String(format: "%.1f", sec)) s)")
         NSWorkspace.shared.activateFileViewerSelecting([inU, outU])
         flash(String(format: "Campione salvato sulla Scrivania, cartella «Campioni Tales» (%.0f s)", sec))
+    }
+    /// 0.48.1 dB tolti agli alti del profilo cuffia in uso (0 .. -4), per profilo
+    var profTreble: Double { max(-4, min(0, (d.dictionary(forKey: "profTreble") as? [String: Double])?[cur.profile.name] ?? 0)) }
+    @objc func trebleChosen(_ p: NSPopUpButton) {
+        let v = -Double(max(0, min(4, p.indexOfSelectedItem)))
+        let name: String = cur.profile.name
+        guard !cur.profile.filters.isEmpty, v != profTreble else { return }
+        dioChange {   // a volume pari
+            var m = d.dictionary(forKey: "profTreble") as? [String: Double] ?? [:]
+            m[name] = v; d.set(m, forKey: "profTreble")
+        }
+        applySetup(); refreshCurve(); saveState(); refreshHPLabel()
+        diaryEvent(String(format: "Alti della cuffia %@: %.0f dB", name, v), who: "Tu")
+        flash(v == 0 ? "Alti della cuffia come nel profilo" : String(format: "Alti della cuffia: %.0f dB sopra i 4 kHz, volume pari", v).replacingOccurrences(of: "-", with: "−"))
     }
     @objc func showGuida() { Guida.show() }
 
@@ -4542,7 +4565,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             put(b, 826 + CGFloat(i) * 124, 606, 122, 24)
         }
         hpLabel.lineBreakMode = .byTruncatingTail
-        put(hpLabel, 832, 629, 240, 14)
+        put(hpLabel, 832, 629, 160, 14)
+        // 0.48.1 alti della cuffia: quanto il profilo puo' alzare gli alti, a orecchio (si ricorda per ogni profilo)
+        trebleMenu.controlSize = .small; trebleMenu.font = Theme.font(10, .regular)
+        trebleMenu.addItems(withTitles: ["Alti cuffia 0", "Alti cuffia −1", "Alti cuffia −2", "Alti cuffia −3", "Alti cuffia −4"])
+        trebleMenu.target = self; trebleMenu.action = #selector(trebleChosen(_:))
+        trebleMenu.toolTip = "Abbassa gli alti del profilo cuffia (sopra i 4 kHz) senza cambiare il profilo salvato. Il volume resta pari."
+        put(trebleMenu, 992, 625, 82, 20)
 
         buildColore(in: root, W, H)
         buildDacPage(in: root, W, H)
