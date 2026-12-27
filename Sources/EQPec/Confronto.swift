@@ -256,13 +256,15 @@ final class Confronto: NSObject, NSWindowDelegate {
             p.appearance = NSAppearance(named: .darkAqua); p.backgroundColor = Theme.bg
             view.autoresizingMask = [.width, .height]
             p.contentView = view
-            let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
-                            "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
+            let tips = ["Mette la proposta solo sul brano in ascolto (dopo Inizia), a volume pari. Al brano dopo si toglie.",
+                            "Mette la proposta su questo brano e poi corregge da sola ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
                             "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
                             "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
-                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola."]
+                            "Stop: niente più analisi. Una correzione già messa resta su questo brano e al prossimo si toglie.",
+                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani."]
             var bx: CGFloat = 900 - 464
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(60)), ("Annulla", 2, CGFloat(70)), ("Stop", 1, CGFloat(56))].enumerated() {
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(60)), ("Annulla", 2, CGFloat(70)), ("Stop", 1, CGFloat(56)), ("Inizia", 5, CGFloat(64))].enumerated() {
+                if tag == 5 { bx = 20 }   // Inizia a sinistra
                 let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
                 b.frame = NSRect(x: bx, y: 780 - 150 + 16, width: wd, height: 28); bx += wd + 4
@@ -419,7 +421,7 @@ final class Confronto: NSObject, NSWindowDelegate {
                 if n.parts.isEmpty {
                     adv.append(a.labMode != 0 && !a.labChain.isEmpty ? "La correzione del Laboratorio ha già dato a questo brano quello che serviva." : "Per \(n.genre) è al punto giusto: niente da migliorare di sensibile.")
                 } else {
-                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labActive ? ". La correzione lo fa dopo 30 secondi di ascolto." : ". Con Applica lo fa Tales su questo brano."))
+                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labActive ? ". La correzione lo fa dopo 30 secondi di ascolto." : a.labMode == 4 ? ". Per metterlo: Applica al brano." : ". Premi Inizia e poi Applica: lo fa Tales."))
                 }
                 for t in n.notes { adv.append(t.prefix(1).uppercased() + t.dropFirst() + ".") }
             } else {
@@ -459,6 +461,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         case 3: a.labApply(all: true); startLab()
         case 1: a.labStop()
         case 4: a.labSkip()
+        case 5: a.labStart(); startLab()
         default: a.labUndo()   // 0.48.9 il giro resta: Annulla puo' riportare a una correzione attiva
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)

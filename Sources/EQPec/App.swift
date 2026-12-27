@@ -4508,14 +4508,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         do {   // 0.48.9 pagina tutta sua: Tales contro Parmenide dal vivo, con i tasti della correzione
             let pg = Confronto.shared.page; pg.frame = NSRect(x: 0, y: 0, width: 768, height: 480); vivoPanel.addSubview(pg)
             // 0.48.9 due Applica: solo il brano in ascolto, oppure tutti i brani da qui in poi
-            let tips = ["Migliora solo il brano in ascolto, partendo da quello che manca al disco e dai tuoi gusti. Volume pari. Al brano dopo si toglie.",
-                            "Migliora il brano in ascolto e poi ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
+            let tips = ["Mette la proposta solo sul brano in ascolto (dopo Inizia), a volume pari. Al brano dopo si toglie.",
+                            "Mette la proposta su questo brano e poi corregge da sola ogni brano nuovo (playlist), finché non premi Stop o Annulla. Volume pari.",
                             "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
                             "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
-                            "Ferma la correzione: resta su questo brano, al brano dopo si toglie e non decide più da sola."]
+                            "Stop: niente più analisi. Una correzione già messa resta su questo brano e al prossimo si toglie.",
+                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani."]
             var bx: CGFloat = 392
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(134)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(52)), ("Annulla", 2, CGFloat(64)), ("Stop", 1, CGFloat(60))].enumerated() {
-                if tag == 1 { bx = 106 }   // Stop a sinistra, accanto a Finestra
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(134)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(52)), ("Annulla", 2, CGFloat(64)), ("Stop", 1, CGFloat(60)), ("Inizia", 5, CGFloat(70))].enumerated() {
+                if tag == 1 { bx = 180 }   // a sinistra: Finestra, Inizia, Stop
+                if tag == 5 { bx = 106 }
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]; b.font = Theme.font(12, .regular)   // 0.48.9 «Applica al brano» intero
                 b.frame = NSRect(x: bx, y: 446, width: wd, height: 28); vivoPanel.addSubview(b); bx += wd + 2

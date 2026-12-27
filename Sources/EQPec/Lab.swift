@@ -12,7 +12,10 @@ enum LabMem {
     static var wait = false
     static var log: [String] = []
     /// 0.48.9 i passi fatti, per Annulla che torna indietro uno alla volta
-    struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave?; var damp: [Double]? = nil; var wait = false }
+    struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave?; var damp: [Double]? = nil; var wait = false
+        var proposal: (key: String, f: [Filter], words: String)? = nil }
+    /// 0.48.9 la proposta pronta per il brano, non ancora applicata
+    static var proposal: (key: String, f: [Filter], words: String)?
     static var hist: [Step] = []
 }
 
@@ -27,11 +30,15 @@ extension AppController {
     var labLogLines: [String] { LabMem.log }
     var labStateText: String {
         switch labMode {
-        case 0: return "Spenta. Premi Applica: il brano in ascolto viene ascoltato 30 secondi e poi migliorato, a volume pari."
-        case 2: return "Ferma (Stop): " + (labChain.isEmpty ? "nessuna correzione" : labWords) + ". Al prossimo brano si toglie."
+        case 0: return "Spenta. Premi Inizia: ascolto il brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica."
+        case 2: return "Ferma (Stop): nessuna analisi" + (labChain.isEmpty ? "." : ". Su questo brano resta " + labWords + ", al prossimo si toglie.")
+        case 4:
+            if LabMem.wait { return "In analisi · ascolto il brano (30 secondi)…" }
+            if let p = LabMem.proposal, p.key == nowPlaying { return p.f.isEmpty ? "Proposta: niente da cambiare su questo brano." : "Proposta: " + p.words + ". Applica al brano, A tutti i brani o Salta." }
+            return "In analisi · il prossimo brano"
         default:
             let all = labMode == 3
-            if LabMem.wait { return (all ? "Attiva su tutti i brani" : "Attiva su questo brano") + " · sto ascoltando (30 secondi)…" }
+            if LabMem.wait { return (all ? "Tutti i brani" : "Questo brano") + " · ascolto (30 secondi), poi la applico…" }
             return (all ? "Tutti i brani · questo: " : "Su questo brano · ") + (labWords.isEmpty ? "niente da cambiare" : labWords) + (all ? "" : ". Al prossimo si toglie.")
         }
     }
@@ -39,7 +46,8 @@ extension AppController {
         switch labMode {
         case 0: return ""
         case 2: return " · Laboratorio: fermo"
-        default: return LabMem.wait ? " · Laboratorio: ascolto…" : (labChain.isEmpty ? " · Laboratorio: attivo" : " · Laboratorio: " + labChain.map { String(format: "%@ %+.1f", $0.type == "lowshelf" ? "bassi" : $0.type == "highshelf" ? "alti" : "presenza", $0.gain) }.joined(separator: ", ").replacingOccurrences(of: "-", with: "−"))
+        case 4: return LabMem.wait ? " · Laboratorio: ascolto…" : (LabMem.proposal.map { $0.f.isEmpty ? " · Laboratorio: niente da proporre" : " · Laboratorio: proposta pronta" } ?? " · Laboratorio: in analisi")
+        default: return LabMem.wait ? " · Laboratorio: ascolto…" : (labChain.isEmpty ? " · Laboratorio: attivo" : " · Laboratorio: " + labChain.map { String(format: "%@ %+.1f", $0.type == "lowshelf" ? "bassi" : $0.type == "peaking" ? "presenza" : "alti", $0.gain) }.joined(separator: ", ").replacingOccurrences(of: "-", with: "−"))
         }
     }
     private func labNote(_ t: String) {
@@ -193,53 +201,87 @@ extension AppController {
         d.set(m, forKey: "labStore")
     }
 
-    // ---- i tre tasti ----
-    /// 0.48.9 attiva: 1 solo il brano in ascolto, 3 tutti i brani da qui in poi
+    // ---- i tasti ----
+    // 0.48.9 Inizia avvia l'ascolto: per ogni brano, dopo 30 secondi, prepara una proposta e la mostra, senza cambiare niente.
+    // Senza Inizia nessuna analisi e nessun cambiamento. Applica al brano mette la proposta su questo brano;
+    // A tutti i brani la mette e poi fa lo stesso da sola su ogni brano nuovo. Salta: questa proposta no.
+    /// stati: 0 spenta, 4 in analisi (solo proposte), 1 applicata al brano, 3 tutti i brani, 2 ferma
     var labActive: Bool { labMode == 1 || labMode == 3 }
+    var labListening: Bool { labMode == 1 || labMode == 3 || labMode == 4 }
+    func labStart() {
+        guard labMode == 0 || labMode == 2 else { flash("Laboratorio: sto già ascoltando"); return }
+        labPush("Inizia")
+        d.set(4, forKey: "labMode")
+        LabMem.key = nowPlaying; LabMem.keyAt = Date(); LabMem.wait = true; LabMem.proposal = nil
+        labNote("Inizia: ascolto il brano e ti propongo una correzione (non cambio niente da solo)")
+        flash("Laboratorio: ascolto 30 secondi, poi ti propongo cosa migliorare")
+        labTick()
+    }
     func labApply(all: Bool) {
+        guard labListening else { flash("Laboratorio: prima premi Inizia, così ascolto il brano e preparo la proposta"); return }
         let m = all ? 3 : 1
         if labMode != m { labPush(all ? "A tutti i brani" : "Applica al brano") }
         d.set(m, forKey: "labMode")
-        LabMem.key = nowPlaying; LabMem.keyAt = .distantPast; LabMem.wait = true
-        labNote(all ? "A tutti i brani: miglioro questo e ogni brano nuovo, a volume pari" : "Applica: miglioro il brano in ascolto, a volume pari")
-        diaryEvent("Correzione del Laboratorio: accesa " + (all ? "su tutti i brani" : "su questo brano"), who: "Tu")
-        flash("Laboratorio: ascolto questo brano e lo correggo entro 30 secondi")
-        labTick()
-    }
-    func labStop() {
-        guard labActive else { return }
-        labPush("Stop")
-        d.set(2, forKey: "labMode"); LabMem.wait = false
-        labNote("Stop: la correzione resta solo su questo brano" + (labChain.isEmpty ? " (nessuna)" : ": " + labWords))
-        flash("Laboratorio: correzione ferma. Resta su questo brano, al prossimo si toglie")
+        if let p = LabMem.proposal, p.key == nowPlaying {
+            labPut(p.f, p.words, key: p.key)
+            flash("Laboratorio: applicata · " + p.words)
+        } else {
+            flash("Laboratorio: la proposta non è ancora pronta, la applico appena lo è")
+        }
+        labNote(all ? "A tutti i brani: questo e ogni brano nuovo, a volume pari" : "Applica al brano: solo questo, a volume pari")
+        diaryEvent("Correzione del Laboratorio: " + (all ? "su tutti i brani" : "su questo brano"), who: "Tu")
         frontRefresh()
     }
-    /// 0.48.9 Salta: questo suggerimento no. Il brano resta com'era senza correzione (anche se non era ancora decisa),
-    /// non se la riprende, e con «A tutti i brani» si va avanti col prossimo. Dove dici di no, la correzione impara a fare meno.
+    /// mette la correzione sul brano e la ricorda
+    private func labPut(_ f: [Filter], _ words: String, key: String) {
+        if !f.isEmpty { labPush(key.isEmpty ? "correzione" : "correzione di «\(key)»", key: key.isEmpty ? nil : key) }
+        labSet(f, words)
+        if !key.isEmpty { labRemember(key, LabSave(f: f, words: words)) }
+        LabMem.proposal = nil
+        labNote((f.isEmpty ? "Niente da cambiare: " : "Applicata: ") + words)
+        if !f.isEmpty { diaryEvent("Laboratorio: " + words, who: "Laboratorio") }
+    }
+    func labStop() {
+        guard labListening else { return }
+        labPush("Stop")
+        d.set(2, forKey: "labMode"); LabMem.wait = false; LabMem.proposal = nil
+        labNote("Stop: niente più analisi" + (labChain.isEmpty ? "" : "; la correzione resta solo su questo brano: " + labWords))
+        flash("Laboratorio: fermo. Nessuna analisi" + (labChain.isEmpty ? "" : ", la correzione resta su questo brano e al prossimo si toglie"))
+        frontRefresh()
+    }
+    /// Salta: questa proposta (o correzione) no. Il brano resta senza, non se la riprende, l'ascolto va avanti col prossimo.
+    /// Dove dici di no, la correzione impara a fare meno.
     func labSkip() {
-        guard labActive || labMode == 2 else { flash("Laboratorio: niente da saltare"); return }
+        guard labMode != 0 else { flash("Laboratorio: niente da saltare"); return }
         let key = nowPlaying
-        let g = labGains
+        var g = labGains
+        if !g.contains(where: { $0 != 0 }), let p = LabMem.proposal, p.key == key { g = Self.gainsOf(p.f) }
         var st = LabMem.Step(mode: labMode, f: labRaw, words: labWords, what: "Salta", key: key.isEmpty ? nil : key, prev: key.isEmpty ? nil : labStored(key))
-        st.damp = labDamp; st.wait = LabMem.wait
+        st.damp = labDamp; st.wait = LabMem.wait; st.proposal = LabMem.proposal
         LabMem.hist.append(st)
         if g.contains(where: { $0 != 0 }) {
             var dm = labDamp
             for i in 0..<3 where g[i] != 0 { dm[i] = max(0.25, dm[i] * 0.75) }
             d.set(dm, forKey: "labDamp")
         }
-        labSet([], "")
+        labSet([], ""); LabMem.proposal = nil
         if !key.isEmpty { labRemember(key, LabSave(f: [], words: "saltata da te")) }
         LabMem.key = key; LabMem.wait = false
-        let what = g.contains(where: { $0 != 0 }) ? "saltata" : (st.wait ? "non la faccio su questo brano" : "niente da saltare, ma ne tengo conto")
-        let msg = "Salta: " + what + (labMode == 3 ? " · continuo con il prossimo brano" : "")
+        if labMode == 1 { d.set(4, forKey: "labMode") }   // si torna a sole proposte
+        let msg = "Salta: " + (g.contains(where: { $0 != 0 }) ? "questa no" : "niente su questo brano") + (labMode == 2 ? "" : " · ascolto il prossimo brano")
         labNote(msg); diaryEvent("Correzione del Laboratorio: " + msg, who: "Tu"); flash("Laboratorio: " + msg)
+        frontRefresh()
     }
-    /// 0.48.9 un passo indietro a ogni pressione, finche' ce ne sono; alla fine come prima del primo Applica
+    static func gainsOf(_ fl: [Filter]) -> [Double] {
+        var g = [0.0, 0.0, 0.0]
+        for f in fl { switch f.type { case "lowshelf": g[0] += f.gain; case "peaking": g[1] += f.gain; case "highshelf": g[2] += f.gain; default: break } }
+        return g
+    }
+    /// un passo indietro a ogni pressione, finche' ce ne sono; alla fine come prima di Inizia
     func labUndo() {
         guard let s = LabMem.hist.popLast() else {
-            if labMode != 0 {   // passi persi (Tales riaperto): si spegne e basta
-                labSet([], ""); d.set(0, forKey: "labMode"); LabMem.wait = false; LabMem.key = "\u{1}"
+            if labMode != 0 {   // passi persi: si spegne e basta
+                labSet([], ""); d.set(0, forKey: "labMode"); LabMem.wait = false; LabMem.key = "\u{1}"; LabMem.proposal = nil
                 labNote("Annulla: tornato come prima"); flash("Laboratorio: correzione tolta, tornato come prima")
             } else { flash("Laboratorio: niente altro da annullare") }
             return
@@ -248,52 +290,54 @@ extension AppController {
         if let dm = s.damp { d.set(dm, forKey: "labDamp") }   // Salta annullato: anche il «no» imparato torna com'era
         d.set(s.mode, forKey: "labMode")
         labSet(s.f, s.words)
-        LabMem.key = nowPlaying; LabMem.wait = s.wait   // su questo brano non decide di nuovo da sola (tranne un Salta fatto mentre ascoltava)
+        LabMem.key = nowPlaying; LabMem.wait = s.wait; LabMem.proposal = s.proposal
         if s.wait { LabMem.keyAt = .distantPast }
-        if s.mode == 0 { LabMem.key = "\u{1}" }
+        if s.mode == 0 { LabMem.key = "\u{1}"; LabMem.proposal = nil }
         let left = LabMem.hist.count
-        let msg = "Annulla: tolto «\(s.what)»" + (left > 0 ? " · ancora \(left) passi indietro" : " · tornato come prima di Applica")
+        let msg = "Annulla: tolto «\(s.what)»" + (left > 0 ? " · ancora \(left) passi indietro" : " · tornato come prima di Inizia")
         labNote(msg)
         diaryEvent("Correzione del Laboratorio: " + msg, who: "Tu")
         flash("Laboratorio: " + msg)
+        frontRefresh()
     }
-    /// ogni 2 s mentre e' attiva, anche a finestra chiusa
+    /// ogni 2 s, anche a finestra chiusa
     func labTick() {
-        // 0.48.9 dopo Stop la correzione vale solo per il brano in cui l'hai fermata: al brano dopo si toglie
+        // dopo Stop la correzione vale solo per il brano in cui l'hai fermata: al brano dopo si toglie
         if labMode == 2, audio.running, powered, !labRaw.isEmpty, nowPlaying != LabMem.key {
             LabMem.key = nowPlaying
             labSet([], "")
             labNote("Brano nuovo dopo Stop: correzione tolta")
             return
         }
-        guard labActive, audio.running, powered else { return }
+        guard labListening, audio.running, powered else { return }
         let key: String = nowPlaying
-        if key != LabMem.key && labMode == 1 {   // 0.48.9 vale solo per il brano in cui hai premuto Applica: al brano dopo si spegne
-            LabMem.key = key; LabMem.wait = false
-            labSet([], ""); d.set(0, forKey: "labMode")
-            labNote("Brano nuovo: correzione tolta (Applica per correggere anche questo)")
-            frontRefresh()
-            return
-        }
-        if key != LabMem.key {   // 3: tutti i brani, ognuno con la sua (rimessa se gia' decisa)
-            LabMem.key = key; LabMem.keyAt = Date()
-            if !key.isEmpty, let s = labStored(key) {
-                LabMem.wait = false
-                labSet(s.f, s.words)
-                labNote("«\(key)»: rimessa la sua correzione · " + s.words)
-            } else {
-                if !labRaw.isEmpty { labSet([], "") }
-                LabMem.wait = true
-                labNote(key.isEmpty ? "Audio senza titolo: ascolto…" : "«\(key)»: ascolto 30 secondi…")
+        if key != LabMem.key {
+            LabMem.key = key; LabMem.keyAt = Date(); LabMem.proposal = nil
+            if labMode == 1 {   // applicata solo al brano di prima: si toglie, si torna a sole proposte
+                labSet([], ""); d.set(4, forKey: "labMode")
+                labNote("Brano nuovo: correzione di prima tolta")
             }
+            if labMode == 3, !key.isEmpty, let sv = labStored(key) {   // tutti i brani: rimessa quella gia' decisa
+                LabMem.wait = false
+                labSet(sv.f, sv.words)
+                labNote("«\(key)»: rimessa la sua correzione · " + sv.words)
+                return
+            }
+            if !labRaw.isEmpty { labSet([], "") }
+            LabMem.wait = true
+            labNote(key.isEmpty ? "Audio senza titolo: ascolto…" : "«\(key)»: ascolto 30 secondi…")
+            frontRefresh()
             return
         }
         guard LabMem.wait, let w = labWant() else { return }
         LabMem.wait = false
-        if !w.f.isEmpty { labPush(key.isEmpty ? "correzione" : "correzione di «\(key)»", key: key.isEmpty ? nil : key) }
-        labSet(w.f, w.words)
-        if !key.isEmpty { labRemember(key, LabSave(f: w.f, words: w.words)) }
-        labNote((w.f.isEmpty ? "Niente da cambiare: " : "Applicata: ") + w.words)
-        if !w.f.isEmpty { diaryEvent("Laboratorio: " + w.words, who: "Laboratorio") }
+        if labMode == 4 {   // solo proposta: si mostra, non si cambia niente
+            LabMem.proposal = (key, w.f, w.words)
+            labNote(w.f.isEmpty ? "Proposta: niente da cambiare" : "Proposta: " + w.words + " · Applica o Salta")
+            if !w.f.isEmpty { flash("Laboratorio: proposta pronta · " + w.words) }
+        } else {
+            labPut(w.f, w.words, key: key)
+        }
+        frontRefresh()
     }
 }
