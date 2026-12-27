@@ -155,7 +155,7 @@ final class ConfrontoPage: FlippedView {
         // 0.48.9 i due suoni veri (grigio Parmenide, azzurro Tales a volume pari) e, sottile, la differenza (scala a destra)
         if two {
             func ys(_ db: Double) -> CGFloat { g.minY + CGFloat(min(1, max(0, -db / 48))) * g.height }   // 0 in alto, −48 dB in basso
-            for (spec, col, lw) in [(v.specIn, Theme.dim, CGFloat(1.8)), (v.specOut, Theme.accent, CGFloat(1.8))]   // 0.48.9 stesso spessore: il grigio piu' grosso sembrava sempre sopra {
+            for (spec, col, lw) in [(v.specIn, Theme.dim, CGFloat(1.8)), (v.specOut, Theme.accent, CGFloat(1.8))] {   // 0.48.9 stesso spessore: il grigio piu' grosso sembrava sempre sopra
                 let p = NSBezierPath()
                 for (i, c) in spec.enumerated() { let pt = NSPoint(x: x(c.f), y: ys(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
                 col.setStroke(); p.lineWidth = lw; p.stroke()
