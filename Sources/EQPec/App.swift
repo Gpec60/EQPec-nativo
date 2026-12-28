@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.4"
+let appVersion = "0.49.5"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1885,7 +1885,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let scena = sc.contains("voce") || sc.contains("parlato") ? 0.3 : sc.contains("classica") || sc.contains("barocc") ? 1.5 : 1.0
         var want: [String: Double] = ["timColore": 0, "timAttacco": 0, "timAria": 0, "timScena": scena,
                                       "pal1": half(bass), "pal3": half(pres), "pal4": half(sib), "pal5": half(air)]
-        if bySup { for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil } }
+        if bySup {
+            for k in ["timColore", "timAttacco", "timAria", "timScena"] { want[k] = nil }
+            want["pal0"] = 0; want["pal2"] = 0   // 0.49.5 Profondita' e Calore messi a mano restavano li' per sempre
+        }
         for k in ["pal1", "pal3", "pal4", "pal5"] { if let v = want[k], v > 0 { want[k] = (v * supBoostScale * 2).rounded() / 2 } }   // 0.18.1 somma entro +6 dB
         if airScene { for k in ["pal3", "pal4"] { if let v = want[k] { want[k] = max(-1, v) } } }   // 0.31.0
         // un obiettivo nuovo conta solo se la misura dopo lo conferma (entro 1 dB)
