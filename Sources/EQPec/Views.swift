@@ -764,7 +764,12 @@ enum Axis {
         cache[k] = v; return v
     }
     /// etichette in basso: 100, 1k, 10k, e 20k / 40k quando c'e' posto
-    static var labels: [(Double, String)] { [(100.0, "100"), (1000, "1k"), (10000, "10k")] + (fMax >= 40000 ? [(20000, "20k")] : []) + (fMax >= 80000 ? [(40000, "40k")] : []) }
+    static var labels: [(Double, String)] {
+        var v: [(Double, String)] = [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")]
+        if fMax >= 40000 { v.append((20000.0, "20k")) }
+        if fMax >= 80000 { v.append((40000.0, "40k")) }
+        return v
+    }
 }
 
 /// Etichetta che non taglia il testo: se non entra va a capo (se c'e' altezza per piu' righe),

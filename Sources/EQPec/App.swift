@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.1"
+let appVersion = "0.49.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -456,8 +456,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let volLabel = label("", 11, Theme.dim, align: .right)
     var searchResults: [HeadphoneCatalog.Entry] = []
     let hpLabel = label("", 10)
-    let toneSliders = (0..<3).map { _ in NSSlider(value: 0, minValue: -6, maxValue: 6, target: nil, action: nil) }   // 0.48.3 bassi, presenza, alti della cuffia
-    let toneValues = (0..<3).map { _ in label("", 11, Theme.ink) }
+    let toneSliders = (0..<4).map { _ in NSSlider(value: 0, minValue: -6, maxValue: 6, target: nil, action: nil) }   // 0.48.3 bassi, presenza, alti della cuffia
+    let toneValues = (0..<4).map { _ in label("", 11, Theme.ink) }
     let hpName2 = label("", 12, Theme.ink), volSlider2 = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil), volLabel2 = label("", 11, Theme.ink)
     static let latencyChoices: [(String, UInt32)] = [("Basso", 128), ("Normale", 256), ("Sicuro", 512)]
 
@@ -4213,7 +4213,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                            dspSummary.stringValue,
                            "Demiurgo: \(demiurgo ? "acceso" : "spento") · Supervisore: \(sup.on ? "acceso" : "spento") · Dioniso: \(dio?.name ?? "spento")",
                            "Filtri del Consigliere: " + (cur.advisor.isEmpty ? "nessuno" : cur.advisor.filter { $0.enabled }.map { $0.summary }.joined(separator: " · ")),
-                           "Cuffia: \(cur.profile.name), bassi \(profTone[0]) dB, presenza \(profTone[1]) dB, alti \(profTone[2]) dB",
+                           "Cuffia: \(cur.profile.name), bassi \(profTone[0]) dB, medi \(profTone[3]) dB, presenza \(profTone[1]) dB, alti \(profTone[2]) dB",
                            "I miei filtri: " + (cur.filters.isEmpty ? "nessuno" : cur.filters.filter { $0.enabled }.map { $0.summary }.joined(separator: " · "))]
         try? t.joined(separator: "\n").write(to: dir.appendingPathComponent(base + " regolazioni.txt"), atomically: true, encoding: .utf8)
         Log.write("campione salvato: \(dir.path)/\(base) (\(String(format: "%.1f", sec)) s)")
@@ -4246,9 +4246,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     /// 0.48.3 bassi, presenza e alti della cuffia (dB, -6..+6), per profilo: si aggiungono al profilo senza cambiarlo
     var profTone: [Double] {
-        if let v = (d.dictionary(forKey: "profTone") as? [String: [Double]])?[cur.profile.name], v.count == 3 { return v.map { max(-6, min(6, $0)) } }
+        if let v = (d.dictionary(forKey: "profTone") as? [String: [Double]])?[cur.profile.name], v.count == 3 || v.count == 4 {   // 0.49.2 il quarto sono i medi
+            let c: [Double] = v.map { max(-6, min(6, $0)) }
+            return c.count == 3 ? c + [0] : c
+        }
         let old = (d.dictionary(forKey: "profTreble") as? [String: Double])?[cur.profile.name] ?? 0   // da 0.48.1
-        return [0, 0, max(-6, min(6, old))]
+        return [0, 0, max(-6, min(6, old)), 0]
     }
     var profTreble: Double { profTone[2] }
     var profExtra: [Filter] {
@@ -4257,18 +4260,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if t[0] != 0 { f.append(Filter(type: "lowshelf", freq: 120, gain: t[0], q: 0.7)) }
         if t[1] != 0 { f.append(Filter(type: "peaking", freq: 2500, gain: t[1], q: 0.8)) }
         if t[2] != 0 { f.append(Filter(type: "highshelf", freq: 4000, gain: t[2], q: 0.7)) }
+        if t[3] != 0 { f.append(Filter(type: "peaking", freq: 700, gain: t[3], q: 0.7)) }   // 0.49.2 medi
         return f
     }
     func toneRefresh() {
         let t = profTone, on = !cur.profile.filters.isEmpty
-        for k in 0..<3 {
+        for k in 0..<4 {
             toneSliders[k].doubleValue = t[k]; toneSliders[k].isEnabled = on
             toneValues[k].stringValue = String(format: "%+.1f dB", t[k]).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
         }
         hpName2.stringValue = on ? "Cuffia: " + cur.profile.name : "Nessun profilo cuffia: scegline uno (Cerca cuffia, a destra)"
     }
     @objc func toneMoved(_ s: NSSlider) {
-        let k = max(0, min(2, s.tag)), v = (s.doubleValue * 2).rounded() / 2
+        let k = max(0, min(3, s.tag)), v = (s.doubleValue * 2).rounded() / 2
         let name: String = cur.profile.name
         guard !cur.profile.filters.isEmpty, v != profTone[k] else { toneRefresh(); return }
         dioChange {   // a volume pari
@@ -4276,7 +4280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             var t = profTone; t[k] = v; m[name] = t; d.set(m, forKey: "profTone")
         }
         applySetup(); refreshCurve(); saveState(); refreshHPLabel(); toneRefresh()
-        let what = ["Bassi", "Presenza", "Alti"][k]
+        let what = ["Bassi", "Presenza", "Alti", "Medi"][k]
         diaryEvent(String(format: "%@ della cuffia %@: %+.1f dB", what, name, v), who: "Tu")
         flash(String(format: "%@ della cuffia: %+.1f dB, volume pari", what, v).replacingOccurrences(of: "-", with: "−"))
     }
@@ -4493,9 +4497,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             head.frame = NSRect(x: 0, y: yy, width: 380, height: 14); spacePanel.addSubview(head)
             hpName2.frame = NSRect(x: 0, y: yy + 16, width: 380, height: 18); hpName2.lineBreakMode = .byTruncatingTail; spacePanel.addSubview(hpName2)   // 0.48.7 sotto il titolo: a destra c'e' la misura
             yy += 40
-            let tips = ["Bassi sotto i 120 Hz", "Presenza intorno a 2,5 kHz (voci, attacco degli strumenti)", "Alti sopra i 4 kHz"]
-            for k in 0..<3 {
-                let t = label(["Bassi", "Presenza", "Alti"][k], 12, Theme.ink); t.frame = NSRect(x: 0, y: yy, width: 80, height: 18); spacePanel.addSubview(t)
+            let tips = ["Bassi sotto i 120 Hz", "Presenza intorno a 2,5 kHz (voci, attacco degli strumenti)", "Alti sopra i 4 kHz", "Medi intorno a 700 Hz (corpo delle voci e degli strumenti)"]
+            for k in [0, 3, 1, 2] {   // bassi, medi, presenza, alti
+                let t = label(["Bassi", "Presenza", "Alti", "Medi"][k], 12, Theme.ink); t.frame = NSRect(x: 0, y: yy, width: 80, height: 18); spacePanel.addSubview(t)
                 let s = toneSliders[k]; s.tag = k; s.controlSize = .small; s.isContinuous = false; s.numberOfTickMarks = 25; s.allowsTickMarkValuesOnly = true
                 s.target = self; s.action = #selector(toneMoved(_:)); s.toolTip = tips[k] + ": da −6 a +6 dB sopra al profilo cuffia, a volume pari. Si ricorda per ogni profilo."
                 s.frame = NSRect(x: 84, y: yy - 2, width: 220, height: 22); spacePanel.addSubview(s)
@@ -4513,10 +4517,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                             "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
                             "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
                             "Stop: niente più analisi. Una correzione già messa resta su questo brano e al prossimo si toglie.",
-                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani."]
+                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani.",
+                            "Fatto: quello che chiedeva il Laboratorio l'hai già regolato tu. Le tue regolazioni restano e su questo brano non chiede altro. Annulla toglie il segno."]
             var bx: CGFloat = 392
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(134)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(52)), ("Annulla", 2, CGFloat(64)), ("Stop", 1, CGFloat(60)), ("Inizia", 5, CGFloat(70))].enumerated() {
-                if tag == 1 { bx = 180 }   // a sinistra: Finestra, Inizia, Stop
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(134)), ("A tutti i brani", 3, CGFloat(114)), ("Salta", 4, CGFloat(58)), ("Annulla", 2, CGFloat(80)), ("Stop", 1, CGFloat(60)), ("Inizia", 5, CGFloat(70)), ("Fatto", 6, CGFloat(60))].enumerated() {
+                if tag == 1 { bx = 180 }   // a sinistra: Finestra, Inizia, Stop, Annulla
+                if tag == 2 { bx = 244 }
+                if tag == 6 { bx = 392 + 136 + 116 + 60 }   // 0.49.2 a destra, dopo Salta
                 if tag == 5 { bx = 106 }
                 let b = NSButton(title: t, target: Confronto.shared, action: #selector(Confronto.labButtonMini(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]; b.font = Theme.font(12, .regular)   // 0.48.9 «Applica al brano» intero

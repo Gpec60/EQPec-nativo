@@ -34,9 +34,10 @@ final class ConfrontoView: FlippedView {
             let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 ? 1.2 : 0.5; p.stroke()
             Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db) - 7), size: 10, align: .left)
         }
-        for f in [100.0, 1000, 10000] {
-            let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = 0.5; p.stroke()
-            Theme.draw(f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))", at: NSPoint(x: x(f), y: g.maxY + 3), size: 10)
+        for (f, l) in ConfrontoPage.marks {
+            Theme.line.setStroke()
+            let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = f == 100 || f == 1000 || f == 10000 ? 0.6 : 0.25; p.stroke()
+            Theme.draw(l, at: NSPoint(x: x(f), y: g.maxY + 8), size: 10)
         }
         for (i, e) in Self.zoneEdges.enumerated() where i < zones.count {
             let cx = (x(e.0) + x(e.1)) / 2, v = zones[i]
@@ -123,6 +124,7 @@ final class ConfrontoMini: FlippedView {
 /// 0.48.9 la misura dal vivo a pagina intera in Odisseo: grafico in alto, sotto a sinistra chi aggiunge, a destra cosa servirebbe e la correzione
 final class ConfrontoPage: FlippedView {
     weak var big: ConfrontoView?
+    static let marks: [(Double, String)] = [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")]
     private func t(_ s: String, _ r: NSRect, _ size: CGFloat, _ c: NSColor, _ w: NSFont.Weight = .regular) -> CGFloat {
         let a = NSAttributedString(string: s, attributes: [.font: Theme.font(size, w), .foregroundColor: c])
         let h = a.boundingRect(with: NSSize(width: r.width, height: 400), options: [.usesLineFragmentOrigin]).height
@@ -146,12 +148,17 @@ final class ConfrontoPage: FlippedView {
         Theme.line.setStroke()
         let two = v.specIn.count > 1 && v.specOut.count > 1   // 0.48.9 i due suoni veri: scala a sinistra; la differenza: scala a destra
         for (k, db) in [-12.0, -6, 0, 6, 12].enumerated() {
+            Theme.line.setStroke()   // le scritte cambiano il colore: la griglia era diventata arancio
             let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 && !two ? 1.2 : 0.4; p.stroke()
             let left = two ? (k == 4 ? "0" : String(format: "%.0f", -12.0 * Double(4 - k))) : String(format: "%+.0f", db)
             Theme.draw(left.replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db)), size: 9, color: two ? Theme.dim : Theme.dim, align: .left)
             if two { Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.maxX + 2, y: y(db)), size: 9, color: Theme.amber, align: .left) }
         }
-        for f in [100.0, 1000, 10000] { let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = 0.4; p.stroke() }
+        for (f, l) in Self.marks {   // 0.49.2 le frequenze sotto il grafico
+            Theme.line.setStroke()
+            let p = NSBezierPath(); p.move(to: NSPoint(x: x(f), y: g.minY)); p.line(to: NSPoint(x: x(f), y: g.maxY)); p.lineWidth = f == 100 || f == 1000 || f == 10000 ? 0.6 : 0.25; p.stroke()
+            Theme.draw(l, at: NSPoint(x: x(f), y: g.maxY + 8), size: 9, color: Theme.dim)
+        }
         // 0.48.9 i due suoni veri (grigio Parmenide, azzurro Tales a volume pari) e, sottile, la differenza (scala a destra)
         if two {
             func ys(_ db: Double) -> CGFloat { g.minY + CGFloat(min(1, max(0, -db / 48))) * g.height }   // 0 in alto, −48 dB in basso
@@ -173,11 +180,11 @@ final class ConfrontoPage: FlippedView {
         if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 8), size: 13, color: Theme.text) }
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
             let cx = (x(e.0) + x(e.1)) / 2, z = v.zones[i]
-            Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 3), size: 10, color: Theme.dim)
-            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 16), size: 12, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
+            Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 22), size: 10, color: Theme.dim)
+            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 36), size: 12, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
         }
         // sotto a sinistra: chi aggiunge
-        let top: CGFloat = g.maxY + 42, lw: CGFloat = 380
+        let top: CGFloat = g.maxY + 52, lw: CGFloat = 380
         head("CHI AGGIUNGE (dB rispetto a 1 kHz)", 0, top)
         let c0: CGFloat = 132, cw = (lw - c0) / CGFloat(ConfrontoView.zoneNames.count)
         for (i, n) in ConfrontoView.zoneNames.enumerated() { Theme.draw(String(n.prefix(4)), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: top + 18), size: 9, color: Theme.dim) }
@@ -261,10 +268,11 @@ final class Confronto: NSObject, NSWindowDelegate {
                             "Salta: questo suggerimento no. Il brano resta senza correzione e non se la riprende; con «A tutti i brani» si va avanti col prossimo. Dove salti spesso, la correzione impara a fare meno.",
                             "Un passo indietro a ogni pressione (correzione di un brano, Salta, Stop, Applica), fino a com'era prima del primo Applica.",
                             "Stop: niente più analisi. Una correzione già messa resta su questo brano e al prossimo si toglie.",
-                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani."]
+                            "Inizia: ascolto ogni brano 30 secondi e ti propongo cosa migliorare. Non cambio niente finché non premi Applica al brano o A tutti i brani.",
+                            "Fatto: quello che chiedeva il Laboratorio l'hai già regolato tu. Le tue regolazioni restano e su questo brano non chiede altro. Annulla toglie il segno."]
             var bx: CGFloat = 900 - 464
-            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(60)), ("Annulla", 2, CGFloat(70)), ("Stop", 1, CGFloat(56)), ("Inizia", 5, CGFloat(64))].enumerated() {
-                if tag == 5 { bx = 20 }   // Inizia a sinistra
+            for (i, (t, tag, wd)) in [("Applica al brano", 0, CGFloat(128)), ("A tutti i brani", 3, CGFloat(118)), ("Salta", 4, CGFloat(60)), ("Annulla", 2, CGFloat(70)), ("Stop", 1, CGFloat(56)), ("Inizia", 5, CGFloat(64)), ("Fatto", 6, CGFloat(64))].enumerated() {
+                if tag == 5 { bx = 20 }   // Inizia e Fatto a sinistra
                 let b = NSButton(title: t, target: self, action: #selector(labButton(_:)))
                 b.tag = tag; b.bezelStyle = .rounded; b.toolTip = tips[i]
                 b.frame = NSRect(x: bx, y: 780 - 150 + 16, width: wd, height: 28); bx += wd + 4
@@ -330,6 +338,16 @@ final class Confronto: NSObject, NSWindowDelegate {
         let di: Double = a1 * s1 + a2 * s2
         return (nr * nr + ni * ni) / max(1e-30, dr * dr + di * di)
     }
+    /// 0.49.2 media (dB) in ogni zona della tabella, rispetto a un riferimento
+    private static func zoneMeans(_ c: [Double], minus ref: Double) -> [Double] {
+        var out: [Double] = []
+        for e in ConfrontoView.zoneEdges {
+            var sum = 0.0, cnt = 0.0
+            for (i, f) in centers.enumerated() where f >= e.0 && f < e.1 { sum += c[i] - ref; cnt += 1 }
+            out.append(cnt > 0 ? sum / cnt : 0)
+        }
+        return out
+    }
     /// 0.49.1 peso K (BS.1770): quanto conta ogni frequenza nel volume che si sente
     private static func kWeight(_ f: Double) -> Double {
         let shelf = biquadPow(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585, f)
@@ -391,9 +409,12 @@ final class Confronto: NSObject, NSWindowDelegate {
     /// chi aggiunge e cosa servirebbe
     private func fill(_ a: AppController, _ zs: [Double]?) {
         func uf(_ u: UserFilter, _ f: Double) -> Double { Confronto.ufDb(u, f) }
+        var known = [Double](repeating: 0, count: Self.centers.count)   // 0.49.2 somma di quello che la tabella sa spiegare
         func row(_ name: String, _ g: (Double) -> Double) -> ConfrontoView.Row? {
-            let ref = g(1000)
-            let v = ConfrontoView.zoneCenters.map { g($0) - ref }
+            // 0.49.2 media sulla zona intera, non solo il centro: un taglio stretto (es. −12 dB a 5 kHz) prima non si vedeva
+            let c: [Double] = Self.centers.map { g($0) }
+            for i in 0..<c.count { known[i] += c[i] }
+            let v = Self.zoneMeans(c, minus: g(1000))
             return v.contains(where: { abs($0) >= 0.25 }) ? ConfrontoView.Row(name: name, v: v) : nil
         }
         var rows: [ConfrontoView.Row] = []
@@ -413,14 +434,36 @@ final class Confronto: NSObject, NSWindowDelegate {
         if let r = row("Correzione del Laboratorio", { f in lab.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
         let extra = a.dioFilters + a.tirFront
         if let r = row(a.dio != nil ? "Dioniso «\(a.dio?.name ?? "")»" : "Tiranno", { f in extra.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
-        var fr = ConfrontoView.zoneCenters + [1000], gout = [Double](repeating: 0, count: fr.count)
+        var fr = Self.centers + [1000], gout = [Double](repeating: 0, count: fr.count)
         eqc_group_response(a.audio.dsp, Int32(EQC_GROUP_DSP), &fr, &gout, Int32(fr.count))
         let names: [String] = a.dioDspNames + a.autoDspNames.filter { !a.dioDspNames.contains($0) }
         let dspName: String = "DSP" + (names.isEmpty ? "" : " (" + names.joined(separator: ", ") + ")")
         let g1k = gout[fr.count - 1]
-        let dv = (0..<ConfrontoView.zoneCenters.count).map { gout[$0] - g1k }
+        for i in 0..<Self.centers.count { known[i] += gout[i] }
+        let dv = Self.zoneMeans(Array(gout.prefix(Self.centers.count)), minus: g1k)
         if dv.contains(where: { abs($0) >= 0.25 }) { rows.append(ConfrontoView.Row(name: dspName, v: dv)) }
         else if !names.isEmpty { rows.append(ConfrontoView.Row(name: dspName + ": sala e spazio, non cambiano l'equilibrio", v: dv)) }
+        // 0.49.2 il resto: quello che si misura e che le righe sopra non spiegano (Palette, Pultec, nastro, armoniche, Timbro)
+        if zs != nil, pIn.count == Self.centers.count, pOut.count == pIn.count {
+            let tot: Double = pIn.reduce(0, +)
+            var rest = [Double?](repeating: nil, count: pIn.count)
+            for i in 0..<pIn.count where pIn[i] > tot * 1e-6 { 
+                let up: Double = max(1e-30, pOut[i]), dn: Double = max(1e-30, pIn[i])
+                let meas: Double = 10 * log10(up / dn)
+                rest[i] = meas - known[i]
+            }
+            let near: [Double] = (14...16).compactMap { rest[$0] }   // intorno a 1 kHz
+            if !near.isEmpty {
+                let ref: Double = near.reduce(0, +) / Double(near.count)
+                var rv: [Double] = []
+                for e in ConfrontoView.zoneEdges {
+                    var sum = 0.0, cnt = 0.0
+                    for (i, c) in Self.centers.enumerated() where c >= e.0 && c < e.1 { if let x = rest[i] { sum += x - ref; cnt += 1 } }
+                    rv.append(cnt > 0 ? sum / cnt : 0)
+                }
+                if rv.contains(where: { abs($0) >= 0.7 }) { rows.append(ConfrontoView.Row(name: "Palette e colore", v: rv)) }
+            }
+        }
         view.rows = rows
 
         // cosa servirebbe
@@ -437,11 +480,13 @@ final class Confronto: NSObject, NSWindowDelegate {
         // migliorare non vuol dire tornare a Parmenide. Dall'originale si avvisa solo quando ci si allontana molto.
         if let z = zs {
             if let v = view.volDb, abs(v) >= 1.5 { adv.append(String(format: "Volume %+.1f dB rispetto all'originale: il confronto con Parmenide non è alla pari.", v).replacingOccurrences(of: "-", with: "−")) }
-            if let n = a.labNeed(includeLab: true) {
+            if let dn = a.labDone {   // 0.49.2 l'hai fatto o saltato: non lo richiedo
+                adv.append(dn == "fatto" ? "Fatto da te: su questo brano non chiedo altro." : "Saltato da te: su questo brano non lo ripeto.")
+            } else if let n = a.labNeed(includeLab: true) {
                 if n.parts.isEmpty {
                     adv.append(a.labMode != 0 && !a.labChain.isEmpty ? "La correzione del Laboratorio ha già dato a questo brano quello che serviva." : "Per \(n.genre) è al punto giusto: niente da migliorare di sensibile.")
                 } else {
-                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande)." : a.labActive ? ". La correzione lo fa dopo 30 secondi di ascolto." : a.labMode == 4 ? ". Per metterlo: Applica al brano." : ". Premi Inizia e poi Applica: lo fa Tales."))
+                    adv.append("Servirebbe: " + n.parts.joined(separator: " · ") + (a.labDecidedHere ? ". La correzione questo non lo tocca: puoi farlo tu (Alcmeone · Cuffia o Bande), poi premi Fatto. Oppure Salta." : a.labActive ? ". La correzione lo fa dopo 30 secondi di ascolto." : a.labMode == 4 ? ". Per metterlo: Applica al brano." : ". Premi Inizia e poi Applica: lo fa Tales."))
                 }
                 for t in n.notes { adv.append(t.prefix(1).uppercased() + t.dropFirst() + ".") }
             } else {
@@ -482,6 +527,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         case 1: a.labStop()
         case 4: a.labSkip()
         case 5: a.labStart(); startLab()
+        case 6: a.labDid()
         default: a.labUndo()   // 0.48.9 il giro resta: Annulla puo' riportare a una correzione attiva
         }
         fill(a, view.zones.isEmpty ? nil : view.zones)
