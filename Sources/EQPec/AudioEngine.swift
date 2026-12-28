@@ -271,7 +271,8 @@ final class AudioEngine {
         // stessa frequenza su BlackHole e uscita: la correzione deriva lavora solo sui ppm
         let rate = out.nominalRate > 0 ? out.nominalRate : 48000
         // 0.40.3 a 96 kHz lo stesso numero di campioni dura la meta': il Mac faceva dei fermi. Si tiene lo stesso tempo
-        if rate > 50000 { bufferFrames = min(4096, bufferFrames * (rate > 100000 ? 4 : 2)) }
+        // 0.49.0 ma i calcoli a 96 kHz sono anche il doppio: con lo stesso tempo si arrivava al limite (11,8 ms su 10,7). Tempo doppio
+        if rate > 50000 { bufferFrames = min(4096, bufferFrames * (rate > 100000 ? 8 : 4)) }
         if bh.nominalRate != rate {
             CA.set(bh.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(rate))
         }
