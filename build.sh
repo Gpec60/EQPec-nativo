@@ -1,11 +1,52 @@
 #!/bin/bash
 # EQPec - compila l'app e crea il dmg sul Mac (macOS 11 Big Sur o successivi).
 # Uso: apri Terminale nella cartella dei sorgenti e scrivi   ./build.sh
+# Compila e installa da solo (chiude EQPec, lo sostituisce in Applicazioni, lo riapre):   ./build.sh --installa
+# Torna alla versione di prima, se quella nuova non va:   ./build.sh --torna-indietro
 # Risultato: dist/EQPec.app e dist/EQPec-<versione>.dmg
 set -euo pipefail
 cd "$(dirname "$0")"
 
 say() { printf '\n== %s\n' "$*"; }
+
+DEST=/Applications/EQPec.app
+OLD="$PWD/.precedente/EQPec.app"
+
+# chiude EQPec come fa il menu Esci (cosi' rimette a posto uscita e volume). Mai a forza.
+close_app() {
+  pgrep -x EQPec >/dev/null || return 0
+  echo "  chiudo EQPec (se ti chiede qualcosa, rispondi nella sua finestra)"
+  osascript -e 'with timeout of 5 seconds' -e 'tell application id "it.eqpec.nativo" to quit' -e 'end timeout' >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do pgrep -x EQPec >/dev/null || return 0; sleep 1; done
+  return 1
+}
+
+# mette l'app $1 in Applicazioni; quella di prima, se c'e', va in $2
+put_app() {
+  if ! close_app; then echo "  EQPec e' ancora aperto: chiudilo tu e riscrivi il comando. Non ho cambiato niente."; exit 1; fi
+  if [ ! -w /Applications ] || { [ -e "$DEST" ] && [ ! -w "$DEST" ]; }; then
+    echo "  Non ho il permesso di scrivere in Applicazioni: trascina l'app a mano dalla finestra che si apre."
+    open "$(dirname "$1")"; exit 1
+  fi
+  rm -rf "$DEST.nuova"
+  ditto "$1" "$DEST.nuova"
+  codesign --verify "$DEST.nuova"
+  if [ -e "$DEST" ]; then
+    mkdir -p "$(dirname "$2")"; rm -rf "$2"; ditto "$DEST" "$2"; rm -rf "$DEST"
+  fi
+  mv "$DEST.nuova" "$DEST"
+  open "$DEST"
+}
+
+if [ "${1:-}" = "--torna-indietro" ]; then
+  [ -d "$OLD" ] || { echo "Non c'e' una versione di prima da rimettere."; exit 1; }
+  say "Rimetto la versione di prima"
+  T=$(mktemp -d); ditto "$OLD" "$T/EQPec.app"
+  put_app "$T/EQPec.app" "$OLD"
+  rm -rf "$T"
+  say "FATTO: riaperto EQPec $(defaults read "$DEST/Contents/Info" CFBundleShortVersionString)"
+  exit 0
+fi
 
 # 1) Strumenti di Apple (Strumenti da riga di comando o Xcode)
 if ! xcrun --find swift >/dev/null 2>&1 || ! xcrun --find clang++ >/dev/null 2>&1; then
@@ -21,7 +62,7 @@ VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
 say "EQPec $VER"
 
 # 2) Prove del motore audio (C++). Per saltarle: ./build.sh --senza-prove
-if [ "${1:-}" != "--senza-prove" ]; then
+if [ "${1:-}" != "--senza-prove" ] && [ "${1:-}" != "--installa" ]; then
   say "Prove del motore audio"
   T=$(mktemp -d)
   for t in core studio filters native impianto protect solo colore dac timbre analog dr bitperfect dacan famosi match sapori room universo stress; do
@@ -84,6 +125,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --deep --sign - "$APP"
 codesign --verify "$APP"
+if [ "${1:-}" = "--installa" ]; then
+  say "Installo EQPec $VER"
+  put_app "$APP" "$OLD"
+  say "FATTO: EQPec $VER e' installato e aperto"
+  echo "Se non va bene:  ./build.sh --torna-indietro"
+  exit 0
+fi
 mkdir -p dist/dmg && cp -R "$APP" dist/dmg/ && ln -s /Applications dist/dmg/Applicazioni
 cp scripts/Disinstalla_driver_EQPec.command dist/dmg/
 chmod +x dist/dmg/Disinstalla_driver_EQPec.command
