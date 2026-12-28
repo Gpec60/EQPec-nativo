@@ -10,7 +10,10 @@ permissions:
   contents: write
 jobs:
   mac:
-    runs-on: macos-15-intel
+    # Apple Silicon: i Mac Intel di GitHub spesso non arrivano. L'app esce universale (Intel + Apple Silicon)
+    runs-on: macos-15
+    env:
+      EQPEC_UNIVERSALE: "1"
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +21,20 @@ jobs:
         run: |
           chmod +x build.sh scripts/*.sh
           ./build.sh --senza-prove
+      - name: Controllo Intel e macOS 11
+        run: |
+          set -euo pipefail
+          A=dist/EQPec.app/Contents
+          for f in "$A/MacOS/EQPec" "$A/Resources/EQPec.driver/Contents/MacOS/EQPec"; do
+            echo "== $f"
+            lipo -info "$f"
+            lipo "$f" -verify_arch x86_64
+            MIN=$(vtool -arch x86_64 -show-build "$f" | awk '$1=="minos" || $1=="version" {print $2; exit}')
+            echo "macOS minimo Intel: $MIN"
+            case "$MIN" in 11.0|11.0.0|10.*) ;; *) echo "ERRORE: non va su macOS 11.0"; exit 1;; esac
+            otool -arch x86_64 -L "$f"
+            if otool -arch x86_64 -L "$f" | grep -q '@rpath'; then echo "ERRORE: librerie non incluse nell'app"; exit 1; fi
+          done
       - name: Foto delle pagine e controllo delle sovrapposizioni
         continue-on-error: true
         timeout-minutes: 5
@@ -40,4 +57,4 @@ jobs:
           printf '%s\n%s\n%s\n' "$VER" "$(shasum -a 256 EQPec.zip | cut -d' ' -f1)" "$GITHUB_SHA" > EQPec.txt
           cat EQPec.txt
           gh release delete prova -y --cleanup-tag || true
-          gh release create prova EQPec.zip EQPec.txt --prerelease --target "$GITHUB_SHA" --title "EQPec $VER (prova)" --notes "App pronta per Mac Intel. Si installa con ./build.sh --scarica"
+          gh release create prova EQPec.zip EQPec.txt --prerelease --target "$GITHUB_SHA" --title "EQPec $VER (prova)" --notes "App pronta per Mac Intel e Apple Silicon. Si installa con ./build.sh --scarica"
