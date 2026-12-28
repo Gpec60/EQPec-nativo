@@ -320,6 +320,22 @@ final class Confronto: NSObject, NSWindowDelegate {
         return out
     }
 
+    /// guadagno in potenza di un biquad a 48 kHz (a0 = 1)
+    private static func biquadPow(_ b0: Double, _ b1: Double, _ b2: Double, _ a1: Double, _ a2: Double, _ f: Double) -> Double {
+        let w: Double = 2 * Double.pi * f / 48000
+        let c1: Double = cos(w), s1: Double = sin(w), c2: Double = cos(2 * w), s2: Double = sin(2 * w)
+        let nr: Double = b0 + b1 * c1 + b2 * c2
+        let ni: Double = b1 * s1 + b2 * s2
+        let dr: Double = 1 + a1 * c1 + a2 * c2
+        let di: Double = a1 * s1 + a2 * s2
+        return (nr * nr + ni * ni) / max(1e-30, dr * dr + di * di)
+    }
+    /// 0.49.1 peso K (BS.1770): quanto conta ogni frequenza nel volume che si sente
+    private static func kWeight(_ f: Double) -> Double {
+        let shelf = biquadPow(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585, f)
+        let high = biquadPow(1, -2, 1, -1.99004745483398, 0.99007225036621, f)
+        return shelf * high
+    }
     private func tick() {
         guard let a = app else { return }
         let album: String = a.lastAlbum.isEmpty ? "" : " · " + a.lastAlbum
@@ -347,8 +363,12 @@ final class Confronto: NSObject, NSWindowDelegate {
             else { for i in 0..<bi.count { pIn[i] += (bi[i] - pIn[i]) * 0.12; pOut[i] += (bo[i] - pOut[i]) * 0.12 } }
         }
         guard !pIn.isEmpty else { view.note = "In attesa di musica…"; fill(a, nil); view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true; return }
-        let tin = pIn.reduce(0, +), tout = pOut.reduce(0, +)
-        let vol = 10 * log10(max(1e-30, tout) / max(1e-30, tin))
+        let tin = pIn.reduce(0, +)
+        // 0.49.1 volume pari come lo sente l'orecchio (pesi K, BS.1770): con la somma semplice comandavano i bassi,
+        // e bastava aggiungerne un po' perche' tutta la curva azzurra finisse sotto la grigia
+        var kin = 0.0, kout = 0.0
+        for (i, c) in Self.centers.enumerated() { let w = Self.kWeight(c); kin += pIn[i] * w; kout += pOut[i] * w }
+        let vol = 10 * log10(max(1e-30, kout) / max(1e-30, kin))
         view.volDb = vol
         var cv: [(f: Double, db: Double)] = []
         for (i, c) in Self.centers.enumerated() where pIn[i] > tin * 1e-7 { cv.append((c, 10 * log10(max(1e-30, pOut[i]) / max(1e-30, pIn[i])) - vol)) }
