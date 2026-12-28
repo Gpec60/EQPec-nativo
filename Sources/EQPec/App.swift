@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.3"
+let appVersion = "0.49.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -235,6 +235,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var scr = ScreenData(), scrTrack = "\u{1}", scrDistAt = Date.distantPast, scrHarmKey = ""   // 0.25.0 schermi
     var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0, scrFast = 0, scrLim = 0.0, scrSilent = 0   // scrSilent: mezzi secondi di silenzio in ingresso
     var posClock = 0.0, posAt = Date.distantPast   // 0.25.0 il tempo del brano scorre da solo fra una lettura e l'altra
+    let handButton = NSButton(title: "", target: nil, action: nil)   // 0.49.4 ridai al Demiurgo
     let vivoPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.48.9 pagina Dal vivo
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
     var needleTimer: Timer?, needleAt = 0.0, dacShown = "", dacFrom = "", dacAt = Date.distantPast, filterShown = -1
@@ -4546,6 +4547,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let full = NSButton(title: "Finestra…", target: self, action: #selector(confrontoOpen)); full.bezelStyle = .rounded
             full.toolTip = "La stessa misura in una finestra a parte, che puoi tenere aperta mentre giri le altre pagine."
             full.frame = NSRect(x: 0, y: 446, width: 100, height: 28); vivoPanel.addSubview(full)
+            handButton.target = self; handButton.action = #selector(handPressed); handButton.bezelStyle = .rounded; handButton.font = Theme.font(12, .regular)
+            handButton.toolTip = "Questi li hai mossi tu a mano, quindi restano fermi per ogni brano e ogni cuffia. Premi e tornano al Demiurgo; premi ancora e tornano i tuoi valori."
+            handButton.frame = NSRect(x: 0, y: 414, width: 384, height: 28); handButton.isHidden = true; vivoPanel.addSubview(handButton)
         }
         put(vivoPanel, 32, 138, 768, 480)
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)

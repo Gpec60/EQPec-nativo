@@ -12,6 +12,7 @@ enum LabMem {
     static var wait = false
     static var log: [String] = []
     static let probe = ColorProbe()   // 0.49.3 motore di prova suo, per il tono di Palette e nastro
+    static var colCache: [Data: [Double]] = [:]
     /// 0.48.9 i passi fatti, per Annulla che torna indietro uno alla volta
     struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave?; var damp: [Double]? = nil; var wait = false
         var proposal: (key: String, f: [Filter], words: String)? = nil
@@ -60,6 +61,63 @@ extension AppController {
         Log.write("Laboratorio: " + t)
     }
 
+    /// 0.49.4 il tono (dB rispetto a 1 kHz) di Palette, toni e nastro, DAC. Si ricalcola solo se cambia una regolazione
+    func colorParts(_ fr: [Double]) -> [(name: String, v: [Double])] {
+        let fs: Double = audio.sampleRate > 0 ? audio.sampleRate : 44100
+        let a = DACPanel.shared.analogSetting()
+        var pal = a, ton = a
+        pal.bax_bass = 0; pal.bax_treble = 0; pal.pul_low_boost = 0; pal.pul_low_atten = 0; pal.pul_high_boost = 0; pal.pul_high_atten = 0; pal.tape_on = 0; pal.harm_type = 0
+        ton.palette = (0, 0, 0, 0, 0, 0); ton.harm_type = 0
+        let dac = DACPanel.shared.dacSetting()
+        func key<T>(_ tag: UInt8, _ x: T) -> Data {
+            var k = Data([tag, UInt8(min(255, fr.count))])
+            withUnsafeBytes(of: x) { k.append(contentsOf: $0) }
+            withUnsafeBytes(of: fs) { k.append(contentsOf: $0) }
+            return k
+        }
+        func get(_ k: Data, _ make: () -> [Double]) -> [Double] {
+            if let v = LabMem.colCache[k] { return v }
+            let v = make()
+            if LabMem.colCache.count > 60 { LabMem.colCache = [:] }
+            LabMem.colCache[k] = v
+            return v
+        }
+        return [(name: "Palette", v: get(key(1, pal)) { LabMem.probe.response(pal, fs, fr) }),
+                (name: "Toni e nastro", v: get(key(2, ton)) { LabMem.probe.response(ton, fs, fr) }),
+                (name: "DAC", v: get(key(3, dac)) { LabMem.probe.response(dac: dac, fs, fr) })]
+    }
+
+    // ---- 0.49.4 quello che hai mosso a mano resta fermo: qui si vede e si ridà ----
+    static let handKeys: [String] = ["DAC", "Timbro", "Armoniche", "Palette", "Nastro", "Analogico"]
+    var handFixed: [String] { sup.on ? Self.handKeys.filter { sup.mode($0) == .fixed } : [] }
+    func handRefresh() {
+        let f = handFixed, old = d.stringArray(forKey: "handOld") ?? []
+        handButton.isHidden = f.isEmpty && old.isEmpty
+        handButton.title = !f.isEmpty ? "Ridai al Demiurgo: " + f.joined(separator: ", ") : "Rimetti i miei: " + old.joined(separator: ", ")
+    }
+    @objc func handPressed() {
+        let f = handFixed
+        if !f.isEmpty {
+            var keep: [String: Any] = [:]
+            for k in Self.supKeys where !["advisorAuto", "advisorDSP"].contains(k) { if let o = d.object(forKey: k) { keep[k] = o } }
+            d.set(keep, forKey: "handVals"); d.set(f, forKey: "handOld")
+            for s in f { sup.setMode(s, .auto); supModeChanged(s, .auto, quiet: true) }
+            sup.log("ridato al Demiurgo: " + f.joined(separator: ", "))
+            flash("Ridato al Demiurgo: " + f.joined(separator: ", ") + ". Cambia piano, in circa un minuto")
+        } else if let old = d.stringArray(forKey: "handOld"), !old.isEmpty {
+            var put: [String: Any] = [:]
+            for (k, x) in d.dictionary(forKey: "handVals") ?? [:] {
+                if let s = supScenario(ofKey: k), old.contains(s) { put[k] = Supervisor.typed(k, x) }
+            }
+            DACPanel.shared.supSet(put)
+            for s in old { sup.setMode(s, .fixed) }
+            d.removeObject(forKey: "handOld"); d.removeObject(forKey: "handVals")
+            sup.log("rimessi i tuoi valori: " + old.joined(separator: ", "))
+            flash("Rimessi i tuoi valori: " + old.joined(separator: ", "))
+        }
+        handRefresh(); frontRefresh()
+    }
+
     /// quanto la catena fa gia' (senza lo strato del Laboratorio) a bassi, presenza e alti, rispetto a 1 kHz
     func labAlready(includeLab: Bool = false) -> (b: Double, p: Double, a: Double) {
         var parts: [(Double) -> Double] = []
@@ -83,8 +141,9 @@ extension AppController {
         var fr: [Double] = [1000, 100, 2000, 3000, 4000, 8000, 12000], g = [Double](repeating: 0, count: 7)
         eqc_group_response(audio.dsp, Int32(EQC_GROUP_DSP), &fr, &g, 7)
         // 0.49.3 anche Palette, toni, Pultec e nastro: prima non contavano, e chiedeva bassi che la catena dava gia'
-        let col = LabMem.probe.response(DACPanel.shared.analogSetting(), audio.sampleRate > 0 ? audio.sampleRate : 44100, fr)
-        for i in 0..<min(g.count, col.count) { g[i] += col[i] }
+        for q in colorParts(fr) { for i in 0..<min(g.count, q.v.count) { g[i] += q.v[i] } }
+        let pts: [Filter] = c.points.filter { !$0.isFlat }.map { $0.filter }   // 0.49.4 anche i Punti della scheda Bande
+        parts.append { f in pts.reduce(0.0) { $0 + $1.dbAt(f) } }
         func at(_ f: Double) -> Double { parts.reduce(0.0) { $0 + $1(f) } }
         let r = at(1000) + g[0]
         let b = at(100) + g[1] - r

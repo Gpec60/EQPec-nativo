@@ -443,6 +443,15 @@ final class Confronto: NSObject, NSWindowDelegate {
         let dv = Self.zoneMeans(Array(gout.prefix(Self.centers.count)), minus: g1k)
         if dv.contains(where: { abs($0) >= 0.25 }) { rows.append(ConfrontoView.Row(name: dspName, v: dv)) }
         else if !names.isEmpty { rows.append(ConfrontoView.Row(name: dspName + ": sala e spazio, non cambiano l'equilibrio", v: dv)) }
+        // 0.49.4 punti, Palette, toni e DAC ognuno con la sua riga
+        let pts: [Filter] = cur.points.filter { !$0.isFlat }.map { $0.filter }
+        if let r = row("Punti (Bande)", { f in pts.reduce(0.0) { $0 + $1.dbAt(f) } }) { rows.append(r) }
+        for q in a.colorParts(Self.centers) where q.v.count == Self.centers.count {
+            for i in 0..<q.v.count { known[i] += q.v[i] }
+            let pv = Self.zoneMeans(q.v, minus: 0)
+            if pv.contains(where: { abs($0) >= 0.25 }) { rows.append(ConfrontoView.Row(name: q.name, v: pv)) }
+        }
+        a.handRefresh()
         // 0.49.2 il resto: quello che si misura e che le righe sopra non spiegano (Palette, Pultec, nastro, armoniche, Timbro)
         if zs != nil, pIn.count == Self.centers.count, pOut.count == pIn.count {
             let tot: Double = pIn.reduce(0, +)
@@ -461,7 +470,7 @@ final class Confronto: NSObject, NSWindowDelegate {
                     for (i, c) in Self.centers.enumerated() where c >= e.0 && c < e.1 { if let x = rest[i] { sum += x - ref; cnt += 1 } }
                     rv.append(cnt > 0 ? sum / cnt : 0)
                 }
-                if rv.contains(where: { abs($0) >= 0.7 }) { rows.append(ConfrontoView.Row(name: "Palette e colore", v: rv)) }
+                if rv.contains(where: { abs($0) >= 0.7 }) { rows.append(ConfrontoView.Row(name: "Armoniche e resto", v: rv)) }
             }
         }
         view.rows = rows
