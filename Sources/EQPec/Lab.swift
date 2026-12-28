@@ -115,9 +115,6 @@ extension AppController {
             sup.log("rimessi i tuoi valori: " + old.joined(separator: ", "))
             flash("Rimessi i tuoi valori: " + old.joined(separator: ", "))
         }
-        // 0.49.5 la proposta era fatta col suono di prima: si rifa' quando il cambio lento e' finito (circa un minuto)
-        LabMem.proposal = nil
-        if labMode == 4 { LabMem.wait = true; LabMem.keyAt = Date().addingTimeInterval(40) }
         handRefresh(); frontRefresh()
     }
 
