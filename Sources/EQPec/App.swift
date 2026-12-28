@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.2"
+let appVersion = "0.49.3"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -3586,6 +3586,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         do {
             if fileText.isEmpty || !what.hasPrefix("profilo") { try MyHeadphones.save(named, as: n) } else { try fileText.write(to: MyHeadphones.url(n), atomically: true, encoding: .utf8) }
         } catch { flash("Non riesco a salvare."); return }
+        var ms = d.stringArray(forKey: "hpMeasured") ?? []   // 0.49.3
+        if !ms.contains(Self.hpSign(named)) { ms.append(Self.hpSign(named)); d.set(Array(ms.suffix(100)), forKey: "hpMeasured") }
         pushUndo()
         cur.profile = named
         applySetup(); saveState(); rememberHeadphone()   // 0.48.2
@@ -4237,12 +4239,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// un AutoEQ puro corregge la cuffia (e' giusto non contarlo), un profilo tuo contiene anche un gusto ("ricca", gara).
     func profileTaste() -> (p: Double, s: Double, a: Double) {
         let prof = cur.profile
-        guard !prof.filters.isEmpty, !hpMute, !catalog.entries.contains(where: { $0.n == prof.name }) else { return (0, 0, 0) }
+        guard !prof.filters.isEmpty, !hpMute, !hpMeasured(prof) else { return (0, 0, 0) }
         var fl = prof.filters.filter { $0.enabled }
         fl += profExtra
         func at(_ f: Double) -> Double { fl.reduce(0.0) { $0 + $1.dbAt(f) } }
         let ref = at(1000)
         return ((at(2500) + at(3500)) / 2 - ref, (at(6000) + at(8000)) / 2 - ref, (at(11000) + at(14000)) / 2 - ref)
+    }
+    /// 0.49.3 il profilo viene da una misura (catalogo AutoEQ o file importato): corregge la cuffia, non e' un gusto
+    func hpMeasured(_ p: Profile) -> Bool {
+        if catalog.entries.contains(where: { $0.n == p.name }) { return true }
+        if p.name.lowercased().contains("ier-m500") { return true }   // importato da RTINGS prima della 0.49.3
+        return (d.stringArray(forKey: "hpMeasured") ?? []).contains(Self.hpSign(p))
+    }
+    /// dai filtri, non dal nome: vale anche se poi lo salvi con un altro nome
+    static func hpSign(_ p: Profile) -> String {
+        var out: [String] = []
+        for f in p.filters { out.append(f.type + String(format: " %.0f %.1f %.2f", f.freq, f.gain, f.q)) }
+        return out.joined(separator: "|")
     }
     /// 0.48.3 bassi, presenza e alti della cuffia (dB, -6..+6), per profilo: si aggiungono al profilo senza cambiarlo
     var profTone: [Double] {

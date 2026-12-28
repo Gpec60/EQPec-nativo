@@ -11,6 +11,7 @@ enum LabMem {
     static var keyAt = Date.distantPast
     static var wait = false
     static var log: [String] = []
+    static let probe = ColorProbe()   // 0.49.3 motore di prova suo, per il tono di Palette e nastro
     /// 0.48.9 i passi fatti, per Annulla che torna indietro uno alla volta
     struct Step { var mode: Int; var f: [Filter]; var words: String; var what: String; var key: String?; var prev: LabSave?; var damp: [Double]? = nil; var wait = false
         var proposal: (key: String, f: [Filter], words: String)? = nil
@@ -63,8 +64,8 @@ extension AppController {
     func labAlready(includeLab: Bool = false) -> (b: Double, p: Double, a: Double) {
         var parts: [(Double) -> Double] = []
         let c = cur
-        if !c.profile.filters.isEmpty && !hpMute && !catalog.entries.contains(where: { $0.n == c.profile.name }) {   // un AutoEQ puro corregge la cuffia: non conta
-            var fl = c.profile.filters.filter { $0.enabled }
+        if !c.profile.filters.isEmpty && !hpMute {   // un profilo misurato corregge la cuffia: non conta. I tuoi cursori a orecchio si'
+            var fl: [Filter] = hpMeasured(c.profile) ? [] : c.profile.filters.filter { $0.enabled }
             fl += profExtra
             parts.append { f in fl.reduce(0.0) { $0 + $1.dbAt(f) } }
         }
@@ -81,6 +82,9 @@ extension AppController {
         parts.append { f in extra.reduce(0.0) { $0 + $1.dbAt(f) } }
         var fr: [Double] = [1000, 100, 2000, 3000, 4000, 8000, 12000], g = [Double](repeating: 0, count: 7)
         eqc_group_response(audio.dsp, Int32(EQC_GROUP_DSP), &fr, &g, 7)
+        // 0.49.3 anche Palette, toni, Pultec e nastro: prima non contavano, e chiedeva bassi che la catena dava gia'
+        let col = LabMem.probe.response(DACPanel.shared.analogSetting(), audio.sampleRate > 0 ? audio.sampleRate : 44100, fr)
+        for i in 0..<min(g.count, col.count) { g[i] += col[i] }
         func at(_ f: Double) -> Double { parts.reduce(0.0) { $0 + $1(f) } }
         let r = at(1000) + g[0]
         let b = at(100) + g[1] - r
