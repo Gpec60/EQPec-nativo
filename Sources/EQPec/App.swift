@@ -581,7 +581,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             overlaps(window.contentView!, "analisi-chiusa"); shot(window.contentView!, "analisi-test-chiusi")
             analysisPanel.setTests(hidden: false)
             // 0.20.0 tutte le schede: niente deve coprire altro (i -1/+1 dB restavano visibili fuori dalle Bande)
-            for k in 0..<13 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            // 0.49.4 con quattro scenari fissati a mano, per vedere «Ridai al Demiurgo» in Eraclito (pagina 13)
+            let wasSup = d.bool(forKey: "supOn"); d.set(true, forKey: "supOn")
+            for s in ["Palette", "DAC", "Timbro", "Analogico"] { d.set(SupMode.fixed.rawValue, forKey: "sup_" + s) }
+            for k in 0..<14 { showTab(k); RunLoop.current.run(until: Date().addingTimeInterval(0.2)); overlaps(window.contentView!, "scheda\(k)"); shot(window.contentView!, "scheda\(k)") }
+            d.set(wasSup, forKey: "supOn")
+            for s in ["Palette", "DAC", "Timbro", "Analogico"] { d.removeObject(forKey: "sup_" + s) }
             showTab(6)
             // 0.18.3 Diario del suono con dati finti
             let t0 = Date().addingTimeInterval(-290)

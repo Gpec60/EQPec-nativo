@@ -1,4 +1,6 @@
 name: build
+# Parte SOLO a mano, quando una versione e' finita (mai a ogni modifica).
+# Risultato: release "prova" con l'app pronta, che sul Mac si installa con  ./build.sh --scarica
 on:
   workflow_dispatch:
 concurrency:
@@ -9,49 +11,33 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Prove del motore e compilazione (come sul Mac di Giuseppe)
+      - name: Compilazione
         run: |
           chmod +x build.sh scripts/*.sh
-          ./build.sh
-      - name: Prova dell'orologio agganciato (uscita di prova a +100 ppm)
-        continue-on-error: true
-        timeout-minutes: 8
-        run: |
-          brew install --cask blackhole-16ch || true
-          ls dist dist/drv || true
-          D=$(find dist -name EQPec.driver -type d | head -1); [ -n "$D" ] || { ./scripts/make_driver.sh; D=dist/EQPec.driver; }
-          sudo cp -R "$D" /Library/Audio/Plug-Ins/HAL/
-          sudo killall coreaudiod || true
-          sleep 8
-          dist/EQPec.app/Contents/MacOS/EQPec --selftest-clock "BlackHole 16ch" 2>&1 | tee orologio.txt || true
-          mkdir -p dist/foto && cp orologio.txt dist/foto/ && grep orologio ~/Library/Logs/EQPec.log | tail -20 >> dist/foto/orologio.txt || true
-      - name: Foto delle novita' e controllo delle sovrapposizioni
+          ./build.sh --senza-prove
+      - name: Foto delle pagine e controllo delle sovrapposizioni
         continue-on-error: true
         timeout-minutes: 5
         run: |
+          mkdir -p dist/foto
           dist/EQPec.app/Contents/MacOS/EQPec --snapshot018 "$PWD/dist/foto" || true
           cat dist/foto/controllo.txt || true
-      - name: Foto sul ramo foto-ci (per controllarle)
+      - name: Foto sul ramo foto-ci
         continue-on-error: true
         run: |
           cd dist/foto
           git init -q && git checkout -q -b foto-ci && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "foto $GITHUB_SHA"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" foto-ci
-      - uses: actions/upload-artifact@v4
-        with:
-          name: foto
-          path: dist/foto
-      - uses: actions/upload-artifact@v4
-        with:
-          name: EQPec-dmg
-          path: dist/EQPec-*.dmg
-      - name: Pubblica la versione (Release), solo dal ramo main
-        if: github.ref == 'refs/heads/main'
+      - name: Pubblica l'app pronta (release "prova")
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=$(grep 'let appVersion' Sources/EQPec/App.swift | sed 's/.*"\(.*\)".*/\1/')
-          gh release delete "v$VER" -y --cleanup-tag || true
-          gh release create "v$VER" dist/EQPec-$VER.dmg --title "EQPec $VER" --notes "EQPec nativo $VER per macOS 11 e successivi."
+          ditto -c -k --keepParent dist/EQPec.app EQPec.zip
+          printf '%s\n%s\n%s\n' "$VER" "$(shasum -a 256 EQPec.zip | cut -d' ' -f1)" "$GITHUB_SHA" > EQPec.txt
+          cat EQPec.txt
+          gh release delete prova -y --cleanup-tag || true
+          gh release create prova EQPec.zip EQPec.txt --prerelease --target "$GITHUB_SHA" --title "EQPec $VER (prova)" --notes "App pronta per Mac Intel. Si installa con ./build.sh --scarica"

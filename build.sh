@@ -2,6 +2,7 @@
 # EQPec - compila l'app e crea il dmg sul Mac (macOS 11 Big Sur o successivi).
 # Uso: apri Terminale nella cartella dei sorgenti e scrivi   ./build.sh
 # Compila e installa da solo (chiude EQPec, lo sostituisce in Applicazioni, lo riapre):   ./build.sh --installa
+# Scarica l'app gia' compilata da GitHub e la installa, senza compilare (Mac Intel):   ./build.sh --scarica
 # Torna alla versione di prima, se quella nuova non va:   ./build.sh --torna-indietro
 # Risultato: dist/EQPec.app e dist/EQPec-<versione>.dmg
 set -euo pipefail
@@ -45,6 +46,26 @@ if [ "${1:-}" = "--torna-indietro" ]; then
   put_app "$T/EQPec.app" "$OLD"
   rm -rf "$T"
   say "FATTO: riaperto EQPec $(defaults read "$DEST/Contents/Info" CFBundleShortVersionString)"
+  exit 0
+fi
+
+if [ "${1:-}" = "--scarica" ]; then
+  if [ "$(uname -m)" != "x86_64" ] || [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = "1" ]; then echo "L'app pronta e' per Mac Intel: su questo Mac usa ./build.sh --installa"; exit 1; fi
+  URL=https://github.com/Gpec60/EQPec-nativo/releases/download/prova
+  say "Scarico l'app pronta"
+  T=$(mktemp -d)
+  curl -fsSL "$URL/EQPec.txt" -o "$T/EQPec.txt" || { echo "Non riesco a scaricare (internet, o la versione si sta ancora preparando). Non ho cambiato niente."; exit 1; }
+  NEW=$(sed -n 1p "$T/EQPec.txt"); SUM=$(sed -n 2p "$T/EQPec.txt")
+  HAVE=$(defaults read "$DEST/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo nessuna)
+  echo "  installata: $HAVE   pronta: $NEW"
+  curl -fL --progress-bar "$URL/EQPec.zip" -o "$T/EQPec.zip" || { echo "Scaricamento interrotto. Non ho cambiato niente."; exit 1; }
+  [ "$(shasum -a 256 "$T/EQPec.zip" | cut -d' ' -f1)" = "$SUM" ] || { echo "Il file scaricato non corrisponde a quello pubblicato. Non ho cambiato niente: riprova fra un minuto."; exit 1; }
+  ditto -x -k "$T/EQPec.zip" "$T"
+  codesign --verify "$T/EQPec.app"
+  put_app "$T/EQPec.app" "$OLD"
+  rm -rf "$T"
+  say "FATTO: EQPec $NEW e' installato e aperto"
+  echo "Se non va bene:  ./build.sh --torna-indietro"
   exit 0
 fi
 
