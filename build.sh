@@ -22,6 +22,13 @@ close_app() {
   return 1
 }
 
+# riapre EQPec. Appena sostituita, macOS puo' ricordare ancora quella tolta (errore -10827): si aggiorna il suo elenco e si riprova
+open_app() {
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do open "$DEST" 2>/dev/null && return 0; sleep 2; done
+  echo "  EQPec e' installato, ma non si e' riaperto da solo: aprilo tu da Applicazioni."
+}
+
 # mette l'app $1 in Applicazioni; quella di prima, se c'e', va in $2
 put_app() {
   if ! close_app; then echo "  EQPec e' ancora aperto: chiudilo tu e riscrivi il comando. Non ho cambiato niente."; exit 1; fi
@@ -36,7 +43,8 @@ put_app() {
     mkdir -p "$(dirname "$2")"; rm -rf "$2"; ditto "$DEST" "$2"; rm -rf "$DEST"
   fi
   mv "$DEST.nuova" "$DEST"
-  open "$DEST"
+  [ -x "$DEST/Contents/MacOS/EQPec" ] || { echo "  L'app installata e' incompleta: scrivi ./build.sh --torna-indietro"; exit 1; }
+  open_app
 }
 
 if [ "${1:-}" = "--torna-indietro" ]; then
