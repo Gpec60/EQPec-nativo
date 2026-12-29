@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.6"
+let appVersion = "0.49.7"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -95,7 +95,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if nativeKey != key { nativeKey = key; nativeTries = 0 }
         guard nativeTries < 2, !restartPending, Date().timeIntervalSince(nativeAt) > 5 else { return }
         nativeTries += 1; nativeAt = Date()
-        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: "cambio di frequenza", wait: 0.05)
+        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: Self.rateWhy, wait: 0.05)
     }
     var nativeKey = "", nativeNoted = "", nativeTries = 0, nativeAt = Date.distantPast
     /// 0.37.1 perche' l'uscita non e' alla frequenza del brano ("" = lo e', o non e' su nativa)
@@ -344,16 +344,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     /// 0.42.1 sganci: ogni volta che il suono si interrompe per un motivo che non e' un fermo dichiarato dal Mac (ultimi 30 minuti)
     var drops: [(at: Date, why: String)] = []
     var lastSkips: UInt = 0
+    static let rateWhy = "cambio di frequenza"
     func dropNote(_ why: String) {
         Log.write("sgancio: " + why)
         if let l = drops.last, Date().timeIntervalSince(l.at) < 2 { return }   // lo stesso sgancio visto da due parti conta uno
-        drops.append((Date(), why)); diaryEvent("Sgancio: " + why, who: "Audio")
+        drops.append((Date(), why)); diaryEvent((why == Self.rateWhy ? "Pausa: " : "Sgancio: ") + why, who: "Audio")
     }
     func dropText() -> String {
         drops = drops.filter { Date().timeIntervalSince($0.at) < 1800 }
-        guard let l = drops.last else { return "" }
+        // 0.49.7 il cambio di frequenza e' una pausa voluta: si conta a parte, «sganci» sono solo le interruzioni vere
         let f = DateFormatter(); f.dateFormat = "HH:mm"
-        return " · sganci: \(drops.count) (\(f.string(from: l.at)), \(l.why))"
+        let real = drops.filter { $0.why != Self.rateWhy }, rate = drops.count - real.count
+        var t = ""
+        if let l = real.last { t += " · sganci: \(real.count) (\(f.string(from: l.at)), \(l.why))" }
+        if rate > 0 { t += " · cambi di frequenza: \(rate)" }
+        return t
     }
     var parWait = false, parTicks = 0   // 0.41.0
     /// 0.41.2 il Livello l'hai messo tu a mano: allora non lo muovo piu' (a Demiurgo spento), finche' non premi Adatta o cambi cuffia o preset
@@ -1876,8 +1881,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         var why: [String] = []
         let bass = max(-4, min(4, dead(rB, 1.5) * 0.6))
         let pres = max(-3, min(3, dead(rP, 1.5) * 0.6))
-        let sib = min(0, max(-4, dead(rS, 2) * 0.6))
-        let air = dS > 2 ? 0 : max(-2, min(5, dead(rA, 2) * 0.6))
+        // 0.49.7 filtri e Palette insieme non tolgono agli alti piu' di hiCutMax: prima la Palette continuava il taglio dove i filtri si fermavano
+        let room: Double = max(0, Advisor.hiCutMax - max(0, -g(3)) - max(0, -g(4)))
+        let sib = min(0, max(-min(4, room), dead(rS, 2) * 0.6))
+        let air = dS > 2 ? 0 : max(-min(2, room + sib), min(5, dead(rA, 2) * 0.6))
         if bass != 0 { why.append(bass > 0 ? "bassi ancora magri" : "bassi ancora gonfi") }
         if pres != 0 { why.append(pres > 0 ? "medi ancora velati" : "medi ancora duri") }
         if sib != 0 { why.append("sibilanti ancora forti") }
@@ -2606,7 +2613,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 nowPlaying = now
                 g = parts.count >= 3 ? parts[2] : ""
             }
-            if g != lastGenre { lastGenre = g }
+            if g != lastGenre { lastGenre = g; Log.write("genere scritto da Musica: \(g.isEmpty ? "(nessuno)" : g)") }   // 0.49.7 per capire i brani presi per Pop
             lastAlbum = (!musicErr && r.components(separatedBy: "\t").count >= 4) ? r.components(separatedBy: "\t")[3] : ""
             let pr = r.components(separatedBy: "\t")
             let sr = (!musicErr && pr.count >= 5) ? (Double(pr[4].trimmingCharacters(in: .whitespaces)) ?? 0) : 0

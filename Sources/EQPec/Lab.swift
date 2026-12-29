@@ -185,6 +185,7 @@ extension AppController {
             let dm = labDamp   // 0.48.9 quanto hai saltato per zona: meno correzione dove dici spesso di no
             gB = cl(side(push(dB), push(dB) + taste(40, 160) - al.b) * dm[0])
             gA = cl(side(push(dT), push(dT) + taste(6000, 16000) - al.a) * dm[2])
+            if dT > 2 { gA = min(0, gA) }   // 0.49.7 disco gia' chiaro: non rialza gli alti contro il taglio del Consigliere
             if dB < -8 { notes.append("pochi gravi di suo: carattere del disco, non li alzo") }
             if dB > 8 { notes.append("molti gravi di suo: carattere del disco") }
             if dT < -8 { notes.append("alti scuri di suo: carattere del disco, non li alzo") }
@@ -260,7 +261,7 @@ extension AppController {
         applySetup(); refreshCurve(); saveState(); frontRefresh()
     }
     private func labStored(_ key: String) -> LabSave? {
-        if d.integer(forKey: "labStoreVer") != 3 { d.removeObject(forKey: "labStore"); d.set(3, forKey: "labStoreVer") }   // 0.48.9 formula nuova: le scelte vecchie (fino a 4 dB) si rifanno
+        if d.integer(forKey: "labStoreVer") != 4 { d.removeObject(forKey: "labStore"); d.set(4, forKey: "labStoreVer") }   // 0.49.7 (e 0.48.9) formula nuova: le scelte vecchie (fino a 4 dB) si rifanno
         guard let m = d.dictionary(forKey: "labStore") as? [String: Data], let x = m[key] else { return nil }
         return try? JSONDecoder().decode(LabSave.self, from: x)
     }

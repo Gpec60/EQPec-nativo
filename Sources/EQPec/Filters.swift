@@ -298,6 +298,8 @@ final class Advisor {
         return t
     }
 
+    /// 0.49.7 quanto gli automatismi possono togliere agli alti, in tutto (dB): oltre e' il carattere del disco
+    static let hiCutMax = 4.0
     func analyse(_ c: Context) -> Result {
         var r = Result()
         guard heard >= 3 else { r.why = heard > 0 ? "sto ascoltando la musica…" : "fai partire un brano: il Consigliere ascolta e propone"; return r }
@@ -372,6 +374,13 @@ final class Advisor {
             }
             // alti: un tocco d'aria se spenti, poco meno se molto brillanti
             if ca != 0 { t[3].gain = max(-12, min(12, t[3].gain + ca)); notes.append(ca > 0 ? "alti spenti" : "alti molto brillanti") }
+        }
+        // 0.49.7 scaffale degli alti e taglio delle sibilanti si sommavano (fino a −12 dB l'uno): insieme al massimo hiCutMax
+        let hiCut: Double = max(0, -t[3].gain) + max(0, -t[4].gain)
+        if sc != Self.voiceScene && hiCut > Self.hiCutMax {
+            let k: Double = Self.hiCutMax / hiCut
+            for i in [3, 4] where t[i].gain < 0 { t[i].gain *= k }
+            notes.append("alti chiari di suo: ne tolgo al massimo 4 dB")
         }
         // 0.13.4 Voce: con il parlato riconosciuto (o scelto), voce chiara e bassi puliti senza passa-alto
         if c.voiceMode && sc == Self.voiceScene {
