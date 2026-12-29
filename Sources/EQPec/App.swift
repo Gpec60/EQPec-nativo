@@ -94,9 +94,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // 0.37.1 si riprova anche a brano iniziato, al massimo 2 volte per brano-frequenza: niente riavvii a ripetizione
         if nativeKey != key { nativeKey = key; nativeTries = 0 }
         guard nativeTries < 2, !restartPending, Date().timeIntervalSince(nativeAt) > 5 else { return }
+        // 0.49.7 a brano nuovo Musica puo' annunciare un formato e un secondo dopo quello giusto (Take Ten: 96, poi 44,1 = due pause).
+        // Si aspetta che l'annuncio stia fermo da un secondo e mezzo, poi si cambia una volta sola
+        if trackFromLog {
+            let calm: Double = min(Date().timeIntervalSince(trackStart), Date().timeIntervalSince(musicFmt.history.last?.at ?? .distantPast))
+            if calm < 1.5 {
+                if !nativeWaiting {
+                    nativeWaiting = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0.1, 1.6 - calm)) { [weak self] in
+                        guard let self = self else { return }
+                        self.nativeWaiting = false; self.updateTrackFormat()
+                    }
+                }
+                return
+            }
+        }
         nativeTries += 1; nativeAt = Date()
         scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: Self.rateWhy, wait: 0.05)
     }
+    var nativeWaiting = false
     var nativeKey = "", nativeNoted = "", nativeTries = 0, nativeAt = Date.distantPast
     /// 0.37.1 perche' l'uscita non e' alla frequenza del brano ("" = lo e', o non e' su nativa)
     func nativeWhy() -> String {

@@ -225,7 +225,7 @@ final class Advisor {
         if has(["metal", "hardcore", "hard rock", "grindcore", "thrash"]) { return 3 }
         if has(["hip hop", "hip-hop", "rap", "r&b", "rnb", "soul", "funk", "trap", "urban"]) { return 4 }
         if has(["electro", "elettronic", "dance", "house", "techno", "edm", "trance", "dubstep", "drum", "ambient", "disco"]) { return 5 }
-        if has(["jazz", "blues", "swing", "bossa", "fusion"]) { return 6 }
+        if has(["jazz", "blues", "swing", "bossa", "fusion", "brasil", "brazil", "samba"]) { return 6 }   // 0.49.7 «Brasiliana» (Take Ten) finiva in Pop
         if has(["classic", "classica", "opera", "baroque", "barocc", "orchestr", "chamber", "camera", "sinfon", "symphon", "lirica", "piano"]) { return 7 }
         if has(["acoustic", "acustic", "folk", "country", "singer", "cantautor", "world", "celtic", "bluegrass"]) { return 8 }
         if has(["rock", "alternative", "indie", "grunge", "punk"]) { return 1 }
