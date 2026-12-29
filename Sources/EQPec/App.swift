@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.7"
+let appVersion = "0.49.8"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -1554,7 +1554,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if nowPlaying != dspLockKey { dspLockKey = nowPlaying; dspLockAt = Date(); dspLockPrev = dspLockWant ?? dspLockPrev; dspLockWant = nil }
         var fresh = r.dsp
         // 0.20.0 col Supervisore anche il Calore fa parte del genere (non solo correzione), se il disco non e' gia' pieno di bassi
-        if supDSPActive, !supSingle, supScene > 0, (r.dev["bass"] ?? 0) < 2, let w = [2: 1.0, 4: 1.0, 6: 2.0, 7: 1.0, 8: 1.5][supScene] { fresh["Calore"] = max(fresh["Calore"] ?? 0, w) }
+        // 0.49.8 qui il Supervisore aggiungeva Calore: tolto, e' distorsione
         if dspLockWant == nil && Date().timeIntervalSince(dspLockAt) > 25 && advisor.heard >= 20 { dspLockWant = fresh }
         // 0.47.1 De-esser ed EQ dinamico si ritirano se poi il brano non e' duro
         if advisor.heard >= 20 {

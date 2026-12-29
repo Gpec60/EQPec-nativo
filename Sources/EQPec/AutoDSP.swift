@@ -6,9 +6,10 @@ import EQCore
 struct AutoDSP {
     static let doses = ["Spenti", "Poca", "Media", "Tanta"]
     /// quelli che puo' usare, con le tre dosi
+    /// 0.49.8 Calore non c'e' piu': satura tutta la musica (misurato: 2,7-5,5% e contrabbasso che sporca il sax). Resta a mano e in Dioniso
     static let table: [(String, [Double])] = [
         ("Ambiente", [0.35, 0.5, 0.75]), ("Riverbero", [0.25, 0.4, 0.65]), ("Respiro", [0.2, 0.35, 0.55]), ("Ampiezza", [1.1, 1.2, 1.35]),
-        ("Bassi+", [0.25, 0.4, 0.7]), ("Calore", [1.5, 3.0, 5.0]), ("Brillantezza", [0.2, 0.3, 0.5]), ("Aria", [0.25, 0.4, 0.7]), ("Voce", [1.5, 2.5, 4.0])]
+        ("Bassi+", [0.25, 0.4, 0.7]), ("Brillantezza", [0.2, 0.3, 0.5]), ("Aria", [0.25, 0.4, 0.7]), ("Voce", [1.5, 2.5, 4.0])]
     /// per genere, nell'ordine di Advisor.sceneNames
     static let scenes: [[String]] = [
         [],                                                  // non riconosciuto: niente
@@ -17,9 +18,9 @@ struct AutoDSP {
         ["Bassi+", "Ampiezza"],                              // metal
         ["Bassi+", "Ampiezza"],                              // hip-hop
         ["Bassi+", "Ampiezza", "Brillantezza"],              // elettronica
-        ["Ambiente", "Riverbero", "Calore"],                 // jazz
+        ["Ambiente", "Riverbero"],                           // jazz
         ["Ambiente", "Riverbero", "Respiro"],                // classica
-        ["Ambiente", "Calore", "Aria"],                      // acustica
+        ["Ambiente", "Aria"],                                // acustica
         ["Voce"],                                            // parlato
         ["Ambiente", "Riverbero", "Bassi+", "Ampiezza"]]     // cinema
     static func put(_ name: String, _ v: Double, _ s: inout DSPSetup) {
@@ -30,7 +31,6 @@ struct AutoDSP {
         case "Respiro": s.respSize = most(s.respOn, s.respSize); s.respOn = true
         case "Ampiezza": s.width = most(s.widthOn, s.width); s.widthOn = true
         case "Bassi+": s.bplus = most(s.bplusOn, s.bplus); s.bplusOn = true
-        case "Calore": s.warmDb = most(s.warmOn, s.warmDb); s.warmOn = true
         case "Brillantezza": s.exc = most(s.excOn, s.exc); s.excOn = true
         case "Aria": s.air = most(s.airOn, s.air); s.airOn = true
         case "Voce": s.voiceDb = most(s.voiceOn, s.voiceDb); s.voiceOn = true
@@ -44,7 +44,7 @@ extension AppController {
     var autoDose: Int { max(0, min(3, d.object(forKey: "autoDspDose") as? Int ?? 2)) }
     var autoDspOn: Bool { sup.on && sup.active("DSP") && autoDose > 0 && !gara.on }
     /// quelli in funzione adesso
-    var autoDspNames: [String] { autoDspOn ? (d.stringArray(forKey: "autoDspNow") ?? []) : [] }
+    var autoDspNames: [String] { autoDspOn ? (d.stringArray(forKey: "autoDspNow") ?? []).filter { n in AutoDSP.table.contains { $0.0 == n } } : [] }
     /// permesso: le caselle «puo' usare» per quelle che ci sono, la freccina del Demiurgo per tutte
     func autoAllowed(_ n: String) -> Bool { !advExcluded.contains(n) && !(d.stringArray(forKey: "autoDspNo") ?? []).contains(n) }
     func autoDspPut(_ s: DSPSetup) -> DSPSetup {

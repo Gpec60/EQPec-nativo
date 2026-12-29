@@ -400,7 +400,7 @@ final class Advisor {
         if sc != 9 && cp0 < 0 { r.dsp["EQ dinamico"] = cp0 <= -2 ? 4 : 3 }
         if ![7, 9].contains(sc), dA > -12, c.tasteA < 2, corr(dA, 3, 0.5) > 0 { r.dsp["Brillantezza"] = corr(dA, 3, 0.5) >= 1 ? 0.3 : 0.2 }
         if [0, 1, 2, 3, 4, 5, 10].contains(sc), cb > 0 { r.dsp["Bassi+"] = cb >= 1.5 ? 0.35 : 0.25 }
-        if [6, 8].contains(sc), (min(0, corr(dP, 2, 0.6)) < 0 || corr(dA, 3, 0.5) < 0) { r.dsp["Calore"] = 2 }
+        // 0.49.8 niente piu' Calore da solo su jazz e acustica: e' distorsione, non tono
         if c.all {   // 0.13.6 Tutto il DSP: solo quando i filtri non bastano o la situazione lo chiede, sempre poco
             if ![9].contains(sc), dP <= -3, c.tasteP < 2 { r.dsp["Presenza"] = dP <= -5 ? 1.5 : 1 }                       // medi-alti lontani
             // scaffale dei bassi gia' al massimo (i Bassi accesi contano gia' nella misura: restano finche' i bassi non sono sopra il tipico)
