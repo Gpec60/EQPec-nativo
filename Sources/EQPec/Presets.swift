@@ -263,6 +263,12 @@ final class HeadphoneCatalog {
     static func compact(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
     private lazy var compactNames: [String] = entries.map { Self.compact($0.n) }
 
+    /// 0.49.6 il nome di un preset e' il nome di una cuffia? («IE 200» si', «Bass Boost» no: serve un numero di modello)
+    func isModel(_ name: String) -> Bool {
+        let n = Self.compact(name)
+        guard n.count >= 5, n.contains(where: { $0.isNumber }) else { return false }
+        return compactNames.contains { $0.contains(n) }
+    }
     func search(_ q: String, limit: Int = 25) -> [Entry] {
         let words = q.lowercased().split(whereSeparator: { " -_.,/".contains($0) }).map { Self.compact(String($0)) }.filter { !$0.isEmpty }
         guard !words.isEmpty else { return [] }

@@ -92,6 +92,8 @@ extension AppController {
     var handFixed: [String] { sup.on ? Self.handKeys.filter { sup.mode($0) == .fixed } : [] }
     func handRefresh() {
         let f = handFixed, old = d.stringArray(forKey: "handOld") ?? []
+        let sg = labMode == 1 ? 1 : labMode == 3 ? 2 : 0   // 0.49.6 OK automatico
+        if autoOkSeg.selectedSegment != sg { autoOkSeg.selectedSegment = sg }
         handButton.isHidden = f.isEmpty && old.isEmpty
         handButton.title = !f.isEmpty ? "Ridai al Demiurgo: " + f.joined(separator: ", ") : "Rimetti i miei: " + old.joined(separator: ", ")
     }
@@ -328,6 +330,30 @@ extension AppController {
         labNote(all ? "A tutti i brani: questo e ogni brano nuovo, a volume pari" : "Applica al brano: solo questo, a volume pari")
         diaryEvent("Correzione del Laboratorio: " + (all ? "su tutti i brani" : "su questo brano"), who: "Tu")
         frontRefresh()
+    }
+    /// 0.49.6 OK automatico: 0 spento, 1 questo brano, 2 tutti i brani. Non serve Inizia: ascolta 30 secondi e applica da solo, senza chiedere
+    func labAuto(_ k: Int) {
+        guard k > 0 else {
+            if labActive { labStop() }
+            handRefresh(); return
+        }
+        let all = k == 2, m = all ? 3 : 1
+        guard labMode != m else { return }
+        if labMode == 4, let p = LabMem.proposal, p.key == nowPlaying { labApply(all: all); handRefresh(); return }   // la proposta c'e' gia'
+        let listening = labListening && LabMem.wait && LabMem.key == nowPlaying
+        let decided = labActive && !LabMem.wait && LabMem.key == nowPlaying   // su questo brano ha gia' deciso
+        labPush("OK automatico")
+        LabMem.hist[LabMem.hist.count - 1].wait = listening
+        if labMode == 0 && !labRaw.isEmpty { labSet([], "") }   // resti di prima: non devono riaccendersi
+        labMark(nowPlaying, nil)
+        d.set(m, forKey: "labMode")
+        if !decided {
+            LabMem.key = nowPlaying; LabMem.proposal = nil; LabMem.wait = true
+            if !listening { LabMem.keyAt = Date() }
+        }
+        let t: String = all ? "OK automatico su tutti i brani: ascolto 30 secondi e applico da solo" : "OK automatico su questo brano" + (decided ? "" : ": ascolto 30 secondi e applico da solo")
+        labNote(t); diaryEvent("Laboratorio: " + t, who: "Tu"); flash("Laboratorio: " + t)
+        handRefresh(); frontRefresh()
     }
     /// mette la correzione sul brano e la ricorda
     private func labPut(_ f: [Filter], _ words: String, key: String) {

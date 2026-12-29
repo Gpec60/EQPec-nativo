@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.5"
+let appVersion = "0.49.6"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -235,6 +235,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var scr = ScreenData(), scrTrack = "\u{1}", scrDistAt = Date.distantPast, scrHarmKey = ""   // 0.25.0 schermi
     var scrPkIn: Float = 0, scrPkOut: Float = 0, scrTicks = 0, scrFast = 0, scrLim = 0.0, scrSilent = 0   // scrSilent: mezzi secondi di silenzio in ingresso
     var posClock = 0.0, posAt = Date.distantPast   // 0.25.0 il tempo del brano scorre da solo fra una lettura e l'altra
+    let autoOkSeg = NSSegmentedControl(labels: ["Spento", "Questo brano", "Tutti i brani"], trackingMode: .selectOne, target: nil, action: nil)   // 0.49.6
     let handButton = NSButton(title: "", target: nil, action: nil)   // 0.49.4 ridai al Demiurgo
     let vivoPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.48.9 pagina Dal vivo
     let sysPanel = FlippedView(frame: NSRect(x: 0, y: 0, width: 768, height: 480))   // 0.23.0 pagina Audio del Mac
@@ -2659,6 +2660,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for n in advOwned { ln[n] = (supDSPActive ? "S · Supervisore" : "C · Consigliere") + (ln[n].map { " · " + $0 } ?? "") }   // accese dal Consigliere (o dal Supervisore): si vede
         var own: [String: String] = [:]; for n in advOwned { own[n] = supDSPActive ? "S" : "C" }   // 0.18.1
         if own != dspPanel.owner { dspPanel.owner = own; dspPanel.refresh() }
+        if dspPanel.auto != autoDspNames { dspPanel.auto = autoDspNames; dspPanel.refresh() }   // 0.49.6
         let protNow = eqc_protect_db(audio.dsp)
         ln["Tetto volume"] = !cur.dsp.ceilingOn ? "spento: nessun tetto"
             : cur.dsp.ceilingAuto ? (protNow < -0.1 ? "automatico: adesso abbassa " + f(protNow) + " dB" : "automatico: adesso non serve abbassare")
@@ -3299,7 +3301,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let had = cur
         cur = st
         hpMute = false
-        let hpNote = keepHeadphone("il preset")   // 0.48.2
+        // 0.49.6 un preset col nome di una cuffia («IE 200») porta la sua: prima restava quella scelta per ultima su quell'uscita (le Sony)
+        let nm: String = HeadphoneCatalog.compact(st.name)
+        let own: Bool = !st.profile.filters.isEmpty && (catalog.isModel(st.name) || MyHeadphones.names().contains { HeadphoneCatalog.compact($0) == nm || (nm.count >= 4 && HeadphoneCatalog.compact($0).contains(nm)) })
+        let hpNote: String = own ? " · cuffia: \(st.name)" : keepHeadphone("il preset")   // 0.48.2
+        if own { rememberHeadphone() }
         demiTidy(had)   // 0.40.4 dal preset si prendono curva e cuffia: le funzioni salvate dentro si riaccendevano sotto al Demiurgo
         let note = advisorAfterNewSetup(name: st.name, reset: false)
         applySetup(); saveState()
@@ -3521,6 +3527,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let p = MyHeadphones.load(n) else { flash("Profilo «\(n)» vuoto o illeggibile"); return }
         pushUndo()
         cur.profile = p
+        cur.name = ""   // 0.49.6 nel menu PRESET restava il nome di un'altra cuffia
         applySetup(); saveState(); rememberHeadphone()   // 0.48.2
         flash("Profilo cuffia: \(n) (mio)")
         DispatchQueue.main.async { self.checkOverlap() }
@@ -3934,7 +3941,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
                 + dropText()   // 0.42.1
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
-                + labStatusShort   // 0.48.3
+            if text.count + labStatusShort.count <= 175 { text += labStatusShort }   // 0.49.6 mai troncato: se non ci sta, lo dice gia' Eraclito
             let lt: String = labMode == 0 ? "spento · clic per aprire" : String(labStatusShort.dropFirst(" · Laboratorio: ".count))
             if frontPanel.labText.stringValue != lt { frontPanel.labText.stringValue = lt; frontPanel.labText.textColor = labMode == 0 ? Theme.dim : Front.amber }
             if audio.recentOverloads > 0 || (soloPanel.on && !bypass) { color = Theme.amber }
@@ -4559,6 +4566,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             handButton.toolTip = "Questi li hai mossi tu a mano, quindi restano fermi per ogni brano e ogni cuffia. Premi e tornano al Demiurgo; premi ancora e tornano i tuoi valori."
             handButton.frame = NSRect(x: 0, y: 414, width: 384, height: 28); handButton.isHidden = true; vivoPanel.addSubview(handButton)
         }
+        do {   // 0.49.6 OK automatico ai suggerimenti
+            let l = label("OK automatico", 12, Theme.ink); l.frame = NSRect(x: 0, y: 386, width: 96, height: 18); vivoPanel.addSubview(l)
+            let s = autoOkSeg; s.target = Confronto.shared; s.action = #selector(Confronto.labAutoSeg(_:)); s.font = Theme.font(12, .regular); s.selectedSegment = 0
+            for (i, w) in [CGFloat(72), 106, 98].enumerated() { s.setWidth(w, forSegment: i) }
+            s.toolTip = "Dice OK da solo ai suggerimenti: ascolta 30 secondi e li applica, a volume pari, senza Inizia né Applica. Questo brano: solo quello che suona. Tutti i brani: anche ogni brano nuovo, finché non rimetti Spento o chiudi Tales. Annulla torna indietro, Salta dice no."
+            s.frame = NSRect(x: 98, y: 382, width: 286, height: 26); vivoPanel.addSubview(s)
+        }
         put(vivoPanel, 32, 138, 768, 480)
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
         colorPanel.onOpen = { [weak self] t in guard let self = self else { return }; DACPanel.shared.open(tab: t, beside: self.window) }
@@ -4630,7 +4644,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         showTab(max(0, min(12, savedTab)))
 
         // livello
-        section("Livello", 830, 110)
+        section("Livello", 848, 110)   // 0.49.6 la barra delle schede copriva la L
         dial.onChange = { [weak self] val in
             guard let self = self else { return }
             self.cur.level = val

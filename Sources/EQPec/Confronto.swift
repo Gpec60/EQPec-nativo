@@ -9,6 +9,8 @@ final class ConfrontoView: FlippedView {
     var title = "", sub = ""
     var curve: [(f: Double, db: Double)] = []
     var zones: [Double] = []
+    var zoneMute: Set<Int> = []   // 0.49.6 zone dove l'originale e' vuoto: niente numero
+    func zoneText(_ i: Int) -> String { zoneMute.contains(i) || i >= zones.count ? "·" : String(format: "%+.1f", zones[i]).replacingOccurrences(of: "-", with: "−") }
     var volDb: Double?
     var rows: [Row] = []
     var advice: [String] = []
@@ -43,7 +45,7 @@ final class ConfrontoView: FlippedView {
             let cx = (x(e.0) + x(e.1)) / 2, v = zones[i]
             let col: NSColor = v > 1.5 ? Theme.amber : v < -1.5 ? Theme.accent : Theme.dim
             Theme.draw(Self.zoneNames[i], at: NSPoint(x: cx, y: g.minY + 4), size: 10, color: Theme.dim)
-            Theme.draw(String(format: "%+.1f", v).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.minY + 17), size: 12, color: col, weight: .medium)
+            Theme.draw(zoneText(i), at: NSPoint(x: cx, y: g.minY + 17), size: 12, color: col, weight: .medium)
         }
         if curve.count > 1 {
             let p = NSBezierPath()
@@ -111,7 +113,7 @@ final class ConfrontoMini: FlippedView {
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
             let cx = (x(e.0) + x(e.1)) / 2, z = v.zones[i]
             Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 2), size: 9)
-            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 13), size: 10, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
+            Theme.draw(v.zoneText(i), at: NSPoint(x: cx, y: g.maxY + 13), size: 10, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
         }
         let first = v.advice.first ?? ""
         let s = NSAttributedString(string: first, attributes: [.font: Theme.font(11, .regular), .foregroundColor: Theme.text])
@@ -181,7 +183,7 @@ final class ConfrontoPage: FlippedView {
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
             let cx = (x(e.0) + x(e.1)) / 2, z = v.zones[i]
             Theme.draw(ConfrontoView.zoneNames[i], at: NSPoint(x: cx, y: g.maxY + 22), size: 10, color: Theme.dim)
-            Theme.draw(String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: cx, y: g.maxY + 36), size: 12, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
+            Theme.draw(v.zoneText(i), at: NSPoint(x: cx, y: g.maxY + 36), size: 12, color: z > 1.5 ? Theme.amber : z < -1.5 ? Theme.accent : Theme.dim, weight: .medium)
         }
         // sotto a sinistra: chi aggiunge
         let top: CGFloat = g.maxY + 52, lw: CGFloat = 380
@@ -189,6 +191,7 @@ final class ConfrontoPage: FlippedView {
         let c0: CGFloat = 132, cw = (lw - c0) / CGFloat(ConfrontoView.zoneNames.count)
         for (i, n) in ConfrontoView.zoneNames.enumerated() { Theme.draw(String(n.prefix(4)), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: top + 18), size: 9, color: Theme.dim) }
         var yy = top + 34
+        let pitch = min(17, 134 / CGFloat(max(1, v.rows.count)))   // 0.49.6 sotto c'e' OK automatico: tante righe si stringono
         for row in v.rows {
             let short = row.name.replacingOccurrences(of: "Correzione del Laboratorio", with: "Correzione").components(separatedBy: " (").first ?? row.name
             let nm = short.components(separatedBy: " «").first ?? short
@@ -196,8 +199,7 @@ final class ConfrontoPage: FlippedView {
             for (i, z) in row.v.enumerated() where i < ConfrontoView.zoneNames.count {
                 Theme.draw(abs(z) < 0.25 ? "·" : String(format: "%+.1f", z).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: c0 + cw * (CGFloat(i) + 0.5), y: yy), size: 10, color: z > 1 ? Theme.amber : z < -1 ? Theme.accent : Theme.dim)
             }
-            yy += 17
-            if yy > bounds.height - 16 { break }
+            yy += pitch
         }
         // sotto a destra: cosa servirebbe e la correzione
         let rx: CGFloat = 400, rw = w - rx
@@ -212,7 +214,8 @@ final class ConfrontoPage: FlippedView {
         head("CORREZIONE DEL BRANO IN ASCOLTO", rx, labTop)
         let on = v.labState.hasPrefix("Attiva") || v.labState.hasPrefix("Ferma")
         var ly = labTop + 16 + t(v.labState, NSRect(x: rx, y: labTop + 16, width: rw, height: 48), 11.5, on ? Theme.amber : Theme.dim, .medium)
-        for l in v.labLog.suffix(2) { ly += t(l, NSRect(x: rx, y: ly, width: rw, height: 14), 10, Theme.dim) }
+        let roomy = ly - labTop < 50   // 0.49.6 righe lunghe su due righe, non troncate
+        for l in v.labLog.suffix(roomy ? 2 : 1) where bounds.height - 38 - ly >= 12 { ly += t(l, NSRect(x: rx, y: ly, width: rw, height: min(27, bounds.height - 38 - ly)), 10, Theme.dim) }
     }
 }
 
@@ -395,12 +398,15 @@ final class Confronto: NSObject, NSWindowDelegate {
         let top = 10 * log10(max(1e-30, pIn.max() ?? 1e-30))
         view.specIn = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pIn[$0.offset])) - top) }
         view.specOut = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pOut[$0.offset])) - vol - top) }
-        var zs: [Double] = []
-        for e in ConfrontoView.zoneEdges {
+        var zs: [Double] = [], mute: Set<Int> = []
+        for (zi, e) in ConfrontoView.zoneEdges.enumerated() {
             var si = 0.0, so = 0.0
-            for (i, c) in Self.centers.enumerated() where c >= e.0 && c < e.1 { si += pIn[i]; so += pOut[i] }
+            // 0.49.6 dove l'originale e' vuoto (video, streaming ridotto) si divideva per quasi zero: «+38,6 dB» di aria che non c'era
+            for (i, c) in Self.centers.enumerated() where c >= e.0 && c < e.1 && pIn[i] > tin * 1e-6 { si += pIn[i]; so += pOut[i] }
+            if si <= 0 { mute.insert(zi) }
             zs.append(si > 0 ? 10 * log10(max(1e-30, so) / si) - vol : 0)
         }
+        view.zoneMute = mute
         view.zones = zs
         fill(a, zs)
         view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true
@@ -527,6 +533,13 @@ final class Confronto: NSObject, NSWindowDelegate {
     private func startLab() {
         labTimer?.invalidate()
         labTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.app?.labTick() }
+    }
+    /// 0.49.6 OK automatico: spento, questo brano, tutti i brani
+    @objc func labAutoSeg(_ s: NSSegmentedControl) {
+        guard let a = app else { return }
+        a.labAuto(s.selectedSegment); startLab()
+        fill(a, view.zones.isEmpty ? nil : view.zones)
+        view.needsDisplay = true; mini.needsDisplay = true; page.needsDisplay = true
     }
     @objc func labButton(_ b: NSButton) {
         guard let a = app else { return }

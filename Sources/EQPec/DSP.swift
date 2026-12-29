@@ -548,6 +548,7 @@ final class DSPPanel: FlippedView {
     var liveNote: [String: String] = [:]   // valori che cambiano da soli, davanti alla frase (es. EQ dinamico)
     /// 0.18.1 chi ha acceso la funzione: "C" Consigliere, "S" Supervisore (titolo colorato e lettera accanto)
     var owner: [String: String] = [:]
+    var auto: [String] = []   // 0.49.6 scelti dal Demiurgo: lavorano anche con la casella spenta
     private var styled: Set<Int> = []
     private var notesV: [Int: NSTextField] = [:]
     private var graphsV: [Int: MiniGraph] = [:]
@@ -656,6 +657,12 @@ final class DSPPanel: FlippedView {
                     b.attributedTitle = t
                     b.toolTip = (who == "S" ? "Accesa dal Supervisore. " : "Accesa dal Consigliere. ") + r.help
                     styled.insert(i)
+                } else if auto.contains(r.title) {   // 0.49.6
+                    let t = NSMutableAttributedString(string: r.title, attributes: [.font: Theme.font(12, .semibold), .foregroundColor: Theme.accent])
+                    t.append(NSAttributedString(string: " · auto", attributes: [.font: Theme.font(10, .bold), .foregroundColor: Theme.accent]))
+                    b.attributedTitle = t
+                    b.toolTip = "In funzione: scelta dal Demiurgo. Si toglie dalla freccina sul tasto Demiurgo, «Può usare». La casella la accende anche a mano. " + r.help
+                    styled.insert(i)
                 } else if styled.contains(i) {   // solo le righe cambiate qui tornano come erano: titolo e spiegazione originali
                     b.title = r.title; b.font = Theme.font(12, .regular)
                     b.toolTip = r.help
@@ -675,7 +682,8 @@ final class DSPPanel: FlippedView {
         }
         irLabel?.stringValue = irName.isEmpty ? "nessun file" : irName
         let n = setup.onNames.count
-        countLabel?.stringValue = n == 0 ? "Qui è tutto spento. Tono, DAC e colore lavorano nelle altre schede: il riassunto è in Ascolto."
+        let autoText: String = auto.isEmpty ? "" : "Scelte dal Demiurgo: " + auto.joined(separator: ", ") + " (freccina sul Demiurgo per toglierle)"
+        countLabel?.stringValue = n == 0 && !auto.isEmpty ? autoText : n == 0 ? "Qui è tutto spento. Tono, DAC e colore lavorano nelle altre schede: il riassunto è in Ascolto."
             : "\(n) funzion\(n == 1 ? "e accesa" : "i accese")" + (n >= 6 ? " · tante insieme si sommano e possono pompare il suono: prova a spegnerne qualcuna" : "")
         countLabel?.textColor = n >= 6 ? Theme.amber : Theme.dim
         for (k, v) in notesV {
