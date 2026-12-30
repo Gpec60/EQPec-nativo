@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.8"
+let appVersion = "0.49.9"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -78,41 +78,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         default: return Self.fixedRates[rateMode - 2]
         }
     }
-    /// Nativa: brano nuovo a un'altra frequenza -> l'uscita passa alla stessa (riavvio breve dell'audio)
+    /// Nativa. 0.49.9 mai mentre suona: cambiare frequenza riavvia l'uscita e la musica staccava. Il brano nuovo continua alla frequenza
+    /// di prima (converte macOS) e l'uscita passa alla sua solo a musica ferma: nessun brano in Musica e 3 secondi di silenzio vero
     func nativeCheck() {
-        guard rateMode == 1, powered || offHold, audio.running, trackRate > 0, let out = audio.output, !out.isBluetooth else { return }
+        guard rateMode == 1, powered || offHold, audio.running, let out = audio.output, !out.isBluetooth else { nativeQuiet = nil; return }
+        if trackRate > 0 { nativePending = trackRate }
+        guard nowPlaying.isEmpty, silentTicks > 4 else { nativeQuiet = nil; return }
+        guard let q = nativeQuiet else { nativeQuiet = Date(); return }
+        guard Date().timeIntervalSince(q) >= 3, nativePending > 0 else { return }
         var rg = out.rateRanges
-        let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(trackRate, &rg, Int32(rg.count / 2), audio.sampleRate)
-        let key = out.uid + " \(Int(trackRate))"
+        let tgt = rg.isEmpty ? audio.sampleRate : eqc_pick_rate(nativePending, &rg, Int32(rg.count / 2), audio.sampleRate)
+        let key = out.uid + " \(Int(nativePending))"
         if abs(tgt - audio.sampleRate) <= 1 {
-            if abs(tgt - trackRate) > 1 && nativeNoted != key {   // il DAC non ha quella frequenza: si scrive una volta quali accetta
+            if abs(tgt - nativePending) > 1 && nativeNoted != key {   // il DAC non ha quella frequenza: si scrive una volta quali accetta
                 nativeNoted = key
-                Log.write("nativa: \(out.name) non ha \(Self.khzText(trackRate)), resta a \(Self.khzText(tgt)). Accetta: \(rg)")
+                Log.write("nativa: \(out.name) non ha \(Self.khzText(nativePending)), resta a \(Self.khzText(tgt)). Accetta: \(rg)")
             }
             return
         }
-        // 0.37.1 si riprova anche a brano iniziato, al massimo 2 volte per brano-frequenza: niente riavvii a ripetizione
+        // 0.37.1 al massimo 2 volte per brano-frequenza: niente riavvii a ripetizione
         if nativeKey != key { nativeKey = key; nativeTries = 0 }
         guard nativeTries < 2, !restartPending, Date().timeIntervalSince(nativeAt) > 5 else { return }
-        // 0.49.7 a brano nuovo Musica puo' annunciare un formato e un secondo dopo quello giusto (Take Ten: 96, poi 44,1 = due pause).
-        // Si aspetta che l'annuncio stia fermo da un secondo e mezzo, poi si cambia una volta sola
-        if trackFromLog {
-            let calm: Double = min(Date().timeIntervalSince(trackStart), Date().timeIntervalSince(musicFmt.history.last?.at ?? .distantPast))
-            if calm < 1.5 {
-                if !nativeWaiting {
-                    nativeWaiting = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0.1, 1.6 - calm)) { [weak self] in
-                        guard let self = self else { return }
-                        self.nativeWaiting = false; self.updateTrackFormat()
-                    }
-                }
-                return
-            }
-        }
-        nativeTries += 1; nativeAt = Date()
-        scheduleRestart("brano a \(Self.khzText(trackRate)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: Self.rateWhy, wait: 0.05)
+        nativeTries += 1; nativeAt = Date(); lastNativeWant = nativePending
+        scheduleRestart("musica ferma, ultimo brano a \(Self.khzText(nativePending)): uscita a \(Self.khzText(tgt)), prova \(nativeTries)", short: Self.rateWhy, wait: 0.05)
     }
-    var nativeWaiting = false
+    var nativePending = 0.0, nativeQuiet: Date?
     var nativeKey = "", nativeNoted = "", nativeTries = 0, nativeAt = Date.distantPast
     /// 0.37.1 perche' l'uscita non e' alla frequenza del brano ("" = lo e', o non e' su nativa)
     func nativeWhy() -> String {
@@ -121,7 +111,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let rg = out.rateRanges
         var ok = false
         for i in stride(from: 0, to: rg.count - 1, by: 2) where trackRate >= rg[i] - 1 && trackRate <= rg[i + 1] + 1 { ok = true }
-        return ok ? "l'uscita non ha cambiato" : "l'uscita non ha \(Self.khzText(trackRate))"
+        return ok ? "l'uscita cambia quando metti in pausa" : "l'uscita non ha \(Self.khzText(trackRate))"
     }
     // 0.13.1 comandi dell'app Musica
     func musicCommand(_ c: String) {
