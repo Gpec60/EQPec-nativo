@@ -11,6 +11,13 @@ final class Tersite: NSObject {
     private let clipBox = NSButton(checkboxWithTitle: "Picchi tagliati", target: nil, action: nil)
     private let toneBox = NSButton(checkboxWithTitle: "Ronzio e toni fissi", target: nil, action: nil)
     private let noisePop = NSPopUpButton(frame: .zero, pullsDown: false)
+    // 0.50.1
+    private let levelBox = NSButton(checkboxWithTitle: "Volume costante", target: nil, action: nil)
+    private let frontBox = NSButton(checkboxWithTitle: "Voce davanti", target: nil, action: nil)
+    private let rumbleBox = NSButton(checkboxWithTitle: "Rombo e vento", target: nil, action: nil)
+    private let sideBox = NSButton(checkboxWithTitle: "Canali storti", target: nil, action: nil)
+    private let depthBox = NSButton(checkboxWithTitle: "Profondità", target: nil, action: nil)
+    private var mono = false
     private let nowLabel = NSTextField(wrappingLabelWithString: ""), words = NSTextField(wrappingLabelWithString: "")
     private var mode = 0, seen = false, busy = false, ticks = 0
     private var recent: [Int] = [], worst = 0.0        // picchi negli ultimi 10 secondi
@@ -33,7 +40,7 @@ final class Tersite: NSObject {
         hearSeg.target = self; hearSeg.action = #selector(changed); hearSeg.font = Theme.font(13, .regular); hearSeg.selectedSegment = 0
         hearSeg.toolTip = "Passa dall'uno all'altro per sentire cosa cambia."
         put(hearSeg, 400, 32, 220, 28)
-        for b in [clipBox, toneBox] { b.target = self; b.action = #selector(changed); b.font = Theme.font(13, .regular) }
+        for b in [clipBox, toneBox, levelBox, frontBox, rumbleBox, sideBox, depthBox] { b.target = self; b.action = #selector(changed); b.font = Theme.font(13, .regular) }
         clipBox.toolTip = "Ridisegna le punte che la registrazione ha tagliato: meno gracchio sui passaggi forti."
         toneBox.toolTip = "Toglie il ronzio della corrente. In «Voce e video» anche ventole e fischi continui. Ci mette circa 15 secondi a riconoscerli."
         put(clipBox, 0, 76, 150, 22); put(toneBox, 164, 76, 180, 22)
@@ -41,9 +48,15 @@ final class Tersite: NSObject {
         noisePop.addItems(withTitles: ["no", "poco", "medio", "forte"]); noisePop.target = self; noisePop.action = #selector(changed)
         noisePop.font = Theme.font(12, .regular); noisePop.toolTip = "Solo per il parlato: sulla musica toglierebbe anche gli strumenti. Con «forte» la voce può diventare un po' metallica."
         put(noisePop, 490, 74, 110, 26)
-        nowLabel.font = Theme.font(14, .medium); nowLabel.textColor = Theme.accent; put(nowLabel, 0, 118, 760, 44)
-        text("COSA NON VA, NEGLI ULTIMI SECONDI", 11, Theme.dim, 0, 176, 400, 16)
-        words.font = Theme.font(13, .regular); words.textColor = Theme.ink; put(words, 0, 198, 760, 230)
+        levelBox.toolTip = "Chi sussurra sale, chi urla scende, attorno al volume medio di quel video. Nelle pause resta fermo, così non sale il fruscio."
+        frontBox.toolTip = "Nei film il dialogo sta al centro: musica ed effetti ai lati scendono di circa 9 dB. Se il video è mono non può fare niente."
+        rumbleBox.toolTip = "Vento sul microfono, colpi sul tavolo, «p» che scoppiano. I gravi scendono solo quando coprono la voce."
+        sideBox.toolTip = "Voce solo da un lato, o un lato più debole: rimette in pari dopo un paio di secondi."
+        depthBox.toolTip = "Un po' di spazio attorno al suono. La voce al centro resta asciutta."
+        put(levelBox, 0, 106, 150, 22); put(frontBox, 164, 106, 130, 22); put(rumbleBox, 304, 106, 140, 22); put(sideBox, 454, 106, 130, 22); put(depthBox, 594, 106, 120, 22)
+        nowLabel.font = Theme.font(12, .medium); nowLabel.textColor = Theme.accent; put(nowLabel, 0, 140, 760, 62)
+        text("COSA NON VA, NEGLI ULTIMI SECONDI", 11, Theme.dim, 0, 208, 400, 16)
+        words.font = Theme.font(13, .regular); words.textColor = Theme.ink; put(words, 0, 230, 760, 206)
         text("Quello che la registrazione ha perso non torna del tutto: Tersite lo ricostruisce a stima. L'eco della stanza non la toglie.", 11, Theme.dim, 0, 446, 760, 18)
         words.stringValue = "Fai partire un video o un disco: dopo una decina di secondi ti dico cosa non va."
         refresh()
@@ -52,6 +65,7 @@ final class Tersite: NSObject {
         mode = max(0, modeSeg.selectedSegment)
         if mode > 0 {   // le scelte consigliate; poi si cambiano a mano
             clipBox.state = .on; toneBox.state = .on; noisePop.selectItem(at: mode == 1 ? 2 : 0); hearSeg.selectedSegment = 0
+            for b in [levelBox, frontBox, rumbleBox, sideBox, depthBox] { b.state = .off }   // 0.50.1 questi li accende lui, uno alla volta
         }
         cut = []; lastTones = []; misses = 0
         changed()
@@ -70,6 +84,11 @@ final class Tersite: NSObject {
         if working {
             if clipBox.state == .on { f |= 2 }
             if noiseNow > 0 { f |= 4 }
+            if rumbleBox.state == .on { f |= 8 }
+            if levelBox.state == .on { f |= 16 }
+            if frontBox.state == .on && !mono { f |= 32 }
+            if sideBox.state == .on { f |= 64 }
+            if depthBox.state == .on { f |= 128 }
         }
         if mode > 0 || seen { f |= 1 }
         _ = eqc_set_tersite(a.audio.dsp, f, noiseNow)
@@ -100,8 +119,11 @@ final class Tersite: NSObject {
         DispatchQueue.global(qos: .utility).async {
             var r = ters_report()
             let n = s.l.count
+            var df = 0.0, al = 0.0
+            for i in stride(from: 0, to: n, by: 3) { let x = Double(s.l[i]), y = Double(s.r[i]); df += (x - y) * (x - y); al += x * x + y * y }
+            let one = al > 0 && df < al * 0.0003   // i due canali sono uguali
             let ok = ters_analyze(s.l, s.r, n, s.rate, &r) == 0
-            DispatchQueue.main.async { self.busy = false; if ok { self.heard(r) } }
+            DispatchQueue.main.async { self.busy = false; self.mono = one; if ok { self.heard(r) } }
         }
     }
     private func heard(_ r: ters_report) {
@@ -132,7 +154,9 @@ final class Tersite: NSObject {
     func refresh() {
         let on = mode > 0
         if modeSeg.selectedSegment != mode { modeSeg.selectedSegment = mode }
-        clipBox.isEnabled = on; toneBox.isEnabled = on; hearSeg.isEnabled = on; noisePop.isEnabled = mode == 1
+        clipBox.isEnabled = on; toneBox.isEnabled = on; hearSeg.isEnabled = on
+        for b in [levelBox, frontBox, rumbleBox, sideBox, depthBox] { b.isEnabled = on }
+        noisePop.isEnabled = mode == 1
         if mode == 2 && noisePop.indexOfSelectedItem != 0 { noisePop.selectItem(at: 0) }
         var t = ""
         if !on { t = "Spento: ascolto soltanto, il suono non cambia." }
@@ -143,6 +167,13 @@ final class Tersite: NSObject {
             if clipBox.state == .on { p.append(n > 0 ? "\(n) picchi ricostruiti in 10 secondi, il peggiore di \(String(format: "%.1f", worst).replacingOccurrences(of: ".", with: ",")) dB" : "nessun picco da ricostruire") }
             if toneBox.state == .on { p.append(cut.isEmpty ? "nessun ronzio da togliere" : "tolgo " + cut.prefix(4).map { String(format: "%.0f Hz", $0) }.joined(separator: ", ")) }
             if mode == 1 && noisePop.indexOfSelectedItem > 0 { p.append(noiseNow > 0 ? "abbasso il fondo fino a \(Int(noiseNow)) dB" : "rumore di fondo sospeso: sta suonando Musica") }
+            if let a = app {
+                if levelBox.state == .on { p.append("volume \(String(format: "%+.0f", eqc_tersite_gain_db(a.audio.dsp)).replacingOccurrences(of: "-", with: "−")) dB") }
+                if frontBox.state == .on { p.append(mono ? "voce davanti ferma: il video è mono" : "voce davanti") }
+                if sideBox.state == .on { p.append(["canali a posto", "sinistro muto: gli do il destro", "destro muto: gli do il sinistro", "sinistro più debole: lo alzo", "destro più debole: lo alzo"][max(0, min(4, Int(eqc_tersite_side(a.audio.dsp))))]) }
+            }
+            if rumbleBox.state == .on { p.append("rombo e vento") }
+            if depthBox.state == .on { p.append("profondità") }
             t = p.isEmpty ? "Acceso, ma non hai scelto cosa riparare." : "Al lavoro: " + p.joined(separator: " · ") + "."
         }
         if nowLabel.stringValue != t { nowLabel.stringValue = t }

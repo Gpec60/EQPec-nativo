@@ -69,9 +69,33 @@ int main() {
         CHECK(b > a + 2, "il rumore non cala bene"); CHECK(10 * log10(n1 / n0) < -8, "fondo troppo alto");
         L.assign(M, 0); for (int i = 0; i < M; i++) L[i] = (float)v[i]; R = L; e = mk(4); run(e, L, R); eqc_destroy(e); b = sdr(v, L, lat, 44100 * 5); printf("voce gia' pulita con il rumore acceso: uguale a %.0f dB\n", b); CHECK(b > 25, "voce pulita rovinata");
     }
+    {   // 0.50.1 le quattro cose nuove
+        const int M = 44100 * 40; auto rms = [&](const F &x, int a, int b) { double q = 0; for (int i = a; i < b; i++) q += (double)x[i] * x[i]; return 10 * log10(q / (b - a) + 1e-20); };
+        auto tone = [&](const F &x, double f, int a, int b) { double c = 0, d = 0; for (int i = a; i < b; i++) { c += x[i] * cos(2 * M_PI * f * i / FS); d += x[i] * sin(2 * M_PI * f * i / FS); } return 20 * log10(2 * sqrt(c * c + d * d) / (b - a) + 1e-12); };
+        V v = music(1, M); F L(M), R(M);
+        // volume: 10 s forte, 10 s piano (-18 dB)
+        for (int i = 0; i < M; i++) L[i] = (float)(v[i % 441000] * ((i / 441000) % 2 ? .06 : .5)); R = L; F raw = L; eqc_engine *e = mk(16); run(e, L, R); eqc_destroy(e);
+        double d0 = rms(raw, 441000 * 2 + 200000, 441000 * 3) - rms(raw, 441000 * 3 + 200000, 441000 * 4), d1 = rms(L, 441000 * 2 + 200000, 441000 * 3) - rms(L, 441000 * 3 + 200000, 441000 * 4);
+        printf("volume costante: salto %.1f -> %.1f dB, volume medio %+.1f dB\n", d0, d1, rms(L, 441000, M) - rms(raw, 441000, M)); CHECK(d1 < d0 * 0.45, "volume ancora a salti");
+        // rombo: 50 Hz forte sotto una voce a 400/1200 Hz; e voce senza rombo: non si tocca
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < M; i++) L[i] = (float)(.08 * sin(2 * M_PI * 400 * i / FS) + .05 * sin(2 * M_PI * 1200 * i / FS) + (k ? 0 : .4 * sin(2 * M_PI * 50 * i / FS)) + .04 * sin(2 * M_PI * 130 * i / FS)); R = L; raw = L; e = mk(8); run(e, L, R); eqc_destroy(e);
+            printf("rombo %s: 50 Hz %+.1f dB, 130 Hz %+.1f, 400 Hz %+.1f, 1200 Hz %+.1f\n", k ? "assente" : "presente", k ? 0. : tone(L, 50, 441000, M) - tone(raw, 50, 441000, M), tone(L, 130, 441000, M) - tone(raw, 130, 441000, M), tone(L, 400, 441000, M) - tone(raw, 400, 441000, M), tone(L, 1200, 441000, M) - tone(raw, 1200, 441000, M));
+            CHECK(fabs(tone(L, 1200, 441000, M) - tone(raw, 1200, 441000, M)) < .5, "tocca la voce"); if (!k) CHECK(tone(L, 50, 441000, M) - tone(raw, 50, 441000, M) < -10, "rombo resta"); else CHECK(fabs(tone(L, 130, 441000, M) - tone(raw, 130, 441000, M)) < 1.5, "toglie corpo alla voce"); }
+        // voce davanti: centro 500 Hz, lati 700 e 900 Hz
+        for (int i = 0; i < M; i++) { double c = .1 * sin(2 * M_PI * 500 * i / FS); L[i] = (float)(c + .1 * sin(2 * M_PI * 700 * i / FS)); R[i] = (float)(c + .1 * sin(2 * M_PI * 900 * i / FS)); } raw = L; e = mk(32); int lat = eqc_extra_latency(e); run(e, L, R); eqc_destroy(e);
+        printf("voce davanti: centro %+.1f dB, lati %+.1f dB, ritardo %.1f ms\n", tone(L, 500, 441000, M) - tone(raw, 500, 441000, M), tone(L, 700, 441000, M) - tone(raw, 700, 441000, M), 1000 * lat / FS); CHECK(fabs(tone(L, 500, 441000, M) - tone(raw, 500, 441000, M)) < 1 && tone(L, 700, 441000, M) - tone(raw, 700, 441000, M) < -6, "voce davanti");
+        // canali
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < M; i++) { L[i] = (float)(v[i % 441000] * .4); R[i] = k ? L[i] * .4f : 0; } e = mk(64); run(e, L, R); int st = eqc_tersite_side(e); eqc_destroy(e); printf("canali %s: differenza %.1f dB, stato %d\n", k ? "sbilanciati di 8 dB" : "destro muto", rms(L, 882000, M) - rms(R, 882000, M), st); CHECK(fabs(rms(L, 882000, M) - rms(R, 882000, M)) < .7, "canali"); }
+        // profondita': in mono uguale, i lati si riempiono, il volume quasi non cambia
+        for (int i = 0; i < M; i++) L[i] = (float)(v[i % 441000] * .4); R = L; raw = L; e = mk(128); run(e, L, R); eqc_destroy(e); { double mm = 0, sd = 0; for (int i = 5000; i < M; i++) { mm = std::max(mm, (double)fabsf(.5f * (L[i] + R[i]) - raw[i])); sd += pow(.5 * (L[i] - R[i]), 2); } double q = 10 * log10(sd / (M - 5000)) - rms(raw, 5000, M); printf("profondita': in mono cambia di %.1e, lati %.1f dB sotto la voce, volume %+.2f dB\n", mm, q, rms(L, 441000, M) - rms(raw, 441000, M)); CHECK(mm < 1e-6 && q < -6 && q > -20, "profondita'"); }
+        // accendere e spegnere tutto: nessuno scatto
+        for (int i = 0; i < M; i++) L[i] = (float)(.3 * sin(2 * M_PI * 220 * i / FS)); R = L; e = mk(0); eqc_set_limiter(e, EQC_LIM_TRUEPEAK, -1); int q = 0; const int fl[8] = {8, 0, 144, 64, 248, 0, 32, 255};
+        for (int i = 0; i + 512 <= M; i += 512) { if (i % 44032 == 0) eqc_set_tersite(e, fl[q++ % 8], 12); eqc_process(e, &L[i], &R[i], &L[i], &R[i], 512); }
+        double j = 0; for (int i = 5000; i < M / 512 * 512; i++) j = std::max(j, (double)fabsf(L[i] - L[i - 1])); eqc_destroy(e); printf("accendi/spegni tutto: salto massimo %.4f (il suono da solo %.4f)\n", j, .3 * 2 * M_PI * 220 / FS); CHECK(j < .02, "click %.3f", j);
+    }
     {   // costo a 96 kHz, taglio forte
         FS = 96000; V x = music(0, N); F L(N), R; for (int i = 0; i < N; i++) L[i] = (float)std::max(-0.4, std::min(0.4, x[i])); R = L; F a = L, b = L;
-        for (int mode : {0, 1, 2, 6}) { F l = a, r = b; worstUs = 0; auto t = std::chrono::steady_clock::now(); eqc_engine *e = mk(mode); run(e, l, r); double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); eqc_destroy(e); printf("96 kHz modo %d: %.2f%% del tempo, blocco peggiore %.2f ms su %.2f\n", mode, 100 * s / (N / FS), worstUs / 1000, 512 / FS * 1000); }
+        for (int mode : {0, 1, 2, 6, 255}) { F l = a, r = b; worstUs = 0; auto t = std::chrono::steady_clock::now(); eqc_engine *e = mk(mode); run(e, l, r); double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); eqc_destroy(e); printf("96 kHz modo %d: %.2f%% del tempo, blocco peggiore %.2f ms su %.2f\n", mode, 100 * s / (N / FS), worstUs / 1000, 512 / FS * 1000); }
     }
     printf(fails ? "%d prove fallite\n" : "tutto bene\n", fails); return fails != 0;
 }
