@@ -1,0 +1,8 @@
+Tersite: dice in faccia cosa non va in un audio, e lo ripara su una copia. App separata da Tales.
+
+Installare:   cd ~/Tersite && ./build.sh --installa
+Aggiornare:   cd ~/Tersite && git pull --ff-only && ./build.sh --installa
+
+Voce e video, Musica: picchi tagliati, ronzio e toni fissi, rumore di fondo (solo parlato), volume. Prima e Dopo, poi Salva copia.
+Macchina o stanza: Registra o Apri, frequenze che pesano di piu', Confronta con..., Tara con un fonometro.
+L'originale non si tocca mai. I dB(A) sono indicativi: per la sicurezza sul lavoro vale la misura del tecnico.

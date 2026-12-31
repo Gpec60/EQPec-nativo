@@ -1,0 +1,36 @@
+name: build
+on:
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prove
+        run: clang++ -std=c++17 -O3 -ISources/TersCore/include Sources/TersCore/terscore.cpp Tests/test.cpp -o /tmp/t && /tmp/t
+      - name: App
+        run: ./build.sh
+      - name: Foto
+        run: |
+          python3 - <<'P'
+          import wave, struct, math, random
+          w = wave.open('/tmp/voce.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+          o = bytearray()
+          for i in range(48000 * 15):
+              e = max(0, math.sin(2 * math.pi * i / 48000 / 1.7)) ** 2
+              v = e * 1.6 * sum(math.sin(2 * math.pi * 140 * h * i / 48000 + h * h) / h for h in range(1, 12)) * .4 + random.gauss(0, .006) + .01 * math.sin(2 * math.pi * 50 * i / 48000)
+              o += struct.pack('<h', int(32000 * max(-.7, min(.7, v))))
+          w.writeframes(bytes(o))
+          P
+          mkdir -p foto
+          dist/Tersite.app/Contents/MacOS/Tersite --foto foto /tmp/voce.wav &
+          P=$!; for i in $(seq 1 60); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill $P 2>/dev/null || true
+          ls -l foto; test -f foto/3-riparata.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: foto
+          path: foto
