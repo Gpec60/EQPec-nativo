@@ -17,6 +17,7 @@
 #include "dac.h"
 #include "timbre.h"
 #include "analog.h"
+#include "tersite.h"
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
 #include <pmmintrin.h>
@@ -278,6 +279,8 @@ struct eqc_engine {
     double bf[EQC_BANDS], qe[EQC_BANDS];   // frequenze e Q effettive delle bande grafiche (ISO o Bark)
     eqlin::Engine lin; eqlin::Kernel *linCur; std::atomic<eqlin::Kernel *> linPending, linRetired;
     int linNow, msNow, linLat; double sFade; int sHold;
+    // 0.50.0 Tersite: 0 fermo, 1 solo diagnosi, 2 ricostruisce i picchi tagliati
+    tersite::Declip *ters; std::atomic<int> tersMode; int tersNow; std::atomic<unsigned long> tersFound; std::atomic<float> tersWorst; double tersFs;
     double linDry[kLinDly][2]; int linDpos;
     double dynSc[4][2][2], dynZ[4][2][2], dynEnv[4], dynGdb[4]; Coef dynC[4]; std::atomic<float> dynMin;
     double alBuf[kAlN][2]; int alPos, alXf, alFromN0[2]; double alFrom[2][kAlT];
@@ -625,6 +628,7 @@ eqc_engine *eqc_create(double fs) {
     eqc_engine *e = new (std::nothrow) eqc_engine();
     if (!e) return nullptr;
     e->fs = fs > 0 ? fs : 48000;
+    e->ters = nullptr; e->tersMode.store(0); e->tersFound.store(0); e->tersWorst.store(0.f);
     e->w = 0; e->r = 1; e->shared.store(2);
     e->level = 0; e->profile_pre = 0; e->presence = 0; e->limType = EQC_LIM_SOFT; e->limThr = -0.5; e->bypass = 0; e->nparam = 0; e->nuser = 0;
     for (double &g : e->graphic) g = 0;
@@ -660,6 +664,7 @@ eqc_engine *eqc_create(double fs) {
     // Studio
     e->lin.init(&e->fft); e->linCur = nullptr; e->linPending.store(nullptr); e->linRetired.store(nullptr);
     e->linNow = 0; e->msNow = 0; e->linLat = 0; e->sFade = 1; e->sHold = 0;
+    e->tersNow = 0; e->tersFs = 0; if (e->ters) { e->ters[0].init(e->fs); e->ters[1].init(e->fs); }
     std::memset(e->linDry, 0, sizeof(e->linDry)); e->linDpos = 0;
     std::memset(e->dynSc, 0, sizeof(e->dynSc)); std::memset(e->dynZ, 0, sizeof(e->dynZ));
     for (int b = 0; b < 4; b++) { e->dynEnv[b] = 0; e->dynGdb[b] = 0; e->dynC[b] = identity(); }
@@ -695,13 +700,30 @@ void eqc_destroy(eqc_engine *e) {
     if (!e) return;
     delete e->convCur; delete e->convPending.exchange(nullptr); delete e->convRetired.exchange(nullptr);
     for (auto *q : {e->roomA, e->roomB, e->roomPend.exchange(nullptr), e->roomOld.exchange(nullptr)}) if (q) { delete q->k; delete q; }
-    delete e->linCur; delete e->linPending.exchange(nullptr); delete e->linRetired.exchange(nullptr);
+    delete e->linCur; delete e->linPending.exchange(nullptr); delete e->linRetired.exchange(nullptr); delete[] e->ters;
     delete e;
 }
 void eqc_housekeeping(eqc_engine *e) { if (auto *q = e->roomOld.exchange(nullptr, std::memory_order_acq_rel)) { delete q->k; delete q; } e->dac.collect(); e->tim.collect(); e->ana.collect(); delete e->convRetired.exchange(nullptr, std::memory_order_acq_rel); delete e->linRetired.exchange(nullptr, std::memory_order_acq_rel); }
 double eqc_graphic_freq(eqc_engine *e, int b) { return (b >= 0 && b < EQC_BANDS) ? e->bf[b] : 0; }
+/* 0.50.0 Tersite */
+int eqc_set_tersite(eqc_engine *e, int mode) {
+    mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
+    if (mode > 0 && !e->ters) {   // la memoria si prende qui (interfaccia), mai nel thread audio; resta fino alla fine
+        tersite::Declip *t = new (std::nothrow) tersite::Declip[2];
+        if (!t) return 1;
+        t[0].init(e->fs); t[1].init(e->fs);
+        e->ters = t;
+    }
+    e->tersMode.store(mode, std::memory_order_release);
+    return 0;
+}
+unsigned long eqc_take_tersite(eqc_engine *e, double *worst_db) {
+    if (worst_db) *worst_db = e->tersWorst.exchange(0.f, std::memory_order_relaxed);
+    return e->tersFound.exchange(0, std::memory_order_relaxed);
+}
 int eqc_extra_latency(eqc_engine *e) {
     int n = e->dac.sticky.load(std::memory_order_relaxed) ? eqdac::kFix : 0;   // 0.48.2 dalla prima accensione il DAC virtuale ritarda sempre uguale
+    if (e->tersMode.load(std::memory_order_relaxed) == 2) n += tersite::kD;
     if (e->dsp.lin_on) n += eqlin::taps_for(e->fs) / 2 + eqconv::B;
     if (e->dsp.align_on) n += kAlT / 2 + (int)std::lround(std::fabs(std::fmax(-2000, std::fmin(2000, e->dsp.align_us))) * e->fs / 2e6);
     return n;
@@ -1075,6 +1097,12 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             if (!still) act[nAct++] = i;
         }
     }
+    const int tersWant = e->tersMode.load(std::memory_order_acquire);
+    if (tersWant > 0 || e->tersNow == 2) {
+        if (e->tersFs != e->fs) { e->tersFs = e->fs; e->ters[0].init(e->fs); e->ters[1].init(e->fs); }
+        const int most = 1 + frames / 128;   // tetto al lavoro: una soluzione completa ogni 128 campioni
+        e->ters[0].budget = most; e->ters[1].budget = most;
+    }
     for (int t = 0; t < frames; t++) {
         // rampa dei coefficienti (interpolazione lineare)
         double a = 1.0;
@@ -1090,10 +1118,17 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
             dry[ch] = std::isfinite(v) ? std::fmax(-4.0, std::fmin(4.0, v)) : 0.0;
         }
         // cambio di struttura (Preciso o Mid/Side): l'uscita scende in ~6 ms, si cambia, poi risale (niente click)
-        if (p.lin != e->linNow || p.ms != e->msNow) {
+        double rep[2] = {dry[0], dry[1]};   // 0.50.0 Tersite: rep = riparato, dry = com'era, con lo stesso ritardo
+        if (tersWant > 0 || e->tersNow == 2)
+            for (int ch = 0; ch < 2; ch++) {
+                double y, o; e->ters[ch].tick(dry[ch], y, o);
+                if (e->tersNow == 2) { rep[ch] = y; dry[ch] = o; }
+            }
+        const int tersPos = tersWant == 2 ? 2 : 0;
+        if (p.lin != e->linNow || p.ms != e->msNow || tersPos != e->tersNow) {
             e->sFade = std::fmax(0.0, e->sFade - limFStep);
             if (e->sFade <= 0) {
-                e->linNow = p.lin; e->msNow = p.ms;
+                e->linNow = p.lin; e->msNow = p.ms; e->tersNow = tersPos;
                 std::memset(e->z, 0, sizeof(e->z));
                 e->lin.clear();
                 if (e->linNow && !e->linRetired.load(std::memory_order_acquire)) {
@@ -1103,11 +1138,13 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
                 e->lin.k = e->linCur;
                 std::memset(e->linDry, 0, sizeof(e->linDry));
                 e->sHold = (e->linNow && e->linCur) ? e->linCur->taps / 2 + eqconv::B : 0;   // aspetta che il FIR si riempia
+                if (e->tersNow == 2) e->sHold += tersite::kD;
+                e->sHold += kLA + (e->dac.sticky.load(std::memory_order_relaxed) ? eqdac::kFix : 0);   // 0.50.0 il cambio esce dopo l'anticipo del limitatore e il DAC virtuale: prima si sentiva un click
             }
         } else if (e->sHold > 0) e->sHold--;
         else if (e->sFade < 1) e->sFade = std::fmin(1.0, e->sFade + limFStep);
-        double u[2] = {dry[0], dry[1]};
-        if (e->msNow) { u[0] = 0.5 * (dry[0] + dry[1]); u[1] = 0.5 * (dry[0] - dry[1]); }
+        double u[2] = {rep[0], rep[1]};
+        if (e->msNow) { u[0] = 0.5 * (rep[0] + rep[1]); u[1] = 0.5 * (rep[0] - rep[1]); }
         if (protActive) { double g = pr0 + (pr1 - pr0) * (double)t / frames; u[0] *= g; u[1] *= g; }   // solo il ramo con EQPec (il Bypass resta com'e')
         if (e->linNow) {   // Preciso: FIR a fase lineare; il diretto (bypass) si ritarda uguale
             eqlin::Kernel *retire = nullptr;
@@ -1609,6 +1646,12 @@ void eqc_process(eqc_engine *e, const float *inL, const float *inR, float *outL,
         if (p.bypass && m > 0) m = std::fmax(0.0, std::fmin(m, 20 * std::log10(0.999 / std::fmax(1e-3, e->lmPk))));   // quello applicato davvero: i picchi non si tagliano
         if (!p.bypass) m = (e->lmN > (long)(3 * e->fs) && e->lmPre > 1e-9 && e->lmPost > 0) ? 10 * std::log10(e->lmPost / e->lmPre) + 20 * std::log10(std::fmax(1e-6, e->gainNow)) : 0;
         e->lmDb.store((float)m, std::memory_order_relaxed);
+    }
+    if (tersWant > 0 && e->ters) {
+        unsigned long f = 0; double w = 0;
+        for (int ch = 0; ch < 2; ch++) { f += e->ters[ch].found; w = std::fmax(w, e->ters[ch].worst); e->ters[ch].found = 0; e->ters[ch].worst = 0; }
+        if (f) e->tersFound.fetch_add(f, std::memory_order_relaxed);
+        if (w > e->tersWorst.load(std::memory_order_relaxed)) e->tersWorst.store((float)w, std::memory_order_relaxed);
     }
     if (clipped) e->clips.fetch_add(clipped, std::memory_order_relaxed);
     if (hard) e->hard.fetch_add(hard, std::memory_order_relaxed);

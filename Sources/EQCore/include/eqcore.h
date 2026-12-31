@@ -158,7 +158,12 @@ void eqc_housekeeping(eqc_engine *e);
 double eqc_band_freq(int band);
 // frequenza attuale di una banda grafica (ISO o Bark)
 double eqc_graphic_freq(eqc_engine *e, int band);
-// ritardo aggiunto da Preciso e Allineamento (campioni, con le impostazioni attuali)
+/* 0.50.0 Tersite: 0 fermo, 1 solo diagnosi (il suono non cambia), 2 ricostruisce i picchi tagliati (256 campioni di ritardo).
+   Thread interfaccia. Ritorna 0 se ok */
+int eqc_set_tersite(eqc_engine *e, int mode);
+/* picchi tagliati trovati dall'ultima lettura e quanto spuntava il peggiore (dB, stima) */
+unsigned long eqc_take_tersite(eqc_engine *e, double *worst_db);
+// ritardo aggiunto da Preciso, Tersite e Allineamento (campioni, con le impostazioni attuali)
 int eqc_extra_latency(eqc_engine *e);
 // riduzione massima dell'EQ dinamico (dB, <= 0) dall'ultima lettura
 double eqc_take_dyn_db(eqc_engine *e);
