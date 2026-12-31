@@ -158,9 +158,11 @@ void eqc_housekeeping(eqc_engine *e);
 double eqc_band_freq(int band);
 // frequenza attuale di una banda grafica (ISO o Bark)
 double eqc_graphic_freq(eqc_engine *e, int band);
-/* 0.50.0 Tersite: 0 fermo, 1 solo diagnosi (il suono non cambia), 2 ricostruisce i picchi tagliati (256 campioni di ritardo).
-   Thread interfaccia. Ritorna 0 se ok */
-int eqc_set_tersite(eqc_engine *e, int mode);
+/* 0.50.0 Tersite, in diretta. flags: 1 conta i picchi tagliati (il suono non cambia), 2 li ricostruisce (256 campioni di ritardo),
+   4 abbassa il rumore di fondo del parlato di noise_db (circa 22 ms di ritardo). 0 = fermo. Thread interfaccia. Ritorna 0 se ok */
+int eqc_set_tersite(eqc_engine *e, int flags, double noise_db);
+/* toni fissi da togliere (al massimo 8, n = 0 nessuno). Lavora solo con flags diverso da 0 */
+void eqc_set_tersite_tones(eqc_engine *e, const double *hz, int n);
 /* picchi tagliati trovati dall'ultima lettura e quanto spuntava il peggiore (dB, stima) */
 unsigned long eqc_take_tersite(eqc_engine *e, double *worst_db);
 // ritardo aggiunto da Preciso, Tersite e Allineamento (campioni, con le impostazioni attuali)

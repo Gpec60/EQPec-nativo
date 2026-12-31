@@ -1,5 +1,6 @@
 module EQCore {
     header "eqcore.h"
+    header "tersite_core.h"
     header "eqc_hal.h"
     export *
 }

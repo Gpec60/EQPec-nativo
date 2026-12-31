@@ -38,7 +38,7 @@ let tabGroups: [TabGroup] = [
     TabGroup(title: "Colore", width: 76, pages: [("Colore", 11)]),
     TabGroup(title: "DAC", width: 60, pages: [("DAC", 8)]),
     TabGroup(title: "Verifica", width: 78, pages: [("Distorsione", 6), ("Prima/dopo", 4)]),
-    TabGroup(title: "Avanzate", width: 74, pages: [("DSP", 1), ("Cuffia", 9), ("Dal vivo", 13), ("Casse", 3), ("Solo bande", 5), ("Pultec", 12), ("Audio Mac", 10)])]
+    TabGroup(title: "Avanzate", width: 74, pages: [("DSP", 1), ("Cuffia", 9), ("Dal vivo", 13), ("Casse", 3), ("Solo bande", 5), ("Pultec", 12), ("Pulizia", 14), ("Audio Mac", 10)])]
 
 /// Pagina DAC: i DAC famosi, il filtro e i grafici
 final class ColorPanel: FlippedView {
@@ -158,10 +158,13 @@ extension AppController {
         tabSeg.selectedSegment = gi
         subSeg.isHidden = g.pages.count < 2
         subSeg.segmentCount = g.pages.count
-        func wideOf(_ p: String) -> CGFloat {   // 0.41.0 ogni voce larga quanto la sua scritta: «Temistocle · Audio Mac» era tagliata
+        func wordOf(_ p: String) -> CGFloat {   // 0.41.0 ogni voce larga quanto la sua scritta: «Temistocle · Audio Mac» era tagliata
             let w: CGFloat = (Antichi.page(p) as NSString).size(withAttributes: [.font: Theme.font(11, .regular)]).width
-            return max(74, ceil(w) + 18)
+            return ceil(w)
         }
+        let texts: CGFloat = g.pages.map { wordOf($0.0) }.reduce(0, +)
+        let pad: CGFloat = max(6, min(18, (802 - texts) / CGFloat(max(1, g.pages.count)) - 2))   // 0.50.0 con otto schede si stringono i margini, non le scritte
+        func wideOf(_ p: String) -> CGFloat { g.pages.count > 6 ? wordOf(p) + floor(pad) : max(74, wordOf(p) + 18) }
         for (i, p) in g.pages.enumerated() { subSeg.setLabel(Antichi.page(p.0), forSegment: i); subSeg.setToolTip(Antichi.on ? Antichi.pageTips[p.0] : nil, forSegment: i); subSeg.setWidth(wideOf(p.0), forSegment: i) }
         subSeg.selectedSegment = g.pages.firstIndex { $0.1 == k } ?? 0
         d.set(k, forKey: "tabLast\(gi)")

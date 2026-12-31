@@ -20,7 +20,7 @@ static V music(int kind,int N){ std::mt19937 g(kind+7); std::normal_distribution
 static eqc_engine *mk(int mode) {
     eqc_engine *e = eqc_create(FS); eqc_dsp d; std::memset(&d, 0, sizeof d);
     d.width = 1; d.xfeed_level = 1; d.mac_volume = 1; d.loud_strength = 0.5; d.bass_db = 3; d.ceiling_db = 99;
-    eqc_set_dsp(e, &d); eqc_set_limiter(e, EQC_LIM_OFF, 0); eqc_set_tersite(e, mode); return e;
+    eqc_set_dsp(e, &d); eqc_set_limiter(e, EQC_LIM_OFF, 0); eqc_set_tersite(e, mode, 12); return e;
 }
 static double worstUs = 0;
 static void run(eqc_engine *e, F &L, F &R, int blk = 512) {
@@ -56,12 +56,22 @@ int main() {
     }
     {   // accendere e spegnere mentre suona: nessun salto
         F L(N), R; for (int i = 0; i < N; i++) L[i] = (float)(0.4 * sin(2 * M_PI * 220 * i / FS)); R = L; eqc_engine *e = mk(0); int k = 0; eqc_set_limiter(e, EQC_LIM_TRUEPEAK, -1);
-        for (int i = 0; i + 512 <= N; i += 512) { if (i % 44032 == 0) eqc_set_tersite(e, (k++ % 2) ? 0 : 2); eqc_process(e, &L[i], &R[i], &L[i], &R[i], 512); }
+        for (int i = 0; i + 512 <= N; i += 512) { if (i % 44032 == 0) eqc_set_tersite(e, (k++ % 2) ? 0 : 2 + 4 * ((k / 2) % 2), 12); eqc_process(e, &L[i], &R[i], &L[i], &R[i], 512); }
         double j = 0; for (int i = 5000; i < N / 512 * 512; i++) j = std::max(j, (double)fabsf(L[i] - L[i - 1])); eqc_destroy(e); printf("accendi/spegni: salto massimo %.4f (il suono da solo %.4f)\n", j, 0.4 * 2 * M_PI * 220 / FS); CHECK(j < 0.02, "click %.3f", j);
+    }
+    {   // rumore di fondo e ronzio sulla voce
+        std::mt19937 g(5); std::normal_distribution<double> nd; std::uniform_real_distribution<double> u(0, 1); const int M = 44100 * 40; V v(M, 0.0); int t = 4000;
+        while (t < M) { int len = 6000 + u(g) * 9000; double f = 110 + u(g) * 60, F1 = 350 + u(g) * 500, F2 = 1000 + u(g) * 1300; for (int i = 0; i < len && t + i < M; i++) { double q = sin(M_PI * i / len); q *= q; for (int h = 1; h < 30; h++) { double a = exp(-pow((f * h - F1) / 180, 2)) + .5 * exp(-pow((f * h - F2) / 250, 2)) + .02; v[t + i] += .12 * q * a * sin(2 * M_PI * f * h * i / FS); } } t += len + u(g) * 9000; if (u(g) < .25) t += 20000; }
+        F L(M), R; double y = 0; for (int i = 0; i < M; i++) { y += .3 * (nd(g) - y); L[i] = (float)(v[i] + .012 * y + .006 * sin(2 * M_PI * 50 * i / FS)); } R = L; F raw = L;
+        eqc_engine *e = mk(4); double hz[1] = {50}; eqc_set_tersite_tones(e, hz, 1); int lat = eqc_extra_latency(e); run(e, L, R); eqc_destroy(e);
+        double a = sdr(v, raw, 0, 44100 * 5), b = sdr(v, L, lat, 44100 * 5), n0 = 0, n1 = 0; int c = 0; for (int i = 44100 * 5; i + lat < M; i++) if (v[i] == 0) { n0 += raw[i] * raw[i]; n1 += L[i + lat] * L[i + lat]; c++; }
+        printf("voce con rumore e ronzio: fedelta' %.1f -> %.1f dB, fondo nelle pause %.1f dB, ritardo %d campioni (%.1f ms)\n", a, b, 10 * log10(n1 / n0), lat, 1000 * lat / FS);
+        CHECK(b > a + 2, "il rumore non cala bene"); CHECK(10 * log10(n1 / n0) < -8, "fondo troppo alto");
+        L.assign(M, 0); for (int i = 0; i < M; i++) L[i] = (float)v[i]; R = L; e = mk(4); run(e, L, R); eqc_destroy(e); b = sdr(v, L, lat, 44100 * 5); printf("voce gia' pulita con il rumore acceso: uguale a %.0f dB\n", b); CHECK(b > 25, "voce pulita rovinata");
     }
     {   // costo a 96 kHz, taglio forte
         FS = 96000; V x = music(0, N); F L(N), R; for (int i = 0; i < N; i++) L[i] = (float)std::max(-0.4, std::min(0.4, x[i])); R = L; F a = L, b = L;
-        for (int mode : {0, 1, 2}) { F l = a, r = b; worstUs = 0; auto t = std::chrono::steady_clock::now(); eqc_engine *e = mk(mode); run(e, l, r); double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); eqc_destroy(e); printf("96 kHz modo %d: %.2f%% del tempo, blocco peggiore %.2f ms su %.2f\n", mode, 100 * s / (N / FS), worstUs / 1000, 512 / FS * 1000); }
+        for (int mode : {0, 1, 2, 6}) { F l = a, r = b; worstUs = 0; auto t = std::chrono::steady_clock::now(); eqc_engine *e = mk(mode); run(e, l, r); double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); eqc_destroy(e); printf("96 kHz modo %d: %.2f%% del tempo, blocco peggiore %.2f ms su %.2f\n", mode, 100 * s / (N / FS), worstUs / 1000, 512 / FS * 1000); }
     }
     printf(fails ? "%d prove fallite\n" : "tutto bene\n", fails); return fails != 0;
 }

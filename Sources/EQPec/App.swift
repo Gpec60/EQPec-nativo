@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.49.9"
+let appVersion = "0.50.0"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -2794,7 +2794,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshBandsNote()
         }
         graph.isHidden = k != 0
-        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 8 || k == 11; colorePage.isHidden = k != 11; dacPage.isHidden = k != 8; pultecPanel.isHidden = k != 12; colorPanel.isHidden = true; spacePanel.isHidden = k != 9; vivoPanel.isHidden = k != 13; sysPanel.isHidden = k != 10
+        frontPanel.isHidden = k != 7; pageView?.isHidden = k == 7 || k == 8 || k == 11; colorePage.isHidden = k != 11; dacPage.isHidden = k != 8; pultecPanel.isHidden = k != 12; colorPanel.isHidden = true; spacePanel.isHidden = k != 9; vivoPanel.isHidden = k != 13; Tersite.shared.page.isHidden = k != 14; Tersite.shared.shown(k == 14); sysPanel.isHidden = k != 10
         graph.interactive = k == 0 && bandMode == 0   // 0.18.0 ritocco sul grafico solo con i Cursori
         graph.bandFreqs = Presets.bandFreqs
         dspScroll.isHidden = k != 1
@@ -3799,7 +3799,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var testCompare: ([Double], [Double])?
     var inGrid = (0.0, 0.0)   // 0.13.11 quota di campioni sulla griglia 16 / 24 bit
 
+    var tersHalf = false
     func tick() {
+        tersHalf.toggle(); if tersHalf { Tersite.shared.tick() }   // 0.50.0 una volta al secondo
         tickCount2 += 1
         anaAutoLevel()   // 0.15.0
         if parWait && active == 0 && powered && !bypass && audio.running && !gara.on && inHold > 0.01 {   // 0.41.0 dopo la pulizia: volume pari appena c'e' musica da misurare
@@ -4587,6 +4589,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             s.frame = NSRect(x: 98, y: 382, width: 286, height: 26); vivoPanel.addSubview(s)
         }
         put(vivoPanel, 32, 138, 768, 480)
+        Tersite.shared.build(self); put(Tersite.shared.page, 32, 138, 768, 480)   // 0.50.0
         colorPanel.build(); put(colorPanel, 32, 138, 768, 480)
         colorPanel.onOpen = { [weak self] t in guard let self = self else { return }; DACPanel.shared.open(tab: t, beside: self.window) }
         dspScroll.documentView = dspPanel

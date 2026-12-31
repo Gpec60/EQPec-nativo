@@ -209,6 +209,17 @@ final class AudioEngine {
         b.withUnsafeBufferPointer { d.append(UnsafeBufferPointer(start: $0.baseAddress, count: got * 2)) }
         return (try? d.write(to: url)) != nil
     }
+    /// 0.50.0 gli ultimi secondi d'ingresso, per Tersite
+    func lastInput(seconds: Double) -> (l: [Float], r: [Float], rate: Double)? {
+        guard let h = hal else { return nil }
+        let rate = max(8000, sampleRate), n = Int(seconds * rate)
+        var b = [Float](repeating: 0, count: 2 * n)
+        let got = Int(eqc_hal_copy_capture(h, &b, Int32(n)))
+        guard got > Int(rate) * 4 else { return nil }
+        var l = [Float](repeating: 0, count: got), r = [Float](repeating: 0, count: got)
+        for i in 0..<got { l[i] = b[2 * i]; r[i] = b[2 * i + 1] }
+        return (l: l, r: r, rate: rate)
+    }
     /// 0.48.0 gli ultimi secondi d'ingresso (il brano come lo manda il Mac) e d'uscita (Tales verso il DAC), stessi istanti
     func saveSample(seconds: Double, inURL: URL, outURL: URL) -> Int {
         guard let h = hal else { return 0 }
