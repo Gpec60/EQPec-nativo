@@ -137,6 +137,31 @@ final class ConfrontoPage: FlippedView {
     private func head(_ s: String, _ x: CGFloat, _ y: CGFloat) {
         NSAttributedString(string: s, attributes: [.kern: 2.0, .font: Theme.font(10, .regular), .foregroundColor: Theme.dim]).draw(at: NSPoint(x: x, y: y))
     }
+    // 0.50.4 il mouse sul grafico: una riga sottile e i numeri di quella zona, nella riga del titolo
+    private var mouseX: CGFloat?
+    private var plot: NSRect { NSRect(x: 62, y: 32, width: bounds.width - 90, height: 124) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) {
+        let p: NSPoint = convert(e.locationInWindow, from: nil)
+        let now: CGFloat? = plot.contains(p) ? p.x : nil
+        if now != mouseX { mouseX = now; needsDisplay = true }
+    }
+    override func mouseExited(with e: NSEvent) { if mouseX != nil { mouseX = nil; needsDisplay = true } }
+    private static func db1(_ v: Double, sign: Bool = false) -> String {
+        String(format: sign ? "%+.1f" : "%.1f", v).replacingOccurrences(of: "-", with: "−").replacingOccurrences(of: ".", with: ",")
+    }
+    /// la zona (terzo d'ottava) sotto il mouse, scritta per esteso
+    private func hover(_ v: ConfrontoView, _ mx: CGFloat, _ g: NSRect) -> String {
+        let f: Double = 30 * pow(600.0, Double((mx - g.minX) / g.width))
+        guard let i = v.specIn.indices.min(by: { abs(log(v.specIn[$0].f / f)) < abs(log(v.specIn[$1].f / f)) }), i < v.specOut.count else { return "" }
+        let c: Double = v.specIn[i].f, a: Double = v.specIn[i].db, b: Double = v.specOut[i].db
+        let hz: String = c < 1000 ? String(format: "%.0f Hz", c) : Self.db1(c / 1000) + " kHz"
+        return hz + ":  disco " + Self.db1(a) + "  ·  Tales " + Self.db1(b) + " dB"
+    }
     override func draw(_ r: NSRect) {
         guard let v = big else { return }
         let w = bounds.width
@@ -144,7 +169,7 @@ final class ConfrontoPage: FlippedView {
         // 0.50.3 titolo e cantante tolti: sono gia' in alto, accanto alla copertina
         if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 9), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
         // grafico
-        let g = NSRect(x: 34, y: 32, width: w - 62, height: 124)
+        let g = plot
         Theme.panel.setFill(); NSBezierPath(rect: g).fill()
         func x(_ f: Double) -> CGFloat { g.minX + CGFloat(log10(f / 30) / log10(18000.0 / 30)) * g.width }
         func y(_ db: Double) -> CGFloat { g.midY - CGFloat(max(-12, min(12, db)) / 12) * g.height / 2 }
@@ -154,8 +179,18 @@ final class ConfrontoPage: FlippedView {
             Theme.line.setStroke()   // le scritte cambiano il colore: la griglia era diventata arancio
             let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 && !two ? 1.2 : 0.4; p.stroke()
             let left = two ? String(format: "%.0f", v.specTop - 12.0 * Double(4 - k)) : String(format: "%+.0f", db)
-            Theme.draw(left.replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db)), size: 9, color: two ? Theme.dim : Theme.dim, align: .left)
+            Theme.draw(left.replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 5, y: y(db)), size: 9, color: Theme.dim, align: .right)
             if two { Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.maxX + 2, y: y(db)), size: 9, color: Theme.amber, align: .left) }
+        }
+        if two {   // 0.50.4 numeri e parole: ogni fascia di 12 dB ha il suo nome, rispetto al punto piu' forte del brano
+            for (k, name) in ["forte", "medio", "piano", "quasi niente"].enumerated() {
+                Theme.draw(name, at: NSPoint(x: g.minX - 5, y: g.minY + g.height * (CGFloat(k) + 0.5) / 4), size: 9, color: Theme.text, align: .right)
+            }
+            if let mx = mouseX {
+                Theme.dim.setStroke()
+                let p = NSBezierPath(); p.move(to: NSPoint(x: mx, y: g.minY)); p.line(to: NSPoint(x: mx, y: g.maxY)); p.lineWidth = 0.6; p.stroke()
+                Theme.draw(hover(v, mx, g), at: NSPoint(x: 300, y: 9), size: 11, color: Theme.text, align: .left)
+            }
         }
         for (f, l) in Self.marks {   // 0.49.2 le frequenze sotto il grafico
             Theme.line.setStroke()

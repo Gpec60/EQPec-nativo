@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.50.3"
+let appVersion = "0.50.4"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -4704,7 +4704,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             put(l, x, 344, w, 14)
         }
         put(meters, 840, 362, 64, 120)
-        meters.toolTip = "IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."
+        meters.toolTip = "Picchi in dB: 0 è il massimo possibile. IN: il brano come arriva, prima di EQPec (il volume del Mac e la manopola Livello non lo cambiano: molti brani arrivano a 0 dB, è normale). OUT: dopo EQPec; rosso = l'uscita tocca 0 dB."
 
         diffLabel.maximumNumberOfLines = 3
         diffLabel.toolTip = "IN e OUT: i picchi di ingresso e uscita. Volume: quanto EQPec suona più forte (+) o più piano (−) dell'originale, come lo sente l'orecchio"

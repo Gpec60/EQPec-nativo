@@ -743,6 +743,11 @@ final class MeterView: FlippedView {
             (hold[i] >= 0.99 ? (i < 2 || !outClip ? Theme.amber : Theme.red) : f > 0.9 ? Theme.accent : Theme.accent2).setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: h * (1 - f), width: 8, height: h * f), xRadius: 3, yRadius: 3).fill()
         }
+        // 0.50.4 la scala fra IN e OUT, uguale per tutte e quattro le barre (da −60 a 0 dB); lo 0 un filo piu' giu' per non uscire dal bordo
+        for db in [0, -12, -24, -36, -48] {
+            let y: CGFloat = max(5, h * CGFloat(-db) / 60)
+            Theme.draw(db == 0 ? "0" : "−\(-db)", at: NSPoint(x: 30, y: y), size: 8)
+        }
         Theme.draw("IN", at: NSPoint(x: 10, y: bounds.height - 6), size: 9)
         Theme.draw("OUT", at: NSPoint(x: 50, y: bounds.height - 6), size: 9)
     }
