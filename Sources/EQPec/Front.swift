@@ -1155,7 +1155,7 @@ extension AppController {
         for (i, k) in f.groups.enumerated() { k.on = i == gi }
         f.keyA.on = active == 0; f.keyB.on = active == 1; f.keyOrig.on = bypass
         f.keyOn.on = powered; f.keyOn.title = powered ? "Acceso" : "Spento"
-        f.line.small = statusLabel.stringValue; f.line.toolTip = statusLabel.stringValue + "\nClic: scegli l'uscita"
+        f.line.small = statusLabel.stringValue; f.line.toolTip = statusLabel.stringValue + "\nTutto a posto così: fai clic solo se vuoi cambiare uscita."
         let c = statusDot.textColor
         let col = c == Theme.red ? Front.red : c == Theme.amber ? Front.amber : Front.dim
         if f.line.smallColor != col { f.line.smallColor = col; f.line.needsDisplay = true }

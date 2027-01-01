@@ -140,7 +140,7 @@ final class ConfrontoPage: FlippedView {
         guard let v = big else { return }
         let w = bounds.width
         head("TALES CONTRO PARMENIDE · DAL VIVO", 0, 2)
-        if !v.title.isEmpty { _ = t(v.title + (v.sub.isEmpty ? "" : " · " + v.sub), NSRect(x: 300, y: 0, width: w - 440, height: 16), 11, Theme.dim) }
+        // 0.50.3 titolo e cantante tolti: sono gia' in alto, accanto alla copertina
         if let vd = v.volDb { Theme.draw(String(format: "volume %+.1f dB", vd).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: w, y: 9), size: 11, color: abs(vd) > 1 ? Theme.amber : Theme.dim, align: .right) }
         // grafico
         let g = NSRect(x: 34, y: 32, width: w - 62, height: 124)
@@ -176,8 +176,9 @@ final class ConfrontoPage: FlippedView {
             (two ? Theme.amber : Theme.accent).setStroke(); p.lineWidth = two ? 1.2 : 2; p.stroke()
         }
         if two {
-            Theme.draw("grigio: Parmenide · azzurro: Tales a volume pari (dB, scala a sinistra)", at: NSPoint(x: g.minX + 6, y: g.maxY - 10), size: 10, color: Theme.dim, align: .left)
-            Theme.draw("arancio: differenza (scala a destra)", at: NSPoint(x: g.maxX - 6, y: g.maxY - 10), size: 10, color: Theme.amber, align: .right)
+            // 0.50.3 sopra il grafico: dentro finivano sulle curve
+            Theme.draw("grigio: il disco · azzurro: Tales · 0 = la zona più forte, −12 = 12 dB più piano", at: NSPoint(x: g.minX, y: g.minY - 9), size: 10, color: Theme.dim, align: .left)
+            Theme.draw("arancio: quanto aggiunge o toglie Tales", at: NSPoint(x: g.maxX, y: g.minY - 9), size: 10, color: Theme.amber, align: .right)
         }
         if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 8), size: 13, color: Theme.text) }
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
