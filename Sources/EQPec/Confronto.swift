@@ -16,7 +16,8 @@ final class ConfrontoView: FlippedView {
     var advice: [String] = []
     var note = ""
     var labState = "", labLog: [String] = []   // 0.48.3
-    var specIn: [(f: Double, db: Double)] = [], specOut: [(f: Double, db: Double)] = []   // 0.48.9 i due suoni veri, a volume pari
+    var specIn: [(f: Double, db: Double)] = [], specOut: [(f: Double, db: Double)] = []   // 0.50.3 i due suoni col loro volume vero (dB digitali, 0 = massimo)
+    var specTop = 0.0   // 0.50.3 il numero in cima alla scala di sinistra
     static let zoneNames = ["Bassi", "Corpo", "Medi", "Presenza", "Attacco", "Alti", "Aria"]
     static let zoneEdges: [(Double, Double)] = [(60, 150), (150, 400), (400, 1200), (1200, 3000), (3000, 6000), (6000, 11000), (11000, 18000)]
     static let zoneCenters: [Double] = [100, 250, 700, 2000, 4000, 8000, 14000]
@@ -152,7 +153,7 @@ final class ConfrontoPage: FlippedView {
         for (k, db) in [-12.0, -6, 0, 6, 12].enumerated() {
             Theme.line.setStroke()   // le scritte cambiano il colore: la griglia era diventata arancio
             let p = NSBezierPath(); p.move(to: NSPoint(x: g.minX, y: y(db))); p.line(to: NSPoint(x: g.maxX, y: y(db))); p.lineWidth = db == 0 && !two ? 1.2 : 0.4; p.stroke()
-            let left = two ? (k == 4 ? "0" : String(format: "%.0f", -12.0 * Double(4 - k))) : String(format: "%+.0f", db)
+            let left = two ? String(format: "%.0f", v.specTop - 12.0 * Double(4 - k)) : String(format: "%+.0f", db)
             Theme.draw(left.replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.minX - 30, y: y(db)), size: 9, color: two ? Theme.dim : Theme.dim, align: .left)
             if two { Theme.draw(String(format: "%+.0f", db).replacingOccurrences(of: "-", with: "−"), at: NSPoint(x: g.maxX + 2, y: y(db)), size: 9, color: Theme.amber, align: .left) }
         }
@@ -163,7 +164,7 @@ final class ConfrontoPage: FlippedView {
         }
         // 0.48.9 i due suoni veri (grigio Parmenide, azzurro Tales a volume pari) e, sottile, la differenza (scala a destra)
         if two {
-            func ys(_ db: Double) -> CGFloat { g.minY + CGFloat(min(1, max(0, -db / 48))) * g.height }   // 0 in alto, −48 dB in basso
+            func ys(_ db: Double) -> CGFloat { g.minY + CGFloat(min(1, max(0, (v.specTop - db) / 48))) * g.height }   // specTop in alto, 48 dB sotto in basso
             for (spec, col, lw) in [(v.specIn, Theme.dim, CGFloat(1.8)), (v.specOut, Theme.accent, CGFloat(1.8))] {   // 0.48.9 stesso spessore: il grigio piu' grosso sembrava sempre sopra
                 let p = NSBezierPath()
                 for (i, c) in spec.enumerated() { let pt = NSPoint(x: x(c.f), y: ys(c.db)); if i == 0 { p.move(to: pt) } else { p.line(to: pt) } }
@@ -177,8 +178,8 @@ final class ConfrontoPage: FlippedView {
         }
         if two {
             // 0.50.3 sopra il grafico: dentro finivano sulle curve
-            Theme.draw("grigio: il disco · azzurro: Tales · 0 = la zona più forte, −12 = 12 dB più piano", at: NSPoint(x: g.minX, y: g.minY - 9), size: 10, color: Theme.dim, align: .left)
-            Theme.draw("arancio: quanto aggiunge o toglie Tales", at: NSPoint(x: g.maxX, y: g.minY - 9), size: 10, color: Theme.amber, align: .right)
+            Theme.draw("grigio: il disco · azzurro: Tales · volume vero (0 dB = massimo digitale)", at: NSPoint(x: g.minX, y: g.minY - 9), size: 10, color: Theme.dim, align: .left)
+            Theme.draw("arancio: quanto cambia Tales, a volume pari", at: NSPoint(x: g.maxX, y: g.minY - 9), size: 10, color: Theme.amber, align: .right)
         }
         if !v.note.isEmpty { Theme.draw(v.note, at: NSPoint(x: g.midX, y: g.midY - 8), size: 13, color: Theme.text) }
         for (i, e) in ConfrontoView.zoneEdges.enumerated() where i < v.zones.count {
@@ -395,10 +396,14 @@ final class Confronto: NSObject, NSWindowDelegate {
         var cv: [(f: Double, db: Double)] = []
         for (i, c) in Self.centers.enumerated() where pIn[i] > tin * 1e-7 { cv.append((c, 10 * log10(max(1e-30, pOut[i]) / max(1e-30, pIn[i])) - vol)) }
         view.curve = cv
-        // 0.48.9 i due spettri, in terzi d'ottava, rispetto al punto piu' forte dell'originale; Tales a volume pari
-        let top = 10 * log10(max(1e-30, pIn.max() ?? 1e-30))
-        view.specIn = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pIn[$0.offset])) - top) }
-        view.specOut = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pOut[$0.offset])) - vol - top) }
+        // 0.50.3 i due spettri, in terzi d'ottava, col volume vero: 0 dB = un suono puro al massimo digitale su tutti e due i canali (come le barre IN e OUT)
+        // somma delle potenze di quel suono con finestra di Hann, due canali: 3/16 n^2
+        let full: Double = 10 * log10(3.0 / 16.0 * Double(Self.n) * Double(Self.n))
+        let high: Double = 10 * log10(max(1e-30, max(pIn.max() ?? 0, pOut.max() ?? 0))) - full
+        // la scala si sposta a passi di 6 dB, e solo quando serve: i numeri non ballano
+        if high > view.specTop || high < view.specTop - 10 { view.specTop = max(-96, (high / 6).rounded(.up) * 6) }
+        view.specIn = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pIn[$0.offset])) - full) }
+        view.specOut = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pOut[$0.offset])) - full) }
         var zs: [Double] = [], mute: Set<Int> = []
         for (zi, e) in ConfrontoView.zoneEdges.enumerated() {
             var si = 0.0, so = 0.0
