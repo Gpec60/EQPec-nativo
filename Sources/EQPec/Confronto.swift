@@ -401,7 +401,7 @@ final class Confronto: NSObject, NSWindowDelegate {
         let full: Double = 10 * log10(3.0 / 16.0 * Double(Self.n) * Double(Self.n))
         let high: Double = 10 * log10(max(1e-30, max(pIn.max() ?? 0, pOut.max() ?? 0))) - full
         // la scala si sposta a passi di 6 dB, e solo quando serve: i numeri non ballano
-        if high > view.specTop || high < view.specTop - 10 { view.specTop = max(-96, (high / 6).rounded(.up) * 6) }
+        if high > view.specTop || high < view.specTop - 10 { view.specTop = max(-96, (high / 6).rounded(.up) * 6) + 0.0 }   // + 0.0: niente «−0»
         view.specIn = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pIn[$0.offset])) - full) }
         view.specOut = Self.centers.enumerated().filter { pIn[$0.offset] > tin * 1e-7 }.map { ($0.element, 10 * log10(max(1e-30, pOut[$0.offset])) - full) }
         var zs: [Double] = [], mute: Set<Int> = []
