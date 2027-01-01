@@ -140,15 +140,16 @@ final class Tersite: NSObject {
         apply()
 
         func num(_ v: Double) -> String { String(format: "%.0f", v).replacingOccurrences(of: "-", with: "−") }
+        let music = mode == 2 || !(app?.nowPlaying.isEmpty ?? true)   // 0.50.2 con Musica che suona non si giudica come parlato
         var t: [String] = []
         if r.clips == 0 { t.append("Picchi tagliati: nessuno.") }
         else { t.append("Picchi tagliati: \(r.clips) in \(num(r.seconds)) secondi. " + (r.clips > 12 ? "È inciso o registrato troppo forte: la distorsione è già dentro." : "Pochi: forse non si sentono.")) }
         if r.lufs > -99 { t.append("Volume: \(num(r.lufs)) LUFS. " + (r.lufs > -11 ? "Molto alto e schiacciato." : r.lufs > -20 ? "Normale." : r.lufs > -28 ? "Un po' basso." : "Basso.")) }
         if hum > 0 { t.append("Ronzio della corrente a \(num(hum)) Hz.") }
         let other = tones.filter { !mains($0) }
-        if mode != 2 && !other.isEmpty { t.append("Toni fissi: " + other.prefix(4).map { num($0) + " Hz" }.joined(separator: ", ") + ". Nel parlato di solito è una ventola o un fischio; nella musica sono note.") }
+        if !music && !other.isEmpty { t.append("Toni fissi: " + other.prefix(4).map { num($0) + " Hz" }.joined(separator: ", ") + ". Nel parlato di solito è una ventola o un fischio; nella musica sono note.") }
         let gap: Double = r.speech_db - r.noise_db
-        if mode != 2 && gap > 6 && r.noise_db > -70 { t.append("Fondo: \(num(gap)) dB sotto le parti forti. " + (gap < 20 ? "Nel parlato si sente parecchio." : gap < 35 ? "Nel parlato si sente nelle pause." : "Si nota poco.")) }
+        if !music && gap > 6 && r.noise_db > -70 { t.append("Fondo: \(num(gap)) dB sotto le parti forti. " + (gap < 20 ? "Nel parlato si sente parecchio." : gap < 35 ? "Nel parlato si sente nelle pause." : "Si nota poco.")) }
         words.stringValue = t.joined(separator: "\n")
     }
     func refresh() {

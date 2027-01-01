@@ -7,6 +7,7 @@
 #include <chrono>
 #include <new>
 #include "split.h"
+#include "guard.h"
 
 namespace { const int kChunk = 1024; const int kRing = 65536; const int kCap = 1 << 20; }   // 0.48.0 ~24 s a 44,1 kHz (campioni da confrontare)
 
@@ -30,7 +31,7 @@ struct eqc_hal {
     int zeroRun; float lastNZ;
     std::atomic<unsigned long> skips; double wantTime;   // 0.42.1 giri saltati: il tempo dell'uscita ha fatto un salto
     std::atomic<unsigned long> guards;   // blocchi d'ingresso rovinati e ammutoliti
-    int guardHold; float guardGain;
+    int guardHold; float guardGain; eqguard::Guard guard;
     float cap[2 * kCap]; std::atomic<unsigned> cpos;   // ultimi ~24 s d'ingresso (per il file del colpo e i campioni)
     float capOut[2 * kCap];   // 0.48.0 la stessa finestra all'uscita verso il DAC, stessi indici
    // buchi: tratti di zeri esatti dentro musica
@@ -229,7 +230,7 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             unsigned w0 = h->wpos.load(std::memory_order_relaxed);
             unsigned long j = 0, wild = 0;
             for (int t = 0; t < n; t++) {
-                if (std::fabs(h->L[t]) > 2.f || std::fabs(h->R[t]) > 2.f) wild++;
+                if (eqguard::Guard::wild(h->L[t]) || eqguard::Guard::wild(h->R[t])) wild++;
                 h->ringIn[(w0 + (unsigned)t) & (kRing - 1)] = 0.5f * (h->L[t] + h->R[t]);
                 h->sInL[(w0 + (unsigned)t) & (kRing - 1)] = h->L[t]; h->sInR[(w0 + (unsigned)t) & (kRing - 1)] = h->R[t];
                 h->drSum[0] += (double)h->L[t] * h->L[t]; h->drSum[1] += (double)h->R[t] * h->R[t];
@@ -250,8 +251,8 @@ OSStatus eqc_hal_ioproc(AudioObjectID, const AudioTimeStamp *, const AudioBuffer
             h->cpos.store(cw + (unsigned)n, std::memory_order_release);
             // guardia: il rumore dal ponte (0.5.1: 1492 salti in pochi blocchi) salta quasi a ogni campione o va oltre +6 dB;
             // la musica forte con piatti o master tagliati puo' avere qualche salto >0,5 (0.10.0, 01:54: 11 salti = falso allarme).
-            // Rovinato = salti in piu' di 1 campione su 8, oppure valori oltre +6 dBFS: silenzio, 120 ms d'attesa e rientro dolce
-            if (j >= 3 && (j * 8 >= (unsigned long)n || wild >= 2)) {
+            // 0.50.2 la regola sta in guard.h (provata in Tests/guard_test.cpp). Se scatta: silenzio, 120 ms d'attesa e rientro dolce
+            if (h->guard.bad(n, j, wild, h->rate)) {
                 if (h->guardHold <= 0) h->guards.fetch_add(1, std::memory_order_relaxed);
                 h->guardHold = (int)(0.12 * (h->rate > 0 ? h->rate : 48000.0)) + n;
                 std::memset(h->L, 0, sizeof(float) * n); std::memset(h->R, 0, sizeof(float) * n);

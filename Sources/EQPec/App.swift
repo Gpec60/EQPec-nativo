@@ -4,7 +4,7 @@ import AVFoundation
 import CoreAudio
 import EQCore
 
-let appVersion = "0.50.1"
+let appVersion = "0.50.2"
 
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let audio = AudioEngine()
@@ -190,6 +190,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if k > 0 { kbpsSum += k; kbpsN += 1 }
     }
     /// testo per la barra in basso: "brano 96 kHz → uscita 96 kHz · 24 bit"
+    /// 0.50.2 la riga in basso ci sta sempre: se e' lunga toglie prima i kbps, poi la spiegazione fra parentesi dopo l'uscita, poi i pezzi in coda. Il testo intero resta nel riquadro del mouse
+    static func fitStatus(_ s: String) -> String {
+        let limit = 160   // nella foto del 1 gennaio ce ne stavano circa 172
+        if s.count <= limit { return s }
+        var t = s
+        for pat in [" · circa [0-9]+ kbps", " \\((l'uscita|scelta|Bluetooth)[^)]*\\)", " · orologio[^·]*", " · Laboratorio:.*$"] {
+            t = t.replacingOccurrences(of: pat, with: "", options: .regularExpression)
+            if t.count <= limit { return t }
+        }
+        while t.count > limit, let r = t.range(of: " · ", options: .backwards) { t = String(t[..<r.lowerBound]) }
+        return t
+    }
     func rateText() -> (String, String) {
         let o = Self.khzText(audio.sampleRate)
         let outB = audio.outBits > 0 ? " · \(audio.outBits) bit\(audio.outFloat ? " float" : "")" : ""
@@ -3952,9 +3964,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         } else {
             let (rate, why) = rateText()
             ratePopup.toolTip = why
-            text = (bypass ? "Originale" : soloPanel.on ? "SOLO BANDE" : "In funzione") + " · \(rate)"
+            // 0.50.2 fermi e sganci subito dopo lo stato: in fondo alla riga venivano tagliati
+            text = (bypass ? "Originale" : soloPanel.on ? "SOLO BANDE" : "In funzione")
                 + (audio.recentOverloads == 0 ? " · nessun fermo" : " · fermi: \(audio.recentOverloads)")
-                + dropText()   // 0.42.1
+                + dropText() + " · \(rate)"
                 + (audio.clockLocked ? (audio.clock.locked ? " · orologio agganciato" : " · orologio: aggancio…") : "")
             if text.count + labStatusShort.count <= 175 { text += labStatusShort }   // 0.49.6 mai troncato: se non ci sta, lo dice gia' Eraclito
             let lt: String = labMode == 0 ? "spento · clic per aprire" : String(labStatusShort.dropFirst(" · Laboratorio: ".count))
@@ -3963,9 +3976,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         _ = outPk
         // 0.16.10 la riga in basso tiene ogni messaggio almeno 4 s (prima cambiava troppo in fretta per leggerla); gli avvisi rossi subito
-        if text != statusLabel.stringValue && Date().timeIntervalSince(statusShownAt) < 4 && color != Theme.red { return }
-        if text != statusLabel.stringValue { statusShownAt = Date() }
-        statusLabel.stringValue = text
+        let shown = Self.fitStatus(text)
+        if shown != statusLabel.stringValue && Date().timeIntervalSince(statusShownAt) < 4 && color != Theme.red { return }
+        if shown != statusLabel.stringValue { statusShownAt = Date() }
+        statusLabel.stringValue = shown
         statusLabel.toolTip = text
         statusDot.textColor = color
         if Date().timeIntervalSince(lastLog) > 30 {
